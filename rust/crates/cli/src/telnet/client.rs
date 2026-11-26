@@ -4,6 +4,14 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::time::{sleep, timeout};
 
+pub fn is_connection_refused(err: &anyhow::Error) -> bool {
+    err.chain().any(|cause| {
+        cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|io_err| io_err.kind() == std::io::ErrorKind::ConnectionRefused)
+    }) || err.to_string().contains("Connection refused")
+}
+
 pub struct TelnetSession {
     stream: TcpStream,
 }
@@ -41,8 +49,7 @@ impl TelnetSession {
                 match Self::try_auth(&addr, u, p).await {
                     Ok(session) => return Ok(session),
                     Err(err) => {
-                        let msg = err.to_string();
-                        if msg.contains("Connection refused") {
+                        if is_connection_refused(&err) {
                             return Err(err);
                         }
                     }
@@ -108,14 +115,12 @@ impl TelnetSession {
                 Ok(Ok(0)) => break,
                 Ok(Ok(n)) => {
                     resp.extend_from_slice(&buf[..n]);
-                    if contains_bytes(&resp, b"root@F6107A")
-                        || contains_bytes(&resp, b"# ")
-                        || contains_bytes(&resp, b"$ ")
-                    {
+                    if has_shell_prompt(&resp) {
                         break;
                     }
                 }
-                Ok(Err(_)) | Err(_) => break,
+                Ok(Err(e)) => return Err(e.into()),
+                Err(_) => break,
             }
         }
 
@@ -124,13 +129,42 @@ impl TelnetSession {
 }
 
 fn has_shell_prompt(buf: &[u8]) -> bool {
-    buf.contains(&b'#')
-        || buf.contains(&b'$')
-        || contains_bytes(buf, b"root@")
-        || contains_bytes(buf, b"F6107A")
+    let lower: Vec<u8> = buf.iter().map(|b| b.to_ascii_lowercase()).collect();
+    if contains_bytes(&lower, b"login incorrect") {
+        return false;
+    }
+    let trimmed = trim_ascii_end(buf);
+    if trimmed.is_empty() {
+        return false;
+    }
+    let lower_trimmed: Vec<u8> = trimmed.iter().map(|b| b.to_ascii_lowercase()).collect();
+    if lower_trimmed.ends_with(b"login:") {
+        return false;
+    }
+    let last_line = match trimmed.iter().rposition(|&b| b == b'\n' || b == b'\r') {
+        Some(idx) => &trimmed[idx + 1..],
+        None => trimmed,
+    };
+    last_line.ends_with(b"#")
+        || last_line.ends_with(b"$")
+        || contains_bytes(last_line, b"root@")
+}
+
+fn trim_ascii_end(mut buf: &[u8]) -> &[u8] {
+    while let Some(&last) = buf.last() {
+        if last.is_ascii_whitespace() {
+            buf = &buf[..buf.len() - 1];
+        } else {
+            break;
+        }
+    }
+    buf
 }
 
 fn contains_bytes(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 

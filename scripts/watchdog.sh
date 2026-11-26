@@ -1,16 +1,21 @@
 #!/bin/sh
 # HomeShield Resident Watchdog & Transparent DNS Interceptor
-trap '' HUP TERM
 
 # Delegate to Rust embedded daemon if installed (unless explicitly disabled)
 if [ -x /userconfig/homeshield-daemon ] && [ "${HS_FORCE_SHELL:-0}" != "1" ]; then
     exec /userconfig/homeshield-daemon daemon
 fi
 
+trap '' HUP TERM
+CONF="/userconfig/adblock.conf"
+[ -f "$CONF" ] && . "$CONF"
+BACKUP_FILE="${BACKUP_FILE:-/userconfig/adblock.hosts}"
+PAUSED_FILE="${PAUSED_FILE:-/var/tmp/adblock.paused}"
+
 while true; do
-    # Display power management hook (if display attached to ACM0)
-    if ! grep -q -E ":1D97 [0-9A-Fa-f]+:[0-9A-Fa-f]+ 01 " /proc/net/tcp 2>/dev/null; then
-        (printf "\x00\x00\x00\x00\x00\x6c" > /dev/ttyACM0) 2>/dev/null
+    # Display power management hook (only if char device /dev/ttyACM0 exists)
+    if [ -c /dev/ttyACM0 ] && ! grep -q -E ":1D97 [0-9A-Fa-f]+:[0-9A-Fa-f]+ 01 " /proc/net/tcp 2>/dev/null; then
+        (printf '\0\0\0\0\0\154' > /dev/ttyACM0) 2>/dev/null
     fi
 
     # Network routing rules (if applicable)
@@ -48,21 +53,25 @@ while true; do
     if ! ip6tables -C FORWARD -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null; then
         ip6tables -I FORWARD 1 -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null
     fi
-    if ! iptables -C FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; then
-        iptables -I FORWARD 1 -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
-    fi
-    if ! ip6tables -C FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; then
-        ip6tables -I FORWARD 1 -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
+    if [ "${BLOCK_DOT:-1}" = "1" ]; then
+        if ! iptables -C FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; then
+            iptables -I FORWARD 1 -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
+        fi
+        if ! ip6tables -C FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; then
+            ip6tables -I FORWARD 1 -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
+        fi
     fi
 
-    # Ensure Adblock is loaded into RAM on boot
-    if [ ! -f /var/tmp/adblock.hosts ] && [ -f /userconfig/adblock.hosts ] && [ ! -f /var/tmp/adblock.paused ]; then
-        /userconfig/adblock.sh start >/dev/null 2>&1
+    # Ensure Adblock is loaded into RAM and /var/tmp/hosts is not wiped by firmware
+    if [ ! -f "$PAUSED_FILE" ] && [ -s "$BACKUP_FILE" ]; then
+        if [ ! -s /var/tmp/adblock.hosts ] || ! grep -q "^0\.0\.0\.0 " /var/tmp/hosts 2>/dev/null; then
+            /userconfig/adblock.sh start >/dev/null 2>&1
+        fi
     fi
 
     # Ensure Autonomous Adblock ticker loop is running in background
     if ! ps | grep "adblock.sh loop" | grep -v grep >/dev/null 2>&1; then
-        if [ -f /userconfig/adblock.sh ] && [ ! -f /var/tmp/adblock.paused ]; then
+        if [ -f /userconfig/adblock.sh ] && [ ! -f "$PAUSED_FILE" ]; then
             /userconfig/adblock.sh loop </dev/null >/dev/null 2>&1 &
         fi
     fi

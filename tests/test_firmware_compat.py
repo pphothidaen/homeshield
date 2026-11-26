@@ -252,6 +252,42 @@ class TestZteCryptoCompat(unittest.TestCase):
             self.assertIsNone(info["payload_type"])
             self.assertEqual(homeshield.unlock_config_file(str(bad_bin)), 1)
 
+    def test_zte_row_scoped_xml_patching_and_header_validation(self):
+        import tempfile
+
+        single_line_xml = (
+            '<DB><Tbl name="DevAuthInfo">'
+            '<Row No="0"><DM name="ViewName" val="IGD.AU1"/><DM name="User" val="user"/><DM name="Pass" val="secret1"/><DM name="Enable" val="1"/><DM name="Level" val="2"/></Row>'
+            '<Row No="1"><DM name="ViewName" val="IGD.AU3"/><DM name="User" val="user3"/><DM name="Pass" val="old3"/><DM name="Enable" val="0"/><DM name="Level" val="2"/></Row>'
+            '</Tbl><Tbl name="FWSC">'
+            '<Row No="0"><DM name="ServiceList" val="HTTP"/><DM name="FilterTarget" val="0"/></Row>'
+            '<Row No="1"><DM name="ServiceList" val="TELNET"/><DM name="FilterTarget" val="0"/></Row>'
+            '</Tbl><Tbl name="PortControl">'
+            '<Row No="0"><DM name="ServName" val="HTTP"/><DM name="PortEnable" val="0"/></Row>'
+            '<Row No="1"><DM name="ServName" val="TELNET"/><DM name="PortEnable" val="0"/><DM name="PortLANEnable" val="0"/></Row>'
+            '</Tbl><Tbl name="WLANCfg">'
+            '<Row No="0"><DM name="ESSID" val="OldSSID"/></Row>'
+            '</Tbl></DB>'
+        )
+        patched, _ = ZteCrypto.apply_base_unlock_patches(single_line_xml)
+        self.assertIn('<Row No="0"><DM name="ViewName" val="IGD.AU1"/><DM name="User" val="user"/><DM name="Pass" val="secret1"/><DM name="Enable" val="1"/><DM name="Level" val="2"/></Row>', patched)
+        self.assertIn('<Row No="1"><DM name="ViewName" val="IGD.AU3"/><DM name="User" val="user3"/><DM name="Pass" val="old3"/><DM name="Enable" val="1"/><DM name="Level" val="2"/></Row>', patched)
+        self.assertIn('<Row No="0"><DM name="ServiceList" val="HTTP"/><DM name="FilterTarget" val="0"/></Row>', patched)
+        self.assertIn('<Row No="1"><DM name="ServiceList" val="TELNET"/><DM name="FilterTarget" val="1"/></Row>', patched)
+        self.assertIn('<Row No="0"><DM name="ServName" val="HTTP"/><DM name="PortEnable" val="0"/></Row>', patched)
+        self.assertIn('<Row No="1"><DM name="ServName" val="TELNET"/><DM name="PortEnable" val="1"/><DM name="PortLANEnable" val="1"/></Row>', patched)
+
+        built, _ = ZteCrypto.build_profile(single_line_xml, ssid_24g='Test&<"Net>')
+        self.assertIn('<DM name="ESSID" val="Test&amp;&lt;&quot;Net&gt;"/>', built)
+
+        with tempfile.TemporaryFile() as f:
+            # Magic + 28I outer header with invalid version header[2] == 99
+            f.write(struct.pack(">4I", *ZTE_MAGIC))
+            f.write(struct.pack(">28I", 0, 0, 99, *([0] * 25)))
+            f.seek(0)
+            with self.assertRaises(ValueError):
+                ZteCrypto.read_header(f, little_endian=False)
+
 
 if __name__ == "__main__":
     unittest.main()

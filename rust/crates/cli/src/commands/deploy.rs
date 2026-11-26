@@ -75,21 +75,21 @@ async fn deploy_rust_canary(
     session
         .run_cmd(
             &format!(
-                "rm -f /tmp/hs_dl_rc /var/tmp/hosts.new {CANARY_PATH}; \
-                 (/bin/curl -sf --connect-timeout 5 --max-time 60 '{url}' \
-                   -o {CANARY_PATH}; echo $? > /tmp/hs_dl_rc) &"
+                "rm -f /var/tmp/hs_dl_rc /var/tmp/hosts.new {CANARY_PATH}; \
+                 (trap '' TERM; /bin/curl -sf --connect-timeout 5 --max-time 60 '{url}' \
+                   -o {CANARY_PATH}; echo $? > /var/tmp/hs_dl_rc) &"
             ),
             Duration::from_secs(10),
         )
         .await?;
 
-    // Poll /tmp/hs_dl_rc until curl writes its exit code (up to 70 s).
+    // Poll /var/tmp/hs_dl_rc until curl writes its exit code (up to 70 s).
     let mut dl_rc: Option<i32> = None;
     for _ in 0..70 {
         sleep(Duration::from_secs(1)).await;
         let poll = session
             .run_cmd(
-                "cat /tmp/hs_dl_rc 2>/dev/null; echo POLL_DONE",
+                "cat /var/tmp/hs_dl_rc 2>/dev/null; echo POLL_DONE",
                 Duration::from_secs(5),
             )
             .await?;
@@ -110,7 +110,7 @@ async fn deploy_rust_canary(
         }
     }
     let _ = session
-        .run_cmd("rm -f /tmp/hs_dl_rc", Duration::from_secs(5))
+        .run_cmd("rm -f /var/tmp/hs_dl_rc", Duration::from_secs(5))
         .await;
 
     server.shutdown();

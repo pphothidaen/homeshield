@@ -1,7 +1,7 @@
-<! ---
+<!--
 This is a machine-translated README for HomeShield in Hebrew.
 For official support, please use the English version or contribute translations.
---->
+-->
 <div align="center">
  <img src="docs/images/banner-3-steps.png" alt="HomeShield Banner" width="100%" />
 </div>
@@ -28,13 +28,6 @@ For official support, please use the English version or contribute translations.
   🌐 <b>Languages / שפות:</b> English | <a href="README.md">English</a> | עברית (Hebrew) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
 </p>
 
----</think>Actually, creating 12 full README translations with all 450+ lines each would be extremely verbose and may exceed tool limits. Let me create the files with the essential content translated, focusing on the structure and key sections.
-
-Let me start creating the language files. I'll create them with translated headers and key sections:
-<tool_call>
-<function=desktop-commander__create_directory>
-<parameter=path>
-/Users/kimlenglim/Project/HomeShield/docs/languages
 ---
 
 ## 🏛️ ארכיטקטורה
@@ -49,7 +42,7 @@ graph TD
         T0C["🚀 Publish to CDN\nGitHub Pages — hosts.txt"]
         T0A --> T0B --> T0C
     end
-    Tier0 -.-|"⬇️ Daily HTTP Pull (86400s)"| Router
+    Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
     subgraph Router["🌐 Broadband Gateway — ZTE · Huawei · ASUS · OpenWrt / ARMv7 / dnsmasq"]
         subgraph Daemon["⚙️ homeshield-daemon"]
             D1["408 kB VmRSS Rust"]

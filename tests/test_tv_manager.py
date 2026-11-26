@@ -212,6 +212,53 @@ class TestTVManager(unittest.TestCase):
                 {"com.miui.analytics", "com.miui.msa.global", "com.samsung.android.da.daagent", "com.huawei.bd"},
             )
 
+    def test_rejects_malicious_target_and_package_names(self):
+        ok, msg = self.mgr.connect_tv("192.168.1.50;id")
+        self.assertFalse(ok)
+        self.assertIn("Invalid", msg)
+
+        ok2, _ = self.mgr.connect_tv("-s evil")
+        self.assertFalse(ok2)
+
+        with self.assertRaises(ValueError):
+            self.mgr.create_snapshot_and_rollback_script(
+                "192.168.1.50", ["com.bad;rm -rf /"], [], ["com.bad;rm -rf /"]
+            )
+
+    def test_dry_run_skips_snapshots_and_real_run_tracks_only_disabled(self):
+        sample_tsv = (
+            "com.tcl.bootadservice\tTCL Boot Ad\tStartup advert\tads\n"
+            "com.example.tracker\tTracker\tTelemetry\ttracking\n"
+        )
+        self.cache_file.write_text(sample_tsv, encoding="utf-8")
+        self.mgr.fetch_facts(force_refresh=False)
+
+        with patch.object(
+            self.mgr,
+            "get_installed_packages",
+            return_value=(["com.tcl.bootadservice", "com.example.tracker"], []),
+        ):
+            dry_res = self.mgr.clean_tv("192.168.1.50", dry_run=True)
+            self.assertIsNone(dry_res["snapshot_file"])
+            self.assertIsNone(dry_res["rollback_script"])
+            self.assertEqual(list(self.backup_dir.glob("*")), [])
+
+            with patch.object(
+                self.mgr,
+                "_run_adb",
+                side_effect=[
+                    (0, "Package com.tcl.bootadservice new state: disabled"),
+                    (1, "Security exception: cannot disable"),
+                ],
+            ):
+                real_res = self.mgr.clean_tv("192.168.1.50", dry_run=False)
+                self.assertEqual(real_res["disabled_count"], 1)
+                self.assertEqual(len(real_res["failed"]), 1)
+                snap_data = json.loads(Path(real_res["snapshot_file"]).read_text(encoding="utf-8"))
+                self.assertEqual(snap_data["newly_disabled"], ["com.tcl.bootadservice"])
+                sh_text = Path(real_res["rollback_script"]).read_text(encoding="utf-8")
+                self.assertIn('TV_TARGET="${RAW_TARGET}:5555"', sh_text)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -284,7 +284,7 @@ graph TD
     subgraph L4_Detail["🔵 Level 4: Device & Smart TV Rollback"]
         L4_When["⚡ When: Debloated TV/device package\ncauses unwanted UI side-effect"]
         L4_Action1["🤖 Auto: sh backups/restore_ip_ts.sh"]
-        L4_Action2["💻 CLI: cargo run -- device restore\n--target device_ip"]
+        L4_Action2["💻 CLI: cargo run --release --manifest-path rust/Cargo.toml\n-p homeshield-cli -- device restore --target device_ip"]
         L4_Impact["✅ Impact: Re-enables all disabled\nAndroid packages to original state"]
     end
 
@@ -415,6 +415,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 
 # 5. Restore original state at any time
 cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device restore --target 192.168.1.50
+# Or via Python: python3 homeshield.py device --tv-action restore --tv-ip 192.168.1.50
 ```
 
 ---
@@ -511,7 +512,7 @@ sequenceDiagram
     Router-->>User: Factory state
 
     %% Level 4
-    User->>CLI: cargo run -- device restore --target 192.168.1.50
+    User->>CLI: cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device restore --target 192.168.1.50
     CLI->>TV: ADB: pm enable packages...
     TV-->>User: All packages restored (< 10 s)
 ```

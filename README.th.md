@@ -178,7 +178,7 @@ graph TD
     end
 
     %% Daily Pull
-    Tier0 -.-|"ดึงข้อมูลทุก 24 ชั่วโมง (86400s)"| Router
+    Tier0 -.->|"ดึงข้อมูลทุก 24 ชั่วโมง (86400s)"| Router
 
     %% Router/Gateway
     subgraph Router["🌐 Broadband Gateway / Router\n(ZTE, Huawei, ASUS, OpenWrt / ARMv7 / dnsmasq)"]
@@ -217,7 +217,7 @@ graph TD
     IPTables -->|"เปลี่ยนเส้นทาง DNS"| Dnsmasq
     Dnsmasq -->|"Sinkhole / ส่งต่อ"| Mobile
     Dnsmasq -->|"Sinkhole / ส่งต่อ"| SmartTV
-    SmartTV -.-|"ADB over LAN"| Companion
+    SmartTV -.->|"ADB over LAN"| Companion
 
     %% Styling
     classDef tier0 fill:#e3f2fd,stroke:#1565c0,stroke-width:2px,color:#0d47a1
@@ -277,7 +277,7 @@ graph TD
     subgraph L4_Detail["🔵 Level 4: Device & Smart TV Rollback"]
         L4_When["⚡ When: Debloated TV/device package\ncauses unwanted UI side-effect"]
         L4_Action1["🤖 Auto: sh backups/restore_ip_ts.sh"]
-        L4_Action2["💻 CLI: cargo run -- device restore\n--target device_ip"]
+        L4_Action2["💻 CLI: cargo run --release --manifest-path rust/Cargo.toml\n-p homeshield-cli -- device restore --target device_ip"]
         L4_Impact["✅ Impact: Re-enables all disabled\nAndroid packages to original state"]
     end
 
@@ -377,7 +377,7 @@ sequenceDiagram
     User->>Router: killall + iptables -D + restore hosts + rm -rf
     Router-->>User: Factory state
 
-    User->>CLI: cargo run -- device restore --target 192.168.1.50
+    User->>CLI: cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device restore --target 192.168.1.50
     CLI->>TV: ADB: pm enable packages...
     TV-->>User: All packages restored (< 10 s)
 ```

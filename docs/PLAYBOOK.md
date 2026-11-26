@@ -14,7 +14,7 @@
 4. [Phase 3: Routine Operations & Health Auditing](#4-phase-3-routine-operations--health-auditing)
 5. [Phase 4: The Atomic Toggle Feature Playbook](#5-phase-4-the-atomic-toggle-feature-playbook)
 6. [Phase 5: Whitelist & Exception Management](#6-phase-5-whitelist--exception-management)
-7. [Phase 6: Smart TV Companion Operations](#7-phase-6-smart-tv-companion-operations)
+7. [Phase 6: Universal Device & Smart TV Companion Operations](#7-phase-6-universal-device--smart-tv-companion-operations)
 8. [Phase 7: Incident Response Runbook](#8-phase-7-incident-response-runbook)
 9. [Phase 8: Multi-Tier Rollback & Disaster Recovery Plan](#9-phase-8-multi-tier-rollback--disaster-recovery-plan)
 10. [Post-Rollback Health Checklist](#10-post-rollback-health-checklist)
@@ -134,7 +134,7 @@ Or directly inside the router terminal:
 ```mermaid
 flowchart TD
     CMD["🖥️ User Command: toggle\n(homeshield toggle --ip 192.168.1.1)"]
-    CHECK["🔍 Check /var/tmp/adblock.state"]
+    CHECK["🔍 Check /var/tmp/adblock.paused"]
     CMD --> CHECK
 
     CHECK -->|"State = ACTIVE"| ACT_1
@@ -280,7 +280,7 @@ graph TD
     subgraph L4_Detail["🔵 Level 4: Device & Smart TV Rollback"]
         L4_When["⚡ When: Debloated TV/device package\ncauses unwanted UI side-effect"]
         L4_Action1["🤖 Auto: sh backups/restore_ip_ts.sh"]
-        L4_Action2["💻 CLI: cargo run -- device restore\n--target device_ip"]
+        L4_Action2["💻 CLI: cargo run --release --manifest-path rust/Cargo.toml\n-p homeshield-cli -- device restore --target device_ip"]
         L4_Impact["✅ Impact: Re-enables all disabled\nAndroid packages to original state"]
     end
 
@@ -357,12 +357,12 @@ Connect via Telnet to gateway (`telnet 192.168.1.1`) and execute:
 killall -9 homeshield-daemon watchdog.sh adblock.sh 2>/dev/null
 
 # 2. Flush all iptables & ip6tables DNS redirection rules
-iptables -t nat -D PREROUTING -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
-iptables -t nat -D PREROUTING -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
+iptables -t nat -D PREROUTING -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
+iptables -t nat -D PREROUTING -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
 iptables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
 ip6tables -D FORWARD -i br0 -p udp --dport 53 -j REJECT 2>/dev/null
 ip6tables -D FORWARD -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null
-ip6tables -D FORWARD -i br0 -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
+ip6tables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
 
 # 3. Restore default system hosts file
 echo "127.0.0.1 localhost" > /var/tmp/hosts

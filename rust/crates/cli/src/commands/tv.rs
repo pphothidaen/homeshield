@@ -52,7 +52,112 @@ const PROTECTED_PACKAGES: &[&str] = &[
     "com.oppo.launcher",
     "com.android.networkstack",
     "com.google.android.networkstack",
+    "com.android.shell",
+    "com.android.webview",
+    "com.google.android.webview",
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+    "com.android.providers.tv",
+    "com.android.captiveportallogin",
 ];
+
+/// Validate a target device IPv4/IPv6 address with optional `:port`, returning
+/// `(host_ip, normalized_adb_target, safe_filename_tag)`.
+fn validate_tv_target(raw: &str) -> Result<(String, String, String)> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '/' | ';' | '|' | '&' | '$' | '`' | '\'' | '"' | '\\'))
+    {
+        bail!("Invalid TV target address: {raw:?}");
+    }
+
+    let (host, port): (&str, Option<u16>) = if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            bail!("Invalid IPv6 TV target: {raw:?}");
+        };
+        let ip_part = &rest[..end];
+        let after = &rest[end + 1..];
+        if after.is_empty() {
+            (ip_part, None)
+        } else if let Some(port_str) = after.strip_prefix(':') {
+            let p: u16 = port_str
+                .parse()
+                .ok()
+                .filter(|&v| v > 0)
+                .with_context(|| format!("Invalid TV target port: {raw:?}"))?;
+            (ip_part, Some(p))
+        } else {
+            bail!("Invalid TV target port syntax: {raw:?}");
+        }
+    } else if trimmed.parse::<std::net::IpAddr>().is_ok() {
+        (trimmed, None)
+    } else if let Some((h, p_str)) = trimmed.rsplit_once(':') {
+        let p: u16 = p_str
+            .parse()
+            .ok()
+            .filter(|&v| v > 0)
+            .with_context(|| format!("Invalid TV target port: {raw:?}"))?;
+        (h, Some(p))
+    } else {
+        bail!("Invalid TV IP address: {raw:?}");
+    };
+
+    let parsed: std::net::IpAddr = host
+        .parse()
+        .with_context(|| format!("Invalid TV IP address: {raw:?}"))?;
+    let effective_port = port.unwrap_or(5555);
+    let adb_target = match parsed {
+        std::net::IpAddr::V6(v6) => format!("[{v6}]:{effective_port}"),
+        std::net::IpAddr::V4(v4) => format!("{v4}:{effective_port}"),
+    };
+    let mut safe_ip = parsed.to_string().replace(['.', ':'], "_");
+    if effective_port != 5555 {
+        safe_ip = format!("{safe_ip}_{effective_port}");
+    }
+    Ok((parsed.to_string(), adb_target, safe_ip))
+}
+
+fn validate_pkg_name(pkg: &str) -> Result<&str> {
+    let mut segs = pkg.split('.');
+    let Some(first) = segs.next() else {
+        bail!("Invalid Android package name: {pkg:?}");
+    };
+    let valid_first = !first.is_empty()
+        && first.as_bytes()[0].is_ascii_alphabetic()
+        && first
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let valid_rest = segs.all(|s| {
+        !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    });
+    if !valid_first || !valid_rest {
+        bail!("Invalid Android package name: {pkg:?}");
+    }
+    Ok(pkg)
+}
+
+fn shell_quote_posix(arg: &str) -> String {
+    if !arg.is_empty()
+        && arg
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '/' | ':' | '-'))
+    {
+        arg.to_string()
+    } else {
+        format!("'{}'", arg.replace('\'', "'\\''"))
+    }
+}
+
+fn is_adb_action_success(code: i32, out: &str, expected_phrase: &str) -> bool {
+    if out.contains(expected_phrase) {
+        return true;
+    }
+    let lower = out.to_ascii_lowercase();
+    code == 0 && !lower.contains("error") && !lower.contains("exception")
+}
 
 /// Built-in OEM telemetry packages across phones, tablets, set-top boxes, and IoT Android builds.
 /// Merged via Composite Pattern with CleanYourTV's upstream `facts.tsv`.
@@ -339,7 +444,7 @@ pub fn parse_router_leases(leases_output: &str) -> Vec<(String, String, String, 
         }
 
         let Some(ip) = ip_match else { continue };
-        if ip.starts_with("127.") || !seen_ips.insert(ip.clone()) {
+        if ip.starts_with("127.") || ip == "0.0.0.0" || mac_match.as_deref() == Some("00:00:00:00:00:00") || !seen_ips.insert(ip.clone()) {
             continue;
         }
 
@@ -523,7 +628,7 @@ fn builtin_device_fact(pkg: &str) -> Option<PackageFact> {
 }
 
 async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
-    let target = format!("{target_ip}:5555");
+    let (_host, target, _) = validate_tv_target(target_ip)?;
     println!("[*] Connecting to Android/IoT device at {target}...");
     let (_code, out) = run_adb(&["connect", &target], 8).await?;
     if !out.contains("connected to") && !out.contains("already connected") {
@@ -540,8 +645,17 @@ async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
 
     let (_dcode, dev_out) = run_adb(&["devices"], 5).await?;
     for line in dev_out.lines() {
-        if line.contains(&target) && line.contains("unauthorized") {
-            bail!("Device is unauthorized. Please check the device screen and select 'Always allow from this computer'.");
+        let mut cols = line.split_whitespace();
+        if cols.next() == Some(target.as_str()) {
+            match cols.next() {
+                Some("unauthorized") => {
+                    bail!("Device is unauthorized. Please check the device screen and select 'Always allow from this computer'.");
+                }
+                Some("offline") => {
+                    bail!("Device {target} is offline. Verify network connectivity and USB/Network debugging on the device.");
+                }
+                _ => {}
+            }
         }
     }
 
@@ -572,13 +686,25 @@ async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
 }
 
 async fn get_installed_packages(tv_ip: &str) -> Result<(Vec<String>, Vec<String>)> {
-    let target = format!("{tv_ip}:5555");
-    let (_, all_out) = run_adb(&["-s", &target, "shell", "pm", "list", "packages"], 15).await?;
-    let (_, dis_out) = run_adb(
+    let (_host, target, _) = validate_tv_target(tv_ip)?;
+    let (all_code, all_out) = run_adb(&["-s", &target, "shell", "pm", "list", "packages"], 15).await?;
+    if all_code != 0 || all_out.trim_start().starts_with("error:") {
+        bail!(
+            "Failed to list packages on {target}: {}",
+            all_out.trim()
+        );
+    }
+    let (dis_code, dis_out) = run_adb(
         &["-s", &target, "shell", "pm", "list", "packages", "-d"],
         15,
     )
     .await?;
+    if dis_code != 0 || dis_out.trim_start().starts_with("error:") {
+        bail!(
+            "Failed to list disabled packages on {target}: {}",
+            dis_out.trim()
+        );
+    }
 
     let parse_pkgs = |raw: &str| -> Vec<String> {
         let mut pkgs: Vec<String> = raw
@@ -647,15 +773,19 @@ async fn create_snapshot_and_rollback_script(
     disabled_pkgs: &[String],
     target_disable: &[String],
 ) -> Result<(PathBuf, PathBuf)> {
+    let (host_ip, adb_target, safe_ip) = validate_tv_target(tv_ip)?;
+    for pkg in target_disable {
+        validate_pkg_name(pkg)?;
+    }
+
     tokio::fs::create_dir_all(backup_dir).await?;
     let timestamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-    let safe_ip = tv_ip.replace('.', "_");
 
     let snapshot_file = backup_dir.join(format!("tv_snapshot_{safe_ip}_{timestamp}.json"));
     let restore_sh_file = backup_dir.join(format!("restore_{safe_ip}_{timestamp}.sh"));
 
     let snapshot = TvSnapshot {
-        tv_ip: tv_ip.to_string(),
+        tv_ip: host_ip.clone(),
         timestamp: timestamp.clone(),
         all_packages: all_pkgs.to_vec(),
         originally_disabled: disabled_pkgs.to_vec(),
@@ -665,17 +795,24 @@ async fn create_snapshot_and_rollback_script(
 
     let mut lines = vec![
         "#!/bin/sh".to_string(),
-        format!("# Standalone Rollback Script for Smart TV at {tv_ip}"),
+        format!("# Standalone Rollback Script for Smart TV at {host_ip}"),
         format!("# Generated by HomeShield on {timestamp}"),
-        "# Usage: sh restore.sh [TV_IP]".to_string(),
+        "# Usage: sh restore.sh [TV_IP[:PORT]]".to_string(),
         String::new(),
-        format!("TV_TARGET=\"${{1:-{tv_ip}:5555}}\""),
+        format!("RAW_TARGET=\"${{1:-{adb_target}}}\""),
+        "case \"$RAW_TARGET\" in".to_string(),
+        "    *:*) TV_TARGET=\"$RAW_TARGET\" ;;".to_string(),
+        "    *) TV_TARGET=\"${RAW_TARGET}:5555\" ;;".to_string(),
+        "esac".to_string(),
         "echo \"Connecting to ${TV_TARGET}...\"".to_string(),
         "adb connect \"${TV_TARGET}\"".to_string(),
         "echo \"Re-enabling packages...\"".to_string(),
     ];
     for pkg in target_disable {
-        lines.push(format!("adb -s \"${{TV_TARGET}}\" shell pm enable {pkg}"));
+        let quoted_pkg = shell_quote_posix(pkg);
+        lines.push(format!(
+            "adb -s \"${{TV_TARGET}}\" shell pm enable {quoted_pkg}"
+        ));
     }
     lines.push(String::new());
     lines.push("echo \"Rollback complete! All packages restored.\"".to_string());
@@ -807,6 +944,7 @@ async fn cmd_analyze(tv_ip: &str) -> Result<()> {
 }
 
 async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
+    let (_, target, _) = validate_tv_target(tv_ip)?;
     let category = connect_and_verify_device(tv_ip).await?;
     println!("[*] Running Safe Debloat on {tv_ip} ({category}, Dry Run: {dry_run})...");
     let facts = fetch_facts(Path::new(CACHE_FILE), false).await?;
@@ -817,45 +955,54 @@ async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
         .to_disable
         .into_iter()
         .filter(|c| !c.already_disabled)
+        .filter(|c| validate_pkg_name(&c.package).is_ok())
         .map(|c| c.package)
         .collect();
+
+    if dry_run {
+        println!("\n=== CLEAN OPERATION SUMMARY ===");
+        println!("Target Packages to Disable: {}", to_disable.len());
+        println!("Successfully Disabled:      0");
+        println!("Snapshot Backup Created:    (skipped in dry-run)");
+        println!("Standalone Rollback Script: (skipped in dry-run)");
+        return Ok(());
+    }
+
+    let mut disabled_count = 0usize;
+    let mut actually_disabled = Vec::new();
+    let mut failed = Vec::new();
+
+    for pkg in &to_disable {
+        let (code, out) = run_adb(
+            &[
+                "-s",
+                &target,
+                "shell",
+                "pm",
+                "disable-user",
+                "--user",
+                "0",
+                pkg,
+            ],
+            15,
+        )
+        .await?;
+        if is_adb_action_success(code, &out, "new state: disabled") {
+            disabled_count += 1;
+            actually_disabled.push(pkg.clone());
+        } else {
+            failed.push((pkg.clone(), out.trim().to_string()));
+        }
+    }
 
     let (snapshot_file, rollback_script) = create_snapshot_and_rollback_script(
         Path::new(BACKUP_DIR),
         tv_ip,
         &all_pkgs,
         &dis_pkgs,
-        &to_disable,
+        &actually_disabled,
     )
     .await?;
-
-    let mut disabled_count = 0usize;
-    let mut failed = Vec::new();
-
-    if !dry_run {
-        let target = format!("{tv_ip}:5555");
-        for pkg in &to_disable {
-            let (code, out) = run_adb(
-                &[
-                    "-s",
-                    &target,
-                    "shell",
-                    "pm",
-                    "disable-user",
-                    "--user",
-                    "0",
-                    pkg,
-                ],
-                15,
-            )
-            .await?;
-            if out.contains("new state: disabled") || code == 0 {
-                disabled_count += 1;
-            } else {
-                failed.push((pkg.clone(), out.trim().to_string()));
-            }
-        }
-    }
 
     println!("\n=== CLEAN OPERATION SUMMARY ===");
     println!("Target Packages to Disable: {}", to_disable.len());
@@ -869,13 +1016,12 @@ async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
         }
     }
     println!("\nNote: You can rollback anytime with:");
-    println!("  homeshield tv restore --target {tv_ip}");
+    println!("  homeshield device restore --target {tv_ip}");
     println!("  OR directly on host: sh {}", rollback_script.display());
     Ok(())
 }
 
-fn find_latest_snapshot(backup_dir: &Path, tv_ip: &str) -> Result<PathBuf> {
-    let safe_ip = tv_ip.replace('.', "_");
+fn find_latest_snapshot(backup_dir: &Path, safe_ip: &str) -> Result<PathBuf> {
     let prefix = format!("tv_snapshot_{safe_ip}_");
     let mut matches: Vec<PathBuf> = std::fs::read_dir(backup_dir)
         .with_context(|| format!("Failed to read backup dir {}", backup_dir.display()))?
@@ -889,31 +1035,45 @@ fn find_latest_snapshot(backup_dir: &Path, tv_ip: &str) -> Result<PathBuf> {
     matches.sort();
     matches
         .pop()
-        .with_context(|| format!("No snapshots found for {tv_ip} in {}", backup_dir.display()))
+        .with_context(|| format!("No snapshots found for {safe_ip} in {}", backup_dir.display()))
 }
 
 async fn cmd_restore(tv_ip: &str, snapshot: Option<PathBuf>) -> Result<()> {
+    let (_, target, safe_ip) = validate_tv_target(tv_ip)?;
     let _category = connect_and_verify_device(tv_ip).await?;
     println!("[*] Restoring disabled packages on {tv_ip}...");
     let snap_path = match snapshot {
         Some(p) => p,
-        None => find_latest_snapshot(Path::new(BACKUP_DIR), tv_ip)?,
+        None => find_latest_snapshot(Path::new(BACKUP_DIR), &safe_ip)?,
     };
 
     let raw = tokio::fs::read_to_string(&snap_path).await?;
     let snap: TvSnapshot = serde_json::from_str(&raw)?;
-    let target = format!("{tv_ip}:5555");
     let mut restored = 0usize;
+    let mut failed = Vec::new();
 
     for pkg in &snap.newly_disabled {
+        if let Err(err) = validate_pkg_name(pkg) {
+            failed.push((pkg.clone(), err.to_string()));
+            continue;
+        }
         let (code, out) = run_adb(&["-s", &target, "shell", "pm", "enable", pkg], 15).await?;
-        if out.contains("new state: enabled") || code == 0 {
+        if is_adb_action_success(code, &out, "new state: enabled") {
             restored += 1;
+        } else {
+            failed.push((pkg.clone(), out.trim().to_string()));
         }
     }
 
     println!("[+] Successfully restored {restored} package(s)!");
     println!("    Snapshot used: {}", snap_path.display());
+    if !failed.is_empty() {
+        eprintln!("\n[!] Failed to restore {} package(s):", failed.len());
+        for (pkg, err) in &failed {
+            eprintln!("  - {pkg}: {err}");
+        }
+        bail!("{} package(s) failed during restore", failed.len());
+    }
     Ok(())
 }
 

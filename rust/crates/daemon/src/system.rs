@@ -102,7 +102,14 @@ impl SystemOps for RealSystem {
             .stdout
             .take()
             .ok_or_else(|| io::Error::new(io::ErrorKind::BrokenPipe, "missing curl stdout"))?;
-        let added = compiler.process_reader(BufReader::new(stdout))?;
+        let added = match compiler.process_reader(BufReader::new(stdout)) {
+            Ok(n) => n,
+            Err(err) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(err);
+            }
+        };
         let status = child.wait()?;
         if !status.success() && added == 0 {
             return Err(io::Error::other(format!(

@@ -83,7 +83,9 @@ pub fn is_valid_domain(domain: &str) -> bool {
     };
     let tld = &domain[dot_pos + 1..];
     if tld.is_empty()
-        || !tld.bytes().all(|b| b.is_ascii_alphanumeric())
+        || tld.starts_with('-')
+        || tld.ends_with('-')
+        || !tld.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
         || !tld.bytes().any(|b| b.is_ascii_alphabetic())
     {
         return false;
@@ -114,6 +116,11 @@ pub fn parse_domain_line(raw_line: &str) -> Option<Cow<'_, str>> {
         || trimmed.starts_with('!')
         || trimmed.starts_with('[')
         || trimmed.starts_with("@@")
+        || trimmed.contains("##")
+        || trimmed.contains("#@#")
+        || trimmed.contains("#?#")
+        || trimmed.contains("#$#")
+        || trimmed.contains("#%#")
     {
         return None;
     }
@@ -135,6 +142,23 @@ pub fn parse_domain_line(raw_line: &str) -> Option<Cow<'_, str>> {
         let end = rest
             .find(|c: char| c == '^' || c == '$' || c == '/' || c == '#' || c.is_ascii_whitespace())
             .unwrap_or(rest.len());
+        let suffix = &rest[end..];
+        if suffix.starts_with('/') {
+            return None;
+        }
+        if let Some(dollar_idx) = suffix.find('$') {
+            let opts = suffix[dollar_idx + 1..].to_ascii_lowercase();
+            if opts.contains("badfilter")
+                || opts.contains("domain=")
+                || opts.contains("removeparam")
+                || opts.contains("csp")
+                || opts.contains("redirect")
+                || opts.contains("header")
+                || opts.contains("rewrite")
+            {
+                return None;
+            }
+        }
         let domain = &rest[..end];
         if domain.contains('*') {
             return None;
@@ -201,15 +225,16 @@ impl BlocklistCompiler {
     /// Stream and parse lines from a reader without retaining raw source text in memory.
     /// Returns the number of newly added unique domains from this reader.
     pub fn process_reader<R: BufRead>(&mut self, mut reader: R) -> io::Result<usize> {
-        let mut line = String::with_capacity(256);
+        let mut raw_buf = Vec::with_capacity(256);
         let mut added = 0usize;
 
         loop {
-            line.clear();
-            if reader.read_line(&mut line)? == 0 {
+            raw_buf.clear();
+            if reader.read_until(b'\n', &mut raw_buf)? == 0 {
                 break;
             }
             self.raw_lines += 1;
+            let line = String::from_utf8_lossy(&raw_buf);
 
             if let Some(domain) = parse_domain_line(&line) {
                 let d_ref = domain.as_ref();
@@ -285,17 +310,18 @@ pub fn stream_precompiled_hosts<R: BufRead, W: Write>(
     block_apple_private_relay: bool,
 ) -> io::Result<(usize, usize)> {
     let mut buf = BufWriter::with_capacity(128 * 1024, writer);
-    let mut line = String::with_capacity(256);
+    let mut raw_buf = Vec::with_capacity(256);
     let mut prev = String::with_capacity(128);
     let mut cdn_count = 0usize;
     let mut seen_canary = false;
     let mut seen_apple = [false; 3];
 
     loop {
-        line.clear();
-        if reader.read_line(&mut line)? == 0 {
+        raw_buf.clear();
+        if reader.read_until(b'\n', &mut raw_buf)? == 0 {
             break;
         }
+        let line = String::from_utf8_lossy(&raw_buf);
         if let Some(domain) = parse_domain_line(&line) {
             let d_ref = domain.as_ref();
             if whitelist.contains(d_ref) || d_ref == prev.as_str() {
@@ -495,5 +521,37 @@ r1---sn-test.googlevideo.com
         assert!(text.contains("0.0.0.0 use-application-dns.net\n"));
         assert!(text.contains("0.0.0.0 mask-h2.icloud.com\n"));
         assert!(text.contains("0.0.0.0 mask-api.fe.apple-dns.net\n"));
+    }
+
+    #[test]
+    fn test_rejects_cosmetic_path_badfilter_accepts_punycode_and_non_utf8() {
+        let mut raw_bytes: Vec<u8> = Vec::new();
+        raw_bytes.extend_from_slice(
+            b"\
+ads.example.com##.banner\n\
+ads.example.com#@#.hidden\n\
+ads.example.com#$#abort-on-property-read\n\
+||path.only.example.com/banner.js^\n\
+||exception.example.com^$badfilter\n\
+||scoped.example.com^$domain=news.example.com\n\
+0.0.0.0 example.xn--o3cw4h\n",
+        );
+        // Invalid UTF-8 byte sequence followed by a valid domain line
+        raw_bytes.extend_from_slice(b"# bad utf8 \xff\xfe\xfd\n0.0.0.0 after-bad-utf8.test\n");
+
+        let mut compiler = BlocklistCompiler::new(HashSet::new());
+        compiler
+            .process_reader(Cursor::new(raw_bytes))
+            .expect("lossy utf8 feed should not fail");
+
+        let mut out = Vec::new();
+        compiler.write_hosts(&mut out).expect("write hosts");
+        let text = String::from_utf8(out).expect("utf8");
+        assert!(text.contains("0.0.0.0 example.xn--o3cw4h\n"));
+        assert!(text.contains("0.0.0.0 after-bad-utf8.test\n"));
+        assert!(!text.contains("ads.example.com"));
+        assert!(!text.contains("path.only.example.com"));
+        assert!(!text.contains("exception.example.com"));
+        assert!(!text.contains("scoped.example.com"));
     }
 }

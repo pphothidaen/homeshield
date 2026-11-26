@@ -15,7 +15,7 @@ CONF="/userconfig/adblock.conf"
 ensure_base_hosts() {
     if [ ! -f /var/tmp/hosts.base ]; then
         if [ -f /var/tmp/hosts ]; then
-            grep -v "^0\.0\.0\.0" /var/tmp/hosts > /var/tmp/hosts.base 2>/dev/null
+            awk '!/^(0\.0\.0\.0|::)[[:space:]]/' /var/tmp/hosts > /var/tmp/hosts.base 2>/dev/null
         fi
         if [ ! -s /var/tmp/hosts.base ]; then
             echo "127.0.0.1 localhost.localdomain localhost" > /var/tmp/hosts.base
@@ -32,20 +32,22 @@ apply_hosts() {
     fi
 
     src=""
-    if [ -f /var/tmp/adblock.hosts ] && [ -s /var/tmp/adblock.hosts ]; then
+    if [ -s /var/tmp/adblock.hosts ]; then
         src="/var/tmp/adblock.hosts"
-    elif [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
+    elif [ -s "$BACKUP_FILE" ]; then
         cp "$BACKUP_FILE" /var/tmp/adblock.hosts
         src="/var/tmp/adblock.hosts"
     fi
 
     if [ -n "$src" ]; then
-        awk '{print; sub(/^0\.0\.0\.0/, "::"); print}' "$src" > /var/tmp/adblock.dual
-        cat /var/tmp/hosts.base /var/tmp/adblock.dual > /var/tmp/hosts.new
-        mv /var/tmp/hosts.new /var/tmp/hosts
-        rm -f /var/tmp/adblock.dual
-        killall -HUP dnsmasq 2>/dev/null
-        return 0
+        if awk 'NR==FNR { print; next } /^0\.0\.0\.0 / { print; sub(/^0\.0\.0\.0/, "::"); print }' /var/tmp/hosts.base "$src" > /var/tmp/hosts.new 2>/dev/null \
+            && [ -s /var/tmp/hosts.new ] \
+            && mv /var/tmp/hosts.new /var/tmp/hosts; then
+            killall -HUP dnsmasq 2>/dev/null
+            return 0
+        fi
+        rm -f /var/tmp/hosts.new
+        return 1
     fi
     return 1
 }
@@ -65,7 +67,7 @@ do_update() {
         cdn_cnt=$(awk 'END {print NR}' "$tmp_cdn" 2>/dev/null || echo 0)
         [ -z "$cdn_cnt" ] && cdn_cnt=0
         if [ "$cdn_cnt" -gt 1000 ]; then
-            cat "$tmp_cdn" > "$tmp_merged"
+            mv -f "$tmp_cdn" "$tmp_merged"
             cdn_ok=1
         fi
         rm -f "$tmp_cdn"
@@ -85,62 +87,101 @@ do_update() {
         done
     fi
 
-    total_lines=$(awk 'END {print NR}' "$tmp_merged" 2>/dev/null || echo 0)
-    [ -z "$total_lines" ] && total_lines=0
+    tmp_parsed="/var/tmp/adblock.hosts.new"
+    rm -f "$tmp_parsed"
+    wl_arg=""
+    [ -s "$WHITELIST_FILE" ] && wl_arg="$WHITELIST_FILE"
 
-    # 2. Strict validation: merged file must contain valid entries (> 1000)
-    if [ "$total_lines" -gt 1000 ]; then
-        # 3. Universal parser: supports Hosts (0.0.0.0/127.0.0.1), Adblock (||domain^), and Plain domain
-        if [ -f "$WHITELIST_FILE" ] && [ -s "$WHITELIST_FILE" ]; then
-            awk 'NR==FNR { if ($1 ~ /^#/ || NF==0) next; wl[$1]=1; next }
-                 {
-                     if ($0 ~ /^#/ || NF==0) next;
-                     d = "";
-                     if ($1 == "0.0.0.0" || $1 == "127.0.0.1") { d = $2; }
-                     else if ($0 ~ /^\|\|/) { d = substr($0, 3); sub(/\^.*$/, "", d); }
-                     else if ($0 ~ /^[a-zA-Z0-9_][-a-zA-Z0-9_.]*\.[a-zA-Z0-9]+$/) { d = $1; }
-                     if (d != "" && !(d in wl) && !seen[d]++) {
-                         print "0.0.0.0", d;
-                     }
-                 }' "$WHITELIST_FILE" "$tmp_merged" > /var/tmp/adblock.hosts 2>/dev/null
-        else
-            awk '{
-                     if ($0 ~ /^#/ || NF==0) next;
-                     d = "";
-                     if ($1 == "0.0.0.0" || $1 == "127.0.0.1") { d = $2; }
-                     else if ($0 ~ /^\|\|/) { d = substr($0, 3); sub(/\^.*$/, "", d); }
-                     else if ($0 ~ /^[a-zA-Z0-9_][-a-zA-Z0-9_.]*\.[a-zA-Z0-9]+$/) { d = $1; }
-                     if (d != "" && !seen[d]++) {
-                         print "0.0.0.0", d;
-                     }
-                 }' "$tmp_merged" > /var/tmp/adblock.hosts 2>/dev/null
-        fi
-        rm -f "$tmp_merged"
+    # 2. Universal parser into staging file (strips CRLF, lowercases, filters reserved/cosmetic/path/IP rules)
+    awk -v has_wl="$([ -n "$wl_arg" ] && echo 1 || echo 0)" '
+        BEGIN {
+            res["localhost"]=1; res["localhost.localdomain"]=1; res["local"]=1;
+            res["broadcasthost"]=1; res["0.0.0.0"]=1;
+            res["ip6-localhost"]=1; res["ip6-loopback"]=1; res["ip6-localnet"]=1;
+            res["ip6-mcastprefix"]=1; res["ip6-allnodes"]=1; res["ip6-allrouters"]=1; res["ip6-allhosts"]=1;
+        }
+        has_wl && NR==FNR {
+            sub(/\r$/, "");
+            sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "");
+            if ($0 ~ /^#/ || $0 == "") next;
+            split($0, a, /[ \t]+/);
+            if (a[1] != "") wl[tolower(a[1])] = 1;
+            next;
+        }
+        {
+            sub(/\r$/, "");
+            sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "");
+            if ($0 == "" || $0 ~ /^(#|!|\[|@@)/) next;
+            if ($0 ~ /(##|#@#|#\?#|#\$#|#%#)/) next;
+            d = "";
+            if ($0 ~ /^(0\.0\.0\.0|127\.0\.0\.1)[ \t]+/) {
+                sub(/#.*$/, "");
+                split($0, f, /[ \t]+/);
+                d = f[2];
+            } else if ($0 ~ /^\|\|/) {
+                rest = substr($0, 3);
+                if (rest ~ /^[^^$]*\//) next;
+                lo = tolower(rest);
+                if (lo ~ /\$(.*)(badfilter|domain=|removeparam|csp|redirect|header|rewrite)/) next;
+                sub(/[\^$\/# \t].*$/, "", rest);
+                if (index(rest, "*") > 0) next;
+                d = rest;
+            } else {
+                sub(/#.*$/, "");
+                sub(/[ \t]+$/, "");
+                if ($0 !~ /[ \t]/) d = $0;
+            }
+            d = tolower(d);
+            if (d == "" || (d in res) || (d in wl)) next;
+            if (d ~ /^[a-z0-9_][-a-z0-9_.]*\.[a-z0-9-]*[a-z][a-z0-9-]*$/ && d !~ /\.\./ && !seen[d]++) {
+                print "0.0.0.0", d;
+            }
+        }' ${wl_arg:+"$wl_arg"} "$tmp_merged" > "$tmp_parsed" 2>/dev/null
+    rm -f "$tmp_merged"
 
-        # 4. Anti-Bypass: Append Canary Domains if enabled
+    parsed_lines=$(awk 'END {print NR}' "$tmp_parsed" 2>/dev/null || echo 0)
+    [ -z "$parsed_lines" ] && parsed_lines=0
+
+    # 3. Strict fail-closed validation on parsed domains (> 1000) before replacing RAM/Flash
+    if [ "$parsed_lines" -gt 1000 ]; then
+        # 4. Anti-Bypass: Append Canary Domains if enabled (respecting whitelist & avoiding duplicates)
         [ -z "$BLOCK_CANARY_DOH" ] && BLOCK_CANARY_DOH=1
         [ -z "$BLOCK_APPLE_PRIVATE_RELAY" ] && BLOCK_APPLE_PRIVATE_RELAY=1
 
+        add_canary() {
+            cdom="$1"
+            if [ -n "$wl_arg" ] && grep -qi "^${cdom}$" "$wl_arg" 2>/dev/null; then
+                return 0
+            fi
+            if ! grep -q "^0\.0\.0\.0 ${cdom}$" "$tmp_parsed" 2>/dev/null; then
+                echo "0.0.0.0 ${cdom}" >> "$tmp_parsed"
+            fi
+        }
+
         if [ "$BLOCK_CANARY_DOH" = "1" ]; then
-            echo "0.0.0.0 use-application-dns.net" >> /var/tmp/adblock.hosts
+            add_canary "use-application-dns.net"
         fi
         if [ "$BLOCK_APPLE_PRIVATE_RELAY" = "1" ]; then
-            echo "0.0.0.0 mask.icloud.com" >> /var/tmp/adblock.hosts
-            echo "0.0.0.0 mask-h2.icloud.com" >> /var/tmp/adblock.hosts
-            echo "0.0.0.0 mask-api.fe.apple-dns.net" >> /var/tmp/adblock.hosts
+            add_canary "mask.icloud.com"
+            add_canary "mask-h2.icloud.com"
+            add_canary "mask-api.fe.apple-dns.net"
         fi
 
-        # 5. Save persistent flash backup & timestamps
-        cp /var/tmp/adblock.hosts "$BACKUP_FILE" 2>/dev/null
+        mv -f "$tmp_parsed" /var/tmp/adblock.hosts
+
+        # 5. Save persistent flash backup only if changed (zero Flash wear)
+        if [ ! -f "$BACKUP_FILE" ] || ! cmp -s /var/tmp/adblock.hosts "$BACKUP_FILE" 2>/dev/null; then
+            cp /var/tmp/adblock.hosts "$BACKUP_FILE" 2>/dev/null
+        fi
         date +"%Y-%m-%d %H:%M:%S" > "$LAST_UPDATE_FILE"
         date +%s > "$LAST_EPOCH_FILE"
 
         apply_hosts
-        return 0
+        return $?
     fi
 
     # Fail-closed: clean up corrupted temp files, keep existing blocklist intact
-    rm -f "$tmp_merged"
+    rm -f "$tmp_parsed"
     return 1
 }
 
@@ -161,14 +202,13 @@ do_check() {
     fi
 
     last=$(cat "$LAST_EPOCH_FILE" 2>/dev/null)
-    [ -z "$last" ] && last=0
+    case "$last" in ''|*[!0-9]*) last=0;; esac
     elapsed=$(awk -v n="$now" -v l="$last" 'BEGIN { print n - l }')
 
     # Trigger update if past interval (24h) or never updated
     if [ "$last" -eq 0 ] || [ "$elapsed" -ge "$UPDATE_INTERVAL_SECONDS" ]; then
-        if ping -c 1 -T 3 8.8.8.8 >/dev/null 2>&1 || ping -c 1 1.1.1.1 >/dev/null 2>&1; then
-            do_update
-            return 0
+        if ping -c 1 -W 3 8.8.8.8 >/dev/null 2>&1 || ping -c 1 -W 3 1.1.1.1 >/dev/null 2>&1; then
+            do_update && return 0
         fi
     fi
 
@@ -225,7 +265,9 @@ do_status() {
     fi
 
     last_ep=$(cat "$LAST_EPOCH_FILE" 2>/dev/null || echo 0)
+    case "$last_ep" in ''|*[!0-9]*) last_ep=0;; esac
     now_ep=$(date +%s 2>/dev/null || echo 0)
+    case "$now_ep" in ''|*[!0-9]*) now_ep=0;; esac
     if [ "$last_ep" -gt 0 ] && [ "$now_ep" -ge "$last_ep" ]; then
         awk_calc=$(awk -v n="$now_ep" -v l="$last_ep" -v intv="$UPDATE_INTERVAL_SECONDS" 'BEGIN {
             diff = n - l;
@@ -292,4 +334,4 @@ case "$ACTION" in
         exit 1
         ;;
 esac
-exit 0
+exit $?

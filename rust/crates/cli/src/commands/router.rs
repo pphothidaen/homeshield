@@ -37,10 +37,11 @@ impl RouterAuthOptions {
 
     pub fn merge_with_env(cli: Self) -> Self {
         let env = Self::from_env();
+        let norm_user = |u: Option<String>| u.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         Self {
-            telnet_user: cli.telnet_user.or(env.telnet_user),
+            telnet_user: norm_user(cli.telnet_user).or(env.telnet_user),
             telnet_pass: cli.telnet_pass.or(env.telnet_pass),
-            factory_user: cli.factory_user.or(env.factory_user),
+            factory_user: norm_user(cli.factory_user).or(env.factory_user),
             factory_pass: cli.factory_pass.or(env.factory_pass),
             skip_factory: cli.skip_factory || env.skip_factory,
         }
@@ -94,10 +95,8 @@ pub async fn connect_router_with_options(
     let (user, pass) = match fac_res {
         Ok(creds) => creds,
         Err(fac_err) => {
-            if TelnetSession::probe_telnet(ip, 1000).await {
-                if let Ok(session) = TelnetSession::connect(ip, t_user, t_pass, 1).await {
-                    return Ok(session);
-                }
+            if !explicit_telnet && TelnetSession::probe_telnet(ip, 1000).await {
+                return TelnetSession::connect(ip, t_user, t_pass, 1).await;
             }
             return Err(fac_err);
         }
@@ -105,7 +104,7 @@ pub async fn connect_router_with_options(
 
     match TelnetSession::connect(ip, &user, &pass, 3).await {
         Ok(session) => Ok(session),
-        Err(err) if err.to_string().contains("Connection refused") => {
+        Err(err) if crate::telnet::client::is_connection_refused(&err) => {
             bail!(
                 "Hardened firmware detected on {ip} (Factory Mode succeeded, but Telnet port 23 refused). \
                  For ZTE F6107A PON_6.0 / PON_7.0+, backup config.bin from Web UI, run \

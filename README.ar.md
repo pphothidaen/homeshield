@@ -1,7 +1,7 @@
-<! ---
+<!--
 Arabic translation of HomeShield README (machine-translated).
 For official localized versions, consider contributing native translations.
---->
+-->
 <div align="center">
  <img src="docs/images/banner-3-steps.png" alt="HomeShield Banner" width="100%" />
 </div>
@@ -28,7 +28,6 @@ For official localized versions, consider contributing native translations.
   🌐 <b>Languages / لغات:</b> English | <a href="README.md">English</a> | العربية (Arabic) | <a href="README.es.md">Español (Spanish)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a>
 </p>
 
-<! ---
 ---
 
 ## 🏛️ المعمارية
@@ -43,7 +42,7 @@ graph TD
         T0C["🚀 Publish to CDN\nGitHub Pages — hosts.txt"]
         T0A --> T0B --> T0C
     end
-    Tier0 -.-|"⬇️ Daily HTTP Pull (86400s)"| Router
+    Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
     subgraph Router["🌐 Broadband Gateway — ZTE · Huawei · ASUS · OpenWrt / ARMv7 / dnsmasq"]
         subgraph Daemon["⚙️ homeshield-daemon"]
             D1["408 kB VmRSS Rust"]

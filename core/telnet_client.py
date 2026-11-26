@@ -9,6 +9,14 @@ import socket
 import time
 import re
 
+def _has_shell_prompt(buf: bytes) -> bool:
+    """Return True only when buffer ends at an interactive Unix shell prompt (not a login banner)."""
+    lower = buf.lower()
+    if b"login incorrect" in lower or lower.rstrip().endswith(b"login:"):
+        return False
+    return bool(re.search(rb"(?:^|[\r\n])(?:root@[^:\r\n]+:[^\r\n]*[#\$]\s*|[^\r\n]{0,64}[#\$]\s*)$", buf))
+
+
 class TelnetClient:
     @staticmethod
     def probe_port(ip, port, timeout=1.0):
@@ -86,10 +94,10 @@ class TelnetClient:
                     s.setblocking(True)
                     s.settimeout(10.0)
 
-                    if b"#" in banner or b"$" in banner or b"root@" in banner or b"F6107A" in banner:
+                    if _has_shell_prompt(banner):
                         sock = s
                         break
-                    
+
                     # Try sending Ctrl+C again
                     s.sendall(b"\x03\r\n")
                     time.sleep(0.3)
@@ -102,13 +110,13 @@ class TelnetClient:
                     s.setblocking(True)
                     s.settimeout(10.0)
 
-                    if b"#" in banner or b"$" in banner or b"root@" in banner or b"F6107A" in banner:
+                    if _has_shell_prompt(banner):
                         sock = s
                         break
                     s.close()
                 except Exception as e:
                     s.close()
-                    if "Connection refused" in str(e):
+                    if isinstance(e, ConnectionRefusedError) or "Connection refused" in str(e):
                         raise e
                     continue
             if sock:
@@ -129,7 +137,7 @@ class TelnetClient:
                     if not chunk:
                         break
                     resp += chunk
-                    if b"root@F6107A" in resp or b"# " in resp or b"$ " in resp:
+                    if _has_shell_prompt(resp):
                         break
                 except socket.timeout:
                     break

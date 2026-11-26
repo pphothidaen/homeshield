@@ -11,15 +11,15 @@ import re
 import struct
 import zlib
 from hashlib import sha256
+from xml.sax.saxutils import escape as xml_escape
 
 # Ensure Cryptodome compatibility
 try:
     import Crypto
     sys.modules['Cryptodome'] = Crypto
     from Cryptodome.Cipher import AES
-except ImportError:
-    print("[-] Error: pycryptodome is required. Run 'pip3 install pycryptodome'")
-    sys.exit(1)
+except ImportError as exc:
+    raise ImportError("pycryptodome is required. Run 'pip3 install pycryptodome'") from exc
 
 # ZTE container format constants
 PAYLOAD_MAGIC = 0x01020304
@@ -81,7 +81,9 @@ class ZteCrypto:
             if header[2] == 0x4000000:
                 infile.seek(start_pos)
                 return ZteCrypto.read_header(infile, not little_endian)
-            assert header[2] == 4, f"Expected header[2] to be 0x4, was actually 0x{header[2]:X}"
+            if header[2] != 4:
+                infile.seek(start_pos)
+                raise ValueError(f"Invalid ZTE header[2] marker: expected 0x4, got 0x{header[2]:X}")
         else:
             infile.seek(start_pos)
         return infile.tell()
@@ -97,7 +99,14 @@ class ZteCrypto:
         signature_header = struct.unpack(">3I", buf)
         if signature_header[0] == SIGNATURE_MAGIC:
             signature_length = signature_header[2]
-            return infile.read(signature_length)
+            if signature_length > 65536:
+                infile.seek(start_pos)
+                raise ValueError(f"Signature length too large: {signature_length}")
+            sig = infile.read(signature_length)
+            if len(sig) < signature_length:
+                infile.seek(start_pos)
+                raise ValueError("Truncated ZTE signature block.")
+            return sig
         else:
             infile.seek(start_pos)
             return b""
@@ -137,7 +146,7 @@ class ZteCrypto:
             pt = cls.read_payload_type(f, raise_on_error=False)
             aes_hdr_pos = f.tell()
             hdr_bytes = f.read(12)
-            u_len, enc_len, _ = struct.unpack(">3I", hdr_bytes) if len(hdr_bytes) == 12 else (0, 0, 0)
+            u_len, enc_len, _ = struct.unpack(">3I", hdr_bytes) if (pt is not None and len(hdr_bytes) == 12) else (0, 0, 0)
         return {
             "little_endian": is_le,
             "header_len": header_len,
@@ -242,7 +251,7 @@ class ZteCrypto:
                 raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
             u_len, enc_len, _ = struct.unpack(">3I", aes_hdr_bytes)
             ciphertext = f.read(enc_len)
-            if enc_len < 16 or len(ciphertext) < enc_len:
+            if enc_len < 16 or enc_len % 16 != 0 or len(ciphertext) < enc_len:
                 raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
 
         with open(bin_path, "rb") as f:
@@ -326,7 +335,13 @@ class ZteCrypto:
                         c0 = ciphertext[:16]
                         inter0 = AES.new(key_bytes, AES.MODE_ECB).decrypt(c0)
 
-                        for comp_sz in range(1000, 100000):
+                        derived_sizes = [60, pos, pos - 60]
+                        cand_sizes = []
+                        for cs in derived_sizes:
+                            if cs >= 60 and cs not in cand_sizes:
+                                cand_sizes.append(cs)
+                        max_fallback = max(100000, u_len + 1024)
+                        for comp_sz in cand_sizes + list(range(60, max_fallback)):
                             hdr = struct.pack(">6I", PAYLOAD_MAGIC, 0, uncomp_len, comp_sz, cls.CHUNK_SIZE, data_crc)
                             if (zlib.crc32(hdr) & 0xFFFFFFFF) == target_crc:
                                 real_p0 = struct.pack(">4I", PAYLOAD_MAGIC, 0, uncomp_len, comp_sz)
@@ -347,17 +362,22 @@ class ZteCrypto:
                 "For PON_7.0+ Payload Type 5 backups, retry with --serial <SN> --mac <MAC> or --key <KEY> --iv <IV>."
             )
 
+        if u_len > len(decrypted_stream):
+            raise ValueError(f"Invalid payload length in {bin_path}: {u_len} > {len(decrypted_stream)}")
+
         pos = 60
         decompressed_data = bytearray()
-        while pos < u_len:
-            u_l, c_l, more = struct.unpack(">3I", decrypted_stream[pos:pos+12])
-            chunk_bytes = decrypted_stream[pos+12:pos+12+c_l]
-            decompressed_data.extend(zlib.decompress(chunk_bytes))
-            pos += 12 + c_l
-            if more == 0:
-                break
-
-        raw_xml = decompressed_data.decode("utf-8")
+        try:
+            while pos < u_len:
+                u_l, c_l, more = struct.unpack(">3I", decrypted_stream[pos:pos+12])
+                chunk_bytes = decrypted_stream[pos+12:pos+12+c_l]
+                decompressed_data.extend(zlib.decompress(chunk_bytes))
+                pos += 12 + c_l
+                if more == 0:
+                    break
+            raw_xml = decompressed_data.decode("utf-8")
+        except (struct.error, zlib.error, UnicodeDecodeError) as e:
+            raise ValueError(f"Corrupt or undecryptable payload stream in {bin_path}: {e}") from e
         outer_header_prefix = raw_file[:aes_hdr_pos]
 
         return raw_xml, sig, matched_key, matched_iv, pt, is_le, outer_header_prefix
@@ -430,15 +450,16 @@ class ZteCrypto:
         new_xml = xml_text
         patches = []
 
-        # 1. DevAuthInfo (Schema-compliant: Enable AU3 root Telnet, preserve exact AU1-AU6 schema)
+        # 1. DevAuthInfo (Schema-compliant: Enable AU3 root Telnet across single/multi-line XML)
         def patch_devauth(m):
             tbl = m.group(0)
-            # Enable AU3 Telnet root while preserving exact ZTE data model schema
-            tbl = tbl.replace(
-                '<DM name="ViewName" val="IGD.AU3" defval="IGD.AU3"/>\n<DM name="Alias" val="" defval=""/>\n<DM name="Enable" val="0"',
-                '<DM name="ViewName" val="IGD.AU3" defval="IGD.AU3"/>\n<DM name="Alias" val="" defval=""/>\n<DM name="Enable" val="1"'
-            )
-            return tbl
+            def patch_au3_row(r_match):
+                row = r_match.group(0)
+                if re.search(r'<DM\b(?=[^>]*\bname="ViewName")(?=[^>]*\bval="IGD\.AU3")', row):
+                    row = re.sub(r'(<DM\b[^>]*\bname="Enable"[^>]*\bval=")[^"]*(")', r'\g<1>1\2', row)
+                    row = re.sub(r'(<DM\b[^>]*\bval=")[^"]*("[^>]*\bname="Enable")', r'\g<1>1\2', row)
+                return row
+            return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_au3_row, tbl, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="DevAuthInfo".*?</Tbl>', patch_devauth, new_xml, flags=re.DOTALL)
         patches.append("DevAuthInfo: Retained schema integrity & enabled Telnet AU3 root")
 
@@ -461,17 +482,19 @@ class ZteCrypto:
         new_xml = re.sub(r'<Tbl name="TelnetCfg".*?</Tbl>', patch_telnet, new_xml, flags=re.DOTALL)
         patches.append("TelnetCfg: Enabled Telnet on LAN & Standalone mode")
 
-        # 4. FWSC (FilterTarget=1 is ACCEPT)
+        # 4. FWSC (FilterTarget=1 is ACCEPT, strictly scoped per Row)
         def patch_fwsc(m):
             b = m.group(0)
-            return re.sub(
-                r'(<DM name="ServiceList" val="TELNET"[^>]*>.*?<DM name="FilterTarget" val=")0(")',
-                r'\g<1>1\2', b, flags=re.DOTALL
-            )
+            def patch_fwsc_row(r_match):
+                row = r_match.group(0)
+                if re.search(r'<DM\b(?=[^>]*\bname="ServiceList")(?=[^>]*\bval="TELNET")', row):
+                    row = re.sub(r'(<DM\b[^>]*\bname="FilterTarget"[^>]*\bval=")0(")', r'\g<1>1\2', row)
+                return row
+            return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_fwsc_row, b, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="FWSC".*?</Tbl>', patch_fwsc, new_xml, flags=re.DOTALL)
         patches.append("FWSC: Verified LAN Telnet filter is ACCEPT (FilterTarget=1)")
 
-        # 5. PortControl
+        # 5. PortControl (scan all rows containing TELNET)
         def patch_portcontrol(m):
             b = m.group(0)
             def patch_row(r_match):
@@ -480,7 +503,7 @@ class ZteCrypto:
                     row = row.replace('<DM name="PortEnable" val="0"', '<DM name="PortEnable" val="1"')
                     row = row.replace('<DM name="PortLANEnable" val="0"', '<DM name="PortLANEnable" val="1"')
                 return row
-            return re.sub(r'<Row No="3">.*?</Row>', patch_row, b, flags=re.DOTALL)
+            return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_row, b, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="PortControl".*?</Tbl>', patch_portcontrol, new_xml, flags=re.DOTALL)
         patches.append("PortControl: Unblocked LAN TELNET ports")
 
@@ -507,9 +530,10 @@ class ZteCrypto:
         """Configures OperMode UplinkMode: 0 = Optical/PON, 1 = LAN1 eWAN (DHCP Client)."""
         mode_val = "1" if str(uplink_mode).lower() in ("1", "lan", "ewan") else "0"
         def set_dm(block, dm_name, value):
+            safe_val = xml_escape(str(value), {'"': '&quot;'})
             return re.sub(
                 rf'(<DM name="{re.escape(dm_name)}" val=")[^"]*(")',
-                lambda m: f"{m.group(1)}{value}{m.group(2)}",
+                lambda m: f"{m.group(1)}{safe_val}{m.group(2)}",
                 block,
             )
         return re.sub(
@@ -527,9 +551,10 @@ class ZteCrypto:
         xml, patches = cls.apply_base_unlock_patches(xml_text)
 
         def set_dm(block, dm_name, value):
+            safe_val = xml_escape(str(value), {'"': '&quot;'})
             return re.sub(
                 rf'(<DM name="{re.escape(dm_name)}" val=")[^"]*(")',
-                lambda m: f"{m.group(1)}{value}{m.group(2)}",
+                lambda m: f"{m.group(1)}{safe_val}{m.group(2)}",
                 block,
             )
 

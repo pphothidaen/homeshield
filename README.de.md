@@ -1,6 +1,6 @@
-<! ---
+<!--
 German translation of HomeShield README (machine-translated).
---->
+-->
 <div align="center">
  <img src="docs/images/banner-3-steps.png" alt="HomeShield Banner" width="100%" />
 </div>
@@ -40,7 +40,7 @@ graph TD
         T0C["🚀 Publish to CDN\nGitHub Pages — hosts.txt"]
         T0A --> T0B --> T0C
     end
-    Tier0 -.-|"⬇️ Daily HTTP Pull (86400s)"| Router
+    Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
     subgraph Router["🌐 Broadband Gateway — ZTE · Huawei · ASUS · OpenWrt / ARMv7 / dnsmasq"]
         subgraph Daemon["⚙️ homeshield-daemon"]
             D1["408 kB VmRSS Rust"]

@@ -63,12 +63,13 @@ impl<S: SystemOps> AdblockEngine<S> {
             if let Ok(file) = File::open(&self.config.system_hosts_file) {
                 // Buffer Reuse Pattern: reuse one String buffer instead of allocating per line.
                 let mut reader = BufReader::with_capacity(128 * 1024, file);
-                let mut line = String::with_capacity(128);
+                let mut raw_buf = Vec::with_capacity(128);
                 loop {
-                    line.clear();
-                    match reader.read_line(&mut line) {
+                    raw_buf.clear();
+                    match reader.read_until(b'\n', &mut raw_buf) {
                         Ok(0) | Err(_) => break,
                         Ok(_) => {
+                            let line = String::from_utf8_lossy(&raw_buf);
                             if !line.starts_with("0.0.0.0") && !line.starts_with(":: ") {
                                 base_content.push_str(&line);
                                 if !line.ends_with('\n') {
@@ -113,7 +114,7 @@ impl<S: SystemOps> AdblockEngine<S> {
         };
 
         let base_content = fs::read_to_string(&self.config.base_hosts_file).unwrap_or_default();
-        let tmp_hosts = sibling_temp_path(&self.config.system_hosts_file, "new");
+        let tmp_hosts = sibling_pid_temp_path(&self.config.system_hosts_file, "new");
         ensure_parent_dir(&tmp_hosts)?;
 
         let write_dual_to = |source: &Path, dest: &Path| -> io::Result<()> {
@@ -166,7 +167,7 @@ impl<S: SystemOps> AdblockEngine<S> {
         let whitelist = Arc::new(load_whitelist_from_file(&self.config.whitelist_file)?);
 
         let had_ram_before = is_nonempty_file(&self.config.ram_hosts_file);
-        let tmp_ram = sibling_temp_path(&self.config.ram_hosts_file, "tmp");
+        let tmp_ram = sibling_pid_temp_path(&self.config.ram_hosts_file, "tmp");
         ensure_parent_dir(&tmp_ram)?;
 
         // Tier 0 Hybrid CDN O(1)-RAM Fast Path: stream pre-compiled hosts.txt straight to tmp_ram
@@ -264,7 +265,9 @@ impl<S: SystemOps> AdblockEngine<S> {
             if let Some(parent) = self.config.backup_file.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let _ = fs::copy(&self.config.ram_hosts_file, &self.config.backup_file);
+            if let Err(err) = fs::copy(&self.config.ram_hosts_file, &self.config.backup_file) {
+                eprintln!("[warn] Failed to persist backup_file to Flash: {err}");
+            }
         }
 
         // Cache-Aside Pattern: write verified domain count + backup byte length to a tiny
@@ -282,10 +285,10 @@ impl<S: SystemOps> AdblockEngine<S> {
             );
         }
 
-        // Apply to live system hosts when payload changed OR when system hosts is stale/missing.
+        // Apply to live system hosts when active and payload changed OR system hosts is stale/missing.
         let sys_len = file_len(&self.config.system_hosts_file);
         let min_applied_len = file_len(&self.config.base_hosts_file).saturating_add(new_sig.0);
-        if flash_changed || (!self.config.paused_file.exists() && sys_len < min_applied_len) {
+        if !self.config.paused_file.exists() && (flash_changed || sys_len < min_applied_len) {
             self.apply_hosts()?;
         }
 
@@ -516,13 +519,17 @@ fn sibling_temp_path(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(os)
 }
 
+fn sibling_pid_temp_path(path: &Path, suffix: &str) -> PathBuf {
+    sibling_temp_path(path, &format!("{suffix}.{}", std::process::id()))
+}
+
 fn is_no_space(err: &io::Error) -> bool {
     err.raw_os_error() == Some(28)
 }
 
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     ensure_parent_dir(path)?;
-    let tmp = sibling_temp_path(path, "tmp");
+    let tmp = sibling_pid_temp_path(path, "tmp");
     let write_res = (|| -> io::Result<()> {
         let mut f = File::create(&tmp)?;
         f.write_all(data)?;
@@ -563,14 +570,14 @@ fn count_blocked_v4_domains(hosts_path: &Path) -> usize {
     };
     // Buffer Reuse Pattern: avoid 600k+ String heap allocations when Cache-Aside misses.
     let mut reader = BufReader::with_capacity(128 * 1024, file);
-    let mut line = String::with_capacity(128);
+    let mut raw_buf = Vec::with_capacity(128);
     let mut count = 0usize;
     loop {
-        line.clear();
-        match reader.read_line(&mut line) {
+        raw_buf.clear();
+        match reader.read_until(b'\n', &mut raw_buf) {
             Ok(0) | Err(_) => break,
             Ok(_) => {
-                if line.starts_with("0.0.0.0 ") {
+                if raw_buf.starts_with(b"0.0.0.0 ") {
                     count += 1;
                 }
             }

@@ -25,6 +25,10 @@ def safe_decrypt(cipher, data, b=16):
     except Exception:
         return b""
 
+class _AuthRejectedError(RuntimeError):
+    """Deterministic credential rejection in Factory Mode (no point retrying)."""
+
+
 class FactoryModeClient:
     AES_KEY_POOL_V1 = [
         0x7B, 0x56, 0xB0, 0xF7, 0xDA, 0x0E, 0x68, 0x52, 0xC8, 0x19,
@@ -83,81 +87,86 @@ class FactoryModeClient:
         candidates = cls.build_credential_candidates(extra_credentials)
         last_err = None
         for attempt in range(1, max_retries + 1):
-            session = requests.Session()
-            try:
-                try: session.post(f"http://{ip}:{port}/webFac", data='SendSq.gch', timeout=2)
-                except Exception: pass
+            with requests.Session() as session:
+                try:
+                    try: session.post(f"http://{ip}:{port}/webFac", data='SendSq.gch', timeout=2)
+                    except Exception: pass
 
-                try: session.post(f"http://{ip}:{port}/webFac", data='RequestFactoryMode.gch', timeout=2)
-                except Exception: pass
+                    try: session.post(f"http://{ip}:{port}/webFac", data='RequestFactoryMode.gch', timeout=2)
+                    except Exception: pass
 
-                time.sleep(0.4)
+                    time.sleep(0.4)
 
-                rand = Random().randint(0, 59)
-                resp = session.post(f"http://{ip}:{port}/webFac", data=f'SendSq.gch?rand={rand}\r\n', timeout=timeout)
-                if resp.status_code != 200:
-                    raise RuntimeError(f"SendSq rejected with status {resp.status_code}")
+                    rand = Random().randint(0, 59)
+                    resp = session.post(f"http://{ip}:{port}/webFac", data=f'SendSq.gch?rand={rand}\r\n', timeout=timeout)
+                    if resp.status_code != 200:
+                        raise RuntimeError(f"SendSq rejected with status {resp.status_code}")
 
-                if "newrand=" in resp.text:
-                    newrand = int(resp.text[len("newrand="):])
-                    index = ((0x1000193 * rand) & 0x3F ^ newrand) % 60
-                    key_pool = cls.AES_KEY_POOL_V2
-                    proto_ver = 2
-                else:
-                    index = rand
-                    key_pool = cls.AES_KEY_POOL_V1
-                    proto_ver = 1
+                    if "newrand=" in resp.text:
+                        newrand = int(resp.text.split("newrand=", 1)[1].strip().split()[0])
+                        index = ((0x1000193 * rand) & 0x3F ^ newrand) % 60
+                        key_pool = cls.AES_KEY_POOL_V2
+                        proto_ver = 2
+                    else:
+                        index = rand
+                        key_pool = cls.AES_KEY_POOL_V1
+                        proto_ver = 1
 
-                key = bytes(map(lambda x: (x ^ 0xA5) & 0xFF, key_pool[index:index+24]))
-                cipher = AES.new(key, AES.MODE_ECB)
+                    key = bytes(map(lambda x: (x ^ 0xA5) & 0xFF, key_pool[index:index+24]))
+                    cipher = AES.new(key, AES.MODE_ECB)
 
-                if proto_ver == 2:
-                    session.post(f"http://{ip}:{port}/webFacEntry", 
-                                 data=cipher.encrypt(pad(b'SendInfo.gch?info=6|')), timeout=timeout)
+                    if proto_ver == 2:
+                        session.post(f"http://{ip}:{port}/webFacEntry",
+                                     data=cipher.encrypt(pad(b'SendInfo.gch?info=6|')), timeout=timeout)
 
-                authenticated = False
-                used_user = ""
-                for user, pwd in candidates:
-                    payload = f'CheckLoginAuth.gch?version50&user={user}&pass={pwd}'.encode()
-                    try:
-                        r = session.post(f"http://{ip}:{port}/webFacEntry", 
-                                         data=cipher.encrypt(pad(payload)), timeout=timeout)
-                        if r.status_code == 200:
-                            dec = safe_decrypt(cipher, r.content)
-                            if b'FactoryMode.gch' in dec:
-                                authenticated = True
-                                used_user = user
-                                break
-                    except Exception:
-                        continue
+                    authenticated = False
+                    used_user = ""
+                    for user, pwd in candidates:
+                        payload = f'CheckLoginAuth.gch?version50&user={user}&pass={pwd}'.encode()
+                        try:
+                            r = session.post(f"http://{ip}:{port}/webFacEntry",
+                                             data=cipher.encrypt(pad(payload)), timeout=timeout)
+                            if r.status_code == 200:
+                                dec = safe_decrypt(cipher, r.content)
+                                if b'FactoryMode.gch' in dec:
+                                    authenticated = True
+                                    used_user = user
+                                    break
+                        except Exception:
+                            continue
 
-                if not authenticated:
-                    raise RuntimeError(
-                        "Authentication rejected for all candidate credentials. "
-                        "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
-                        "(1) pass --factory-user / --factory-pass if known, "
-                        "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
-                        "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
-                    )
+                    if not authenticated:
+                        raise _AuthRejectedError(
+                            "Authentication rejected for all candidate credentials. "
+                            "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
+                            "(1) pass --factory-user / --factory-pass if known, "
+                            "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
+                            "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
+                        )
 
-                # Request credentials (Try modes: 2, 3, 1, 0)
-                for m in [2, 3, 1, 0]:
-                    payload = f'FactoryMode.gch?mode={m}&user=notused'.encode()
-                    try:
-                        r = session.post(f"http://{ip}:{port}/webFacEntry", 
-                                         data=cipher.encrypt(pad(payload)), timeout=timeout)
-                        if r.status_code == 200:
-                            dec = safe_decrypt(cipher, r.content).decode('ascii', errors='replace').rstrip('\x00')
-                            if "user=" in dec and "pass=" in dec:
-                                parsed = parse_qs(urlparse(dec).query)
-                                return (parsed['user'][0], parsed['pass'][0]), used_user, proto_ver
-                    except Exception:
-                        continue
+                    # Request credentials (Try modes: 2, 3, 1, 0)
+                    for m in [2, 3, 1, 0]:
+                        payload = f'FactoryMode.gch?mode={m}&user=notused'.encode()
+                        try:
+                            r = session.post(f"http://{ip}:{port}/webFacEntry",
+                                             data=cipher.encrypt(pad(payload)), timeout=timeout)
+                            if r.status_code == 200:
+                                dec = safe_decrypt(cipher, r.content).decode('ascii', errors='replace').rstrip('\x00')
+                                if "user=" in dec and "pass=" in dec:
+                                    q = dec.split("?", 1)[1] if "?" in dec else urlparse(dec).query or dec
+                                    parsed = parse_qs(q, keep_blank_values=True)
+                                    if "user" in parsed and "pass" in parsed:
+                                        return (parsed['user'][0], parsed['pass'][0]), used_user, proto_ver
+                        except Exception:
+                            continue
 
-                raise RuntimeError("Failed to obtain Telnet credentials from FactoryMode.")
-            except Exception as e:
-                last_err = e
-                if attempt < max_retries:
-                    time.sleep(1.0)
+                    raise RuntimeError("Failed to obtain Telnet credentials from FactoryMode.")
+                except _AuthRejectedError as e:
+                    last_err = e
+                    break
+                except Exception as e:
+                    last_err = e
+                    if attempt < max_retries:
+                        time.sleep(1.0)
 
         raise RuntimeError(f"Factory Mode negotiation failed after {max_retries} attempts: {last_err}")

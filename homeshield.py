@@ -12,6 +12,7 @@ import hashlib
 import http.server
 import os
 import re
+import secrets
 import socket
 import subprocess
 import sys
@@ -26,11 +27,17 @@ if str(PROJECT_DIR) not in sys.path:
 
 try:
     from core.factory_mode import FactoryModeClient
-    from core.telnet_client import TelnetClient
-    from core.zte_crypto import ZteCrypto
-except ImportError:
+except (ImportError, SystemExit):
     FactoryModeClient = None
+
+try:
+    from core.telnet_client import TelnetClient
+except (ImportError, SystemExit):
     TelnetClient = None
+
+try:
+    from core.zte_crypto import ZteCrypto
+except (ImportError, SystemExit):
     ZteCrypto = None
 
 ROUTER_IP = os.getenv("HOMESHIELD_IP") or os.getenv("ROUTERGUARD_IP", "192.168.1.1")
@@ -61,7 +68,7 @@ def get_telnet_session(
     if TelnetClient is None:
         raise RuntimeError("Core ZTE telnet module not found.")
 
-    env_t_user = os.getenv("HOMESHIELD_TELNET_USER")
+    env_t_user = (os.getenv("HOMESHIELD_TELNET_USER") or "").strip() or None
     env_t_pass = os.getenv("HOMESHIELD_TELNET_PASS")
     explicit_telnet = bool(
         telnet_user
@@ -72,7 +79,7 @@ def get_telnet_session(
         or env_t_pass is not None
     )
 
-    t_user = telnet_user or _ACTIVE_AUTH_OPTS["telnet_user"] or env_t_user or "root"
+    t_user = (telnet_user.strip() if telnet_user else None) or _ACTIVE_AUTH_OPTS["telnet_user"] or env_t_user or "root"
     t_pass = (
         telnet_pass
         if telnet_pass is not None
@@ -82,7 +89,7 @@ def get_telnet_session(
             else (env_t_pass if env_t_pass is not None else "admin")
         )
     )
-    f_user = factory_user or _ACTIVE_AUTH_OPTS["factory_user"] or os.getenv("HOMESHIELD_FACTORY_USER")
+    f_user = (factory_user.strip() if factory_user else None) or _ACTIVE_AUTH_OPTS["factory_user"] or (os.getenv("HOMESHIELD_FACTORY_USER") or "").strip() or None
     f_pass = (
         factory_pass
         if factory_pass is not None
@@ -112,14 +119,14 @@ def get_telnet_session(
     try:
         (u, p), _, _ = FactoryModeClient.negotiate(ip, extra_credentials=extra_creds)
     except Exception:
-        if TelnetClient.probe_telnet(ip):
+        if not explicit_telnet and TelnetClient.probe_telnet(ip):
             return TelnetClient.create_session(ip, t_user, t_pass, max_retries=1)
         raise
 
     try:
         return TelnetClient.create_session(ip, u, p)
     except Exception as e:
-        if "Connection refused" in str(e):
+        if isinstance(e, ConnectionRefusedError) or "Connection refused" in str(e):
             raise RuntimeError(
                 f"Hardened firmware detected on {ip} (Factory Mode succeeded, but Telnet port 23 refused). "
                 "For ZTE F6107A PON_6.0 / PON_7.0+, backup config.bin from Web UI (Management -> Backup & Restore), "
@@ -262,22 +269,28 @@ def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
 
     sock, run_cmd = get_telnet_session(ip)
     try:
+        def _upload_heredoc(remote_path: str, content: str) -> None:
+            delim = f"__HS_EOF_{secrets.token_hex(6)}__"
+            while delim in content:
+                delim = f"__HS_EOF_{secrets.token_hex(6)}__"
+            run_cmd(f"cat << '{delim}' > {remote_path}\n{content}\n{delim}\n")
+
         # 1. Config
         if conf_content:
             print("  -> Updating /userconfig/adblock.conf...")
-            run_cmd(f"cat << 'EOF' > /userconfig/adblock.conf\n{conf_content}\nEOF\n")
+            _upload_heredoc("/userconfig/adblock.conf", conf_content)
 
         # 2. Whitelist
-        chk_wl = run_cmd("test -f /userconfig/whitelist.txt && echo EXISTS")
+        chk_wl = run_cmd("test -f /userconfig/whitelist.txt && printf 'EX%s\\n' 'ISTS'")
         if "EXISTS" not in chk_wl and whitelist_content:
             print("  -> Creating /userconfig/whitelist.txt...")
-            run_cmd(f"cat << 'EOF' > /userconfig/whitelist.txt\n{whitelist_content}\nEOF\n")
+            _upload_heredoc("/userconfig/whitelist.txt", whitelist_content)
 
         # 3. Always install/refresh Shell Engine as proven fallback safety net
         print("  -> Installing fallback shell engine (/userconfig/adblock.sh & watchdog.sh)...")
-        run_cmd(f"cat << 'EOF' > /userconfig/adblock.sh\n{script_content}\nEOF\n")
+        _upload_heredoc("/userconfig/adblock.sh", script_content)
         run_cmd("chmod 755 /userconfig/adblock.sh")
-        run_cmd(f"cat << 'EOF' > /userconfig/watchdog.sh\n{watchdog_content}\nEOF\n")
+        _upload_heredoc("/userconfig/watchdog.sh", watchdog_content)
         run_cmd("chmod 755 /userconfig/watchdog.sh")
 
         if use_rust:
@@ -302,7 +315,7 @@ def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
 
 
 def _run_remote_engine_cmd(run_cmd, action: str) -> str:
-    chk = run_cmd("test -x /userconfig/homeshield-daemon && echo RUST_OK")
+    chk = run_cmd("test -x /userconfig/homeshield-daemon && printf 'RUST_%s\\n' 'OK'")
     if "RUST_OK" in chk:
         return run_cmd(f"/userconfig/homeshield-daemon {action}")
     return run_cmd(f"/userconfig/adblock.sh {action}")
@@ -475,22 +488,23 @@ def handle_tv_command(args) -> int:
         print("\n=== CLEAN OPERATION SUMMARY ===")
         print(f"Target Packages to Disable: {res['target_packages_count']}")
         print(f"Successfully Disabled:      {res['disabled_count']}")
-        print(f"Snapshot Backup Created:    {res['snapshot_file']}")
-        print(f"Standalone Rollback Script: {res['rollback_script']}")
+        print(f"Snapshot Backup Created:    {res['snapshot_file'] or '(skipped in dry-run)'}")
+        print(f"Standalone Rollback Script: {res['rollback_script'] or '(skipped in dry-run)'}")
         if res['failed']:
             print(f"\nFailed to disable ({len(res['failed'])}):")
             for f in res['failed']:
                 print(f"  - {f['package']}: {f['error']}")
         print("\nNote: You can rollback anytime with:")
         print(f"  python3 homeshield.py tv --tv-action restore --tv-ip {args.tv_ip}")
-        print(f"  OR directly on host: sh {res['rollback_script']}")
+        if res['rollback_script']:
+            print(f"  OR directly on host: sh {res['rollback_script']}")
         return 0
 
     elif args.tv_action == "restore":
         if not args.tv_ip:
             print("[-] Error: --tv-ip is required for 'tv restore' (e.g. --tv-ip 192.168.1.50)")
             return 1
-        print(f"[*] Connecting to Smart TV at {args.tv_ip}:5555...")
+        print(f"[*] Connecting to Smart TV at {args.tv_ip}...")
         conn_ok, conn_msg = mgr.connect_tv(args.tv_ip)
         if not conn_ok:
             print(f"[-] Connection failed: {conn_msg}")
@@ -498,8 +512,13 @@ def handle_tv_command(args) -> int:
         print(f"[*] Restoring disabled packages on {args.tv_ip}...")
         snap_path = Path(args.snapshot) if args.snapshot else None
         res = mgr.restore_from_snapshot(args.tv_ip, snap_path)
+        if res.get("failed"):
+            print(f"[!] Some packages failed to restore ({len(res['failed'])}):")
+            for f in res["failed"]:
+                print(f"  - {f['package']}: {f['error']}")
         if not res.get("success"):
-            print(f"[-] Restore error: {res.get('error')}")
+            if res.get("error"):
+                print(f"[-] Restore error: {res.get('error')}")
             return 1
         print(f"[+] Successfully restored {res['restored_count']} package(s)!")
         print(f"    Snapshot used: {res['snapshot_used']}")
@@ -544,7 +563,8 @@ def unlock_config_file(
             mac=mac or None,
             extra_keypairs=extra_keypairs,
         )
-        print(f"[+] Decrypted config.bin (payload_type={pt}, key={matched_key!r})")
+        key_source = "custom" if key else ("serial/mac" if (serial or mac) else "built-in")
+        print(f"[+] Decrypted config.bin (payload_type={pt}, key_source={key_source})")
 
         accounts = ZteCrypto.extract_auth_summary(xml)
         if accounts:

@@ -11,9 +11,11 @@ Features:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -78,7 +80,75 @@ PROTECTED_PACKAGES: Set[str] = {
     "com.sec.android.app.launcher",
     "com.huawei.android.launcher",
     "com.oppo.launcher",
+    # System shell, WebView, permissions, TV EPG provider & captive portal
+    "com.android.shell",
+    "com.android.webview",
+    "com.google.android.webview",
+    "com.android.permissioncontroller",
+    "com.google.android.permissioncontroller",
+    "com.android.providers.tv",
+    "com.android.captiveportallogin",
 }
+
+_PKG_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
+
+
+def _validate_package_name(pkg: str) -> str:
+    """Validate Android package name to block ADB/shell metacharacter injection."""
+    if not pkg or not _PKG_NAME_RE.match(pkg):
+        raise ValueError(f"Invalid Android package name: {pkg!r}")
+    return pkg
+
+
+def _validate_tv_target(tv_ip: str) -> Tuple[str, str, str]:
+    """Validate IP/host[:port] and return (host_ip, adb_target, safe_file_tag)."""
+    raw = (tv_ip or "").strip()
+    if not raw or raw.startswith("-") or any(c.isspace() or c in "/;|$`\"'\\" for c in raw):
+        raise ValueError(f"Invalid TV target address: {tv_ip!r}")
+
+    host = raw
+    port: Optional[int] = None
+
+    if raw.startswith("["):
+        end_bracket = raw.find("]")
+        if end_bracket == -1:
+            raise ValueError(f"Invalid IPv6 TV target: {tv_ip!r}")
+        host = raw[1:end_bracket]
+        rest = raw[end_bracket + 1 :]
+        if rest:
+            if not rest.startswith(":"):
+                raise ValueError(f"Invalid TV target port syntax: {tv_ip!r}")
+            port_str = rest[1:]
+            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+                raise ValueError(f"Invalid TV target port: {tv_ip!r}")
+            port = int(port_str)
+    else:
+        try:
+            ipaddress.ip_address(raw)
+        except ValueError:
+            if ":" not in raw:
+                raise ValueError(f"Invalid TV IP address: {tv_ip!r}")
+            maybe_host, port_str = raw.rsplit(":", 1)
+            if not port_str.isdigit() or not (1 <= int(port_str) <= 65535):
+                raise ValueError(f"Invalid TV target port: {tv_ip!r}")
+            host = maybe_host
+            port = int(port_str)
+
+    try:
+        parsed_ip = ipaddress.ip_address(host)
+    except ValueError as e:
+        raise ValueError(f"Invalid TV IP address: {tv_ip!r}") from e
+
+    effective_port = port if port is not None else 5555
+    if parsed_ip.version == 6:
+        adb_target = f"[{parsed_ip}]:{effective_port}"
+    else:
+        adb_target = f"{parsed_ip}:{effective_port}"
+
+    safe_ip = str(parsed_ip).replace(".", "_").replace(":", "_")
+    if effective_port != 5555:
+        safe_ip = f"{safe_ip}_{effective_port}"
+    return str(parsed_ip), adb_target, safe_ip
 
 # Target categories to disable in Safe Debloat Mode
 SAFE_DISABLE_CATEGORIES = {"ads", "tracking", "preloads", "brand", "demo"}
@@ -173,11 +243,15 @@ class TVManager:
         Then test port 5555 on candidate devices.
         """
         try:
-            from core.factory_mode import FactoryModeClient
-            from core.telnet_client import TelnetClient
-            (u, p), _, _ = FactoryModeClient.negotiate(router_ip)
-            sock, run_cmd = TelnetClient.create_session(router_ip, u, p)
-        except Exception as e:
+            try:
+                from homeshield import get_telnet_session
+                sock, run_cmd = get_telnet_session(router_ip)
+            except ImportError:
+                from core.factory_mode import FactoryModeClient
+                from core.telnet_client import TelnetClient
+                (u, p), _, _ = FactoryModeClient.negotiate(router_ip)
+                sock, run_cmd = TelnetClient.create_session(router_ip, u, p)
+        except Exception:
             # If router telnet fails, return empty list
             return []
 
@@ -219,6 +293,14 @@ class TVManager:
                 hostname = parts[3]
 
             if not ip_match or ip_match in seen_ips or ip_match.startswith("127."):
+                continue
+            try:
+                parsed_ip = ipaddress.ip_address(ip_match)
+                if parsed_ip.is_unspecified or parsed_ip.is_loopback:
+                    continue
+            except ValueError:
+                continue
+            if mac_match == "00:00:00:00:00:00":
                 continue
             seen_ips.add(ip_match)
 
@@ -262,16 +344,24 @@ class TVManager:
         Connect to Android TV over network ADB with authorization checking.
         Returns: (success: bool, message: str)
         """
-        code, out = self._run_adb(["connect", f"{tv_ip}:5555"], timeout=8)
+        try:
+            _, target, _ = _validate_tv_target(tv_ip)
+        except ValueError as e:
+            return False, str(e)
+
+        code, out = self._run_adb(["connect", target], timeout=8)
         if "connected to" in out or "already connected" in out:
-            # Check device authorization status
+            # Check device authorization status using exact device target token matching
             _, dev_out = self._run_adb(["devices"], timeout=5)
-            target = f"{tv_ip}:5555"
             for line in dev_out.splitlines():
-                if target in line:
-                    if "unauthorized" in line:
+                parts = line.split()
+                if len(parts) >= 2 and parts[0] == target:
+                    state = parts[1]
+                    if state == "unauthorized":
                         return False, "Device is unauthorized. Please look at your TV screen and select 'Always allow from this computer'."
-                    elif "device" in line:
+                    if state == "offline":
+                        return False, f"Device {target} is offline. Verify network connectivity and USB/Network debugging on the device."
+                    if state == "device":
                         return True, "Connected and authorized"
             return True, "Connected"
         return False, out.strip() or "Connection timed out"
@@ -281,7 +371,11 @@ class TVManager:
         Verify that connected device is truly an Android/Google TV (not phone/tablet).
         Checks getprop ro.build.characteristics and ro.product.model.
         """
-        target = f"{tv_ip}:5555"
+        try:
+            _, target, _ = _validate_tv_target(tv_ip)
+        except ValueError as e:
+            return False, str(e)
+
         _, chars = self._run_adb(["-s", target, "shell", "getprop", "ro.build.characteristics"], timeout=5)
         _, model = self._run_adb(["-s", target, "shell", "getprop", "ro.product.model"], timeout=5)
         chars = chars.strip().lower()
@@ -296,9 +390,11 @@ class TVManager:
         Retrieve list of all packages and disabled packages.
         Returns: (all_packages, disabled_packages)
         """
-        target = f"{tv_ip}:5555"
+        _, target, _ = _validate_tv_target(tv_ip)
         # All packages
-        _, all_out = self._run_adb(["-s", target, "shell", "pm", "list", "packages"])
+        all_code, all_out = self._run_adb(["-s", target, "shell", "pm", "list", "packages"])
+        if all_code != 0 or all_out.strip().startswith("error:"):
+            raise RuntimeError(f"Failed to query packages on {target}: {all_out.strip() or f'exit {all_code}'}")
         all_pkgs = [
             line.replace("package:", "").strip()
             for line in all_out.splitlines()
@@ -306,7 +402,9 @@ class TVManager:
         ]
 
         # Disabled packages
-        _, dis_out = self._run_adb(["-s", target, "shell", "pm", "list", "packages", "-d"])
+        dis_code, dis_out = self._run_adb(["-s", target, "shell", "pm", "list", "packages", "-d"])
+        if dis_code != 0 or dis_out.strip().startswith("error:"):
+            raise RuntimeError(f"Failed to query disabled packages on {target}: {dis_out.strip() or f'exit {dis_code}'}")
         dis_pkgs = [
             line.replace("package:", "").strip()
             for line in dis_out.splitlines()
@@ -384,35 +482,41 @@ class TVManager:
         """
         Create snapshot JSON and standalone bash/sh rollback script.
         """
+        host_ip, adb_target, safe_ip = _validate_tv_target(tv_ip)
+        validated_targets = [_validate_package_name(pkg) for pkg in target_disable]
+
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-        safe_ip = tv_ip.replace(".", "_")
 
         snapshot_file = self.backup_dir / f"tv_snapshot_{safe_ip}_{timestamp}.json"
         restore_sh_file = self.backup_dir / f"restore_{safe_ip}_{timestamp}.sh"
 
         snapshot_data = {
-            "tv_ip": tv_ip,
+            "tv_ip": host_ip,
             "timestamp": timestamp,
             "all_packages": all_pkgs,
             "originally_disabled": disabled_pkgs,
-            "newly_disabled": target_disable
+            "newly_disabled": validated_targets,
         }
         snapshot_file.write_text(json.dumps(snapshot_data, indent=2), encoding="utf-8")
 
         # Standalone POSIX sh rollback script
         restore_content = [
             "#!/bin/sh",
-            f"# Standalone Rollback Script for Smart TV at {tv_ip}",
+            f"# Standalone Rollback Script for Smart TV at {host_ip}",
             f"# Generated by HomeShield on {timestamp}",
-            "# Usage: sh restore.sh [TV_IP]",
+            "# Usage: sh restore.sh [TV_IP[:PORT]]",
             "",
-            f'TV_TARGET="${{1:-{tv_ip}:5555}}"',
+            f'RAW_TARGET="${{1:-{adb_target}}}"',
+            'case "$RAW_TARGET" in',
+            '    *:*) TV_TARGET="$RAW_TARGET" ;;',
+            '    *) TV_TARGET="${RAW_TARGET}:5555" ;;',
+            'esac',
             'echo "Connecting to ${TV_TARGET}..."',
             'adb connect "${TV_TARGET}"',
             'echo "Re-enabling packages..."',
         ]
-        for pkg in target_disable:
-            restore_content.append(f'adb -s "${{TV_TARGET}}" shell pm enable {pkg}')
+        for pkg in validated_targets:
+            restore_content.append(f'adb -s "${{TV_TARGET}}" shell pm enable {shlex.quote(pkg)}')
 
         restore_content.extend([
             "",
@@ -428,34 +532,49 @@ class TVManager:
         """
         Perform safe debloat on Smart TV:
         1. Analyzes packages
-        2. Creates snapshot & rollback scripts
-        3. Disables targeted ads/telemetry packages using 'pm disable-user --user 0'
+        2. Disables targeted ads/telemetry packages using 'pm disable-user --user 0' (skipped on dry-run)
+        3. Creates snapshot & rollback script containing only actually disabled packages
         """
+        _, target, _ = _validate_tv_target(tv_ip)
         analysis = self.analyze_packages(tv_ip)
-        to_disable = [item["package"] for item in analysis["to_disable"] if not item["already_disabled"]]
+        to_disable = [_validate_package_name(item["package"]) for item in analysis["to_disable"] if not item["already_disabled"]]
 
         all_pkgs, dis_pkgs = self.get_installed_packages(tv_ip)
-        snapshot_path, rollback_path = self.create_snapshot_and_rollback_script(
-            tv_ip, all_pkgs, dis_pkgs, to_disable
-        )
+
+        if dry_run:
+            return {
+                "tv_ip": tv_ip,
+                "dry_run": True,
+                "snapshot_file": None,
+                "rollback_script": None,
+                "target_packages_count": len(to_disable),
+                "disabled_count": 0,
+                "failed": [],
+                "categories_affected": analysis["summary_by_category"],
+            }
 
         disabled_count = 0
+        actually_disabled: List[str] = []
         failed = []
 
-        if not dry_run:
-            target = f"{tv_ip}:5555"
-            for pkg in to_disable:
-                code, out = self._run_adb([
-                    "-s", target, "shell", "pm", "disable-user", "--user", "0", pkg
-                ])
-                if "new state: disabled" in out or code == 0:
-                    disabled_count += 1
-                else:
-                    failed.append({"package": pkg, "error": out.strip()})
+        for pkg in to_disable:
+            code, out = self._run_adb([
+                "-s", target, "shell", "pm", "disable-user", "--user", "0", pkg
+            ])
+            lower_out = out.lower()
+            if "new state: disabled" in out or (code == 0 and "error" not in lower_out and "exception" not in lower_out):
+                disabled_count += 1
+                actually_disabled.append(pkg)
+            else:
+                failed.append({"package": pkg, "error": out.strip() or f"exit {code}"})
+
+        snapshot_path, rollback_path = self.create_snapshot_and_rollback_script(
+            tv_ip, all_pkgs, dis_pkgs, actually_disabled
+        )
 
         return {
             "tv_ip": tv_ip,
-            "dry_run": dry_run,
+            "dry_run": False,
             "snapshot_file": str(snapshot_path),
             "rollback_script": str(rollback_path),
             "target_packages_count": len(to_disable),
@@ -468,8 +587,8 @@ class TVManager:
         """
         Restore disabled packages using the latest or specified snapshot file.
         """
+        _, target, safe_ip = _validate_tv_target(tv_ip)
         if not snapshot_file:
-            safe_ip = tv_ip.replace(".", "_")
             snapshots = sorted(self.backup_dir.glob(f"tv_snapshot_{safe_ip}_*.json"))
             if not snapshots:
                 return {"success": False, "error": f"No snapshots found for {tv_ip} in {self.backup_dir}"}
@@ -478,19 +597,24 @@ class TVManager:
         data = json.loads(snapshot_file.read_text(encoding="utf-8"))
         newly_disabled = data.get("newly_disabled", [])
 
-        target = f"{tv_ip}:5555"
         restored = 0
         failed = []
 
         for pkg in newly_disabled:
-            code, out = self._run_adb(["-s", target, "shell", "pm", "enable", pkg])
-            if "new state: enabled" in out or code == 0:
+            try:
+                safe_pkg = _validate_package_name(str(pkg))
+            except ValueError as e:
+                failed.append({"package": str(pkg), "error": str(e)})
+                continue
+            code, out = self._run_adb(["-s", target, "shell", "pm", "enable", safe_pkg])
+            lower_out = out.lower()
+            if "new state: enabled" in out or (code == 0 and "error" not in lower_out and "exception" not in lower_out):
                 restored += 1
             else:
-                failed.append({"package": pkg, "error": out.strip()})
+                failed.append({"package": safe_pkg, "error": out.strip() or f"exit {code}"})
 
         return {
-            "success": True,
+            "success": len(failed) == 0,
             "tv_ip": tv_ip,
             "snapshot_used": str(snapshot_file),
             "restored_count": restored,
