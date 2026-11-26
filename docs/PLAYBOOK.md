@@ -55,8 +55,15 @@ python3 -m pytest tests/ -q
 HomeShield employs a **Two-Stage RAM Canary Deployment** to eliminate bricking risks:
 
 ```bash
-# Deploy embedded Rust daemon (default)
+# Deploy embedded Rust daemon (default: Factory Mode -> Direct Telnet fallback)
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
+
+# Hardened ZTE F6107A (PON_6.0 / PON_7.0+):
+# 1. Backup config.bin from Web UI (Management -> Backup & Restore)
+# 2. Patch Telnet unlock flags (use --serial / --mac for Payload Type 5, or --key / --iv if custom)
+python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+# 3. Restore config_unlocked.bin via Web UI (LAN ports 2-4), wait ~60s, then deploy:
+python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
 
 ### What Happens Internally:

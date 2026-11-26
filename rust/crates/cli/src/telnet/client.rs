@@ -19,6 +19,14 @@ pub fn candidate_credentials(username: &str, password: &str) -> Vec<(String, Str
 }
 
 impl TelnetSession {
+    pub async fn probe_telnet(ip: &str, timeout_ms: u64) -> bool {
+        let addr = format!("{ip}:23");
+        timeout(Duration::from_millis(timeout_ms), TcpStream::connect(&addr))
+            .await
+            .map(|res| res.is_ok())
+            .unwrap_or(false)
+    }
+
     pub async fn connect(
         ip: &str,
         username: &str,

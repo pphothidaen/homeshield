@@ -71,6 +71,30 @@ fn ecb_decrypt(cipher: &Aes192, data: &[u8]) -> Option<Vec<u8>> {
     Some(zero_unpad(&out))
 }
 
+pub fn build_factory_candidates(extra_creds: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out: Vec<(String, String)> = Vec::new();
+    for (u, p) in extra_creds {
+        if !u.is_empty() && !out.iter().any(|(eu, ep)| eu == u && ep == p) {
+            out.push((u.clone(), p.clone()));
+        }
+    }
+    if let (Ok(u), Ok(p)) = (
+        std::env::var("HOMESHIELD_FACTORY_USER"),
+        std::env::var("HOMESHIELD_FACTORY_PASS"),
+    ) {
+        let u = u.trim().to_string();
+        if !u.is_empty() && !out.iter().any(|(eu, ep)| eu == &u && ep == &p) {
+            out.push((u, p));
+        }
+    }
+    for &(u, p) in CREDENTIAL_CANDIDATES {
+        if !out.iter().any(|(eu, ep)| eu == u && ep == p) {
+            out.push((u.to_string(), p.to_string()));
+        }
+    }
+    out
+}
+
 /// Perform ZTE Factory Mode challenge-response negotiation and return `(username, password)`.
 pub async fn negotiate(
     ip: &str,
@@ -78,10 +102,22 @@ pub async fn negotiate(
     timeout_secs: u64,
     max_retries: usize,
 ) -> Result<(String, String)> {
+    negotiate_with_creds(ip, port, timeout_secs, max_retries, &[]).await
+}
+
+/// Perform ZTE Factory Mode negotiation with optional caller-supplied candidate credentials.
+pub async fn negotiate_with_creds(
+    ip: &str,
+    port: u16,
+    timeout_secs: u64,
+    max_retries: usize,
+    extra_creds: &[(String, String)],
+) -> Result<(String, String)> {
+    let candidates = build_factory_candidates(extra_creds);
     let mut last_err = anyhow::anyhow!("unknown error");
 
     for attempt in 1..=max_retries {
-        match negotiate_once(ip, port, timeout_secs).await {
+        match negotiate_once(ip, port, timeout_secs, &candidates).await {
             Ok(creds) => return Ok(creds),
             Err(err) => {
                 last_err = err;
@@ -95,7 +131,12 @@ pub async fn negotiate(
     bail!("Factory Mode negotiation failed after {max_retries} attempts: {last_err}")
 }
 
-async fn negotiate_once(ip: &str, port: u16, timeout_secs: u64) -> Result<(String, String)> {
+async fn negotiate_once(
+    ip: &str,
+    port: u16,
+    timeout_secs: u64,
+    candidates: &[(String, String)],
+) -> Result<(String, String)> {
     let client = Client::builder()
         .timeout(Duration::from_secs(timeout_secs))
         .build()?;
@@ -152,7 +193,7 @@ async fn negotiate_once(ip: &str, port: u16, timeout_secs: u64) -> Result<(Strin
     }
 
     let mut authenticated = false;
-    for &(user, pwd) in CREDENTIAL_CANDIDATES {
+    for (user, pwd) in candidates {
         let payload = format!("CheckLoginAuth.gch?version50&user={user}&pass={pwd}");
         if let Ok(r) = client
             .post(&web_fac_entry)
@@ -177,7 +218,12 @@ async fn negotiate_once(ip: &str, port: u16, timeout_secs: u64) -> Result<(Strin
     }
 
     if !authenticated {
-        bail!("Authentication rejected for all candidate credentials.");
+        bail!(
+            "Authentication rejected for all candidate credentials. \
+             For hardened firmware (e.g. F6107A PON_7.0+), pass --factory-user/--factory-pass, \
+             unlock Telnet via `python3 homeshield.py unlock-config --config config.bin`, \
+             or pass --no-factory --telnet-user <user> --telnet-pass <pass> if port 23 is already open."
+        );
     }
 
     for m in [2u8, 3, 1, 0] {
@@ -234,5 +280,18 @@ mod tests {
         let enc = ecb_encrypt(&cipher, msg);
         let dec = ecb_decrypt(&cipher, &enc).unwrap();
         assert_eq!(dec, msg);
+    }
+
+    #[test]
+    fn test_build_factory_candidates_prioritizes_and_dedups() {
+        let extra = vec![
+            ("pon7admin".to_string(), "newpass".to_string()),
+            ("admin".to_string(), "aisadmin".to_string()),
+        ];
+        let cands = build_factory_candidates(&extra);
+        assert_eq!(cands[0], ("pon7admin".to_string(), "newpass".to_string()));
+        assert_eq!(cands.iter().filter(|(u, _)| u == "admin").count(), 1);
+        assert!(cands.iter().any(|(u, _)| u == "awnfibre"));
+        assert!(cands.iter().any(|(u, _)| u == "factorymode"));
     }
 }

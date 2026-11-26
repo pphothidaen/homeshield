@@ -13,6 +13,21 @@ use std::path::PathBuf;
     about = "HomeShield CLI: Autonomous Edge Cyber-Shield & Anti-Scam Gateway"
 )]
 struct Cli {
+    /// Direct Telnet username (overrides default / Factory Mode)
+    #[arg(long, global = true)]
+    telnet_user: Option<String>,
+    /// Direct Telnet password (overrides default / Factory Mode)
+    #[arg(long, global = true)]
+    telnet_pass: Option<String>,
+    /// Custom ZTE Factory Mode username (for PON_7.0+)
+    #[arg(long, global = true)]
+    factory_user: Option<String>,
+    /// Custom ZTE Factory Mode password (for PON_7.0+)
+    #[arg(long, global = true)]
+    factory_pass: Option<String>,
+    /// Skip ZTE Factory Mode and use Direct Telnet only
+    #[arg(long, global = true)]
+    no_factory: bool,
     #[command(subcommand)]
     command: Commands,
 }
@@ -131,6 +146,13 @@ pub enum TvCommands {
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
+    commands::router::RouterAuthOptions::set_active(commands::router::RouterAuthOptions {
+        telnet_user: cli.telnet_user,
+        telnet_pass: cli.telnet_pass,
+        factory_user: cli.factory_user,
+        factory_pass: cli.factory_pass,
+        skip_factory: cli.no_factory,
+    });
 
     match cli.command {
         Commands::Compile {

@@ -27,9 +27,11 @@ if str(PROJECT_DIR) not in sys.path:
 try:
     from core.factory_mode import FactoryModeClient
     from core.telnet_client import TelnetClient
+    from core.zte_crypto import ZteCrypto
 except ImportError:
     FactoryModeClient = None
     TelnetClient = None
+    ZteCrypto = None
 
 ROUTER_IP = os.getenv("HOMESHIELD_IP") or os.getenv("ROUTERGUARD_IP", "192.168.1.1")
 SCRIPT_PATH = PROJECT_DIR / "scripts" / "adblock.sh"
@@ -38,12 +40,93 @@ WHITELIST_PATH = PROJECT_DIR / "config" / "whitelist.txt"
 CONF_PATH = PROJECT_DIR / "config" / "adblock.conf"
 RUST_ARMV7_BIN = PROJECT_DIR / "rust" / "target" / "armv7-unknown-linux-musleabi" / "release" / "homeshield-daemon"
 
+_ACTIVE_AUTH_OPTS = {
+    "telnet_user": None,
+    "telnet_pass": None,
+    "factory_user": None,
+    "factory_pass": None,
+    "skip_factory": False,
+}
 
-def get_telnet_session(ip: str = ROUTER_IP):
-    if FactoryModeClient is None or TelnetClient is None:
-        raise RuntimeError("Core ZTE factory/telnet modules not found.")
-    (u, p), _, _ = FactoryModeClient.negotiate(ip)
-    return TelnetClient.create_session(ip, u, p)
+
+def get_telnet_session(
+    ip: str = ROUTER_IP,
+    telnet_user: str | None = None,
+    telnet_pass: str | None = None,
+    factory_user: str | None = None,
+    factory_pass: str | None = None,
+    skip_factory: bool | None = None,
+):
+    """Connects to router Telnet: Factory Mode first (full ZTE root), with Direct Telnet override/fallback."""
+    if TelnetClient is None:
+        raise RuntimeError("Core ZTE telnet module not found.")
+
+    env_t_user = os.getenv("HOMESHIELD_TELNET_USER")
+    env_t_pass = os.getenv("HOMESHIELD_TELNET_PASS")
+    explicit_telnet = bool(
+        telnet_user
+        or _ACTIVE_AUTH_OPTS["telnet_user"]
+        or env_t_user
+        or telnet_pass is not None
+        or _ACTIVE_AUTH_OPTS["telnet_pass"] is not None
+        or env_t_pass is not None
+    )
+
+    t_user = telnet_user or _ACTIVE_AUTH_OPTS["telnet_user"] or env_t_user or "root"
+    t_pass = (
+        telnet_pass
+        if telnet_pass is not None
+        else (
+            _ACTIVE_AUTH_OPTS["telnet_pass"]
+            if _ACTIVE_AUTH_OPTS["telnet_pass"] is not None
+            else (env_t_pass if env_t_pass is not None else "admin")
+        )
+    )
+    f_user = factory_user or _ACTIVE_AUTH_OPTS["factory_user"] or os.getenv("HOMESHIELD_FACTORY_USER")
+    f_pass = (
+        factory_pass
+        if factory_pass is not None
+        else (_ACTIVE_AUTH_OPTS["factory_pass"] if _ACTIVE_AUTH_OPTS["factory_pass"] is not None else os.getenv("HOMESHIELD_FACTORY_PASS"))
+    )
+    no_factory = (
+        skip_factory
+        if skip_factory is not None
+        else (_ACTIVE_AUTH_OPTS["skip_factory"] or os.getenv("HOMESHIELD_NO_FACTORY", "").strip().lower() in ("1", "true", "yes"))
+    )
+
+    # Explicit Direct Telnet (--no-factory or --telnet-user/--telnet-pass)
+    if no_factory or explicit_telnet:
+        try:
+            return TelnetClient.create_session(ip, t_user, t_pass, max_retries=3 if no_factory else 1)
+        except Exception:
+            if no_factory:
+                raise
+
+    # ZTE Factory Mode first (grants unrestricted root shell on PON_2.0), with Direct Telnet fallback
+    if FactoryModeClient is None:
+        if TelnetClient.probe_telnet(ip):
+            return TelnetClient.create_session(ip, t_user, t_pass)
+        raise RuntimeError("Core ZTE factory module not found.")
+
+    extra_creds = [(f_user, f_pass)] if (f_user and f_pass is not None) else None
+    try:
+        (u, p), _, _ = FactoryModeClient.negotiate(ip, extra_credentials=extra_creds)
+    except Exception:
+        if TelnetClient.probe_telnet(ip):
+            return TelnetClient.create_session(ip, t_user, t_pass, max_retries=1)
+        raise
+
+    try:
+        return TelnetClient.create_session(ip, u, p)
+    except Exception as e:
+        if "Connection refused" in str(e):
+            raise RuntimeError(
+                f"Hardened firmware detected on {ip} (Factory Mode succeeded, but Telnet port 23 refused). "
+                "For ZTE F6107A PON_6.0 / PON_7.0+, backup config.bin from Web UI (Management -> Backup & Restore), "
+                "run `python3 homeshield.py unlock-config --config config.bin`, restore the unlocked file via Web UI "
+                "(LAN ports 2-4), then re-run deploy."
+            ) from e
+        raise
 
 
 def _get_local_ip_for_router(router_ip: str) -> str:
@@ -425,13 +508,75 @@ def handle_tv_command(args) -> int:
     return 0
 
 
+def unlock_config_file(
+    config_path: str,
+    out_path: str = "",
+    serial: str = "",
+    mac: str = "",
+    key: str = "",
+    iv: str = "",
+    inspect_only: bool = False,
+) -> int:
+    """Inspect, decrypt, patch Telnet/SuperAdmin unlock flags, and re-encode a ZTE config.bin."""
+    if ZteCrypto is None:
+        print("[-] Error: ZteCrypto module is unavailable (install pycryptodome).")
+        return 1
+    if not config_path or not os.path.exists(config_path):
+        print(f"[-] Error: --config file not found: {config_path!r}")
+        return 1
+
+    info = ZteCrypto.inspect_header(config_path)
+    print("=== ZTE CONFIG.BIN HEADER ===")
+    print(f"  File Size     : {info['file_size']} bytes")
+    print(f"  Endianness    : {'little-endian' if info['little_endian'] else 'big-endian'}")
+    print(f"  Signature     : {info['signature'] or '(none)'}")
+    print(f"  Payload Type  : {info['payload_type']}")
+    print(f"  Encrypted Len : {info['encrypted_len']} bytes")
+
+    if inspect_only:
+        return 0
+
+    extra_keypairs = [(key, iv or "ZTE%FN$GponNJ025")] if key else None
+    xml, sig, matched_key, matched_iv, pt, is_le, outer_prefix = ZteCrypto.decode_bin(
+        config_path,
+        serial=serial or None,
+        mac=mac or None,
+        extra_keypairs=extra_keypairs,
+    )
+    print(f"[+] Decrypted config.bin (payload_type={pt}, key={matched_key!r})")
+
+    accounts = ZteCrypto.extract_auth_summary(xml)
+    if accounts:
+        print("=== DevAuthInfo Accounts ===")
+        for acc in accounts:
+            print(f"  {acc['view']:<10} user={acc['user']!r:<14} level={acc['level']} enable={acc['enable']}")
+
+    patched_xml, patches = ZteCrypto.apply_base_unlock_patches(xml)
+    for p in patches:
+        print(f"  [+] {p}")
+
+    src = Path(config_path)
+    target_out = out_path or str(src.with_name(f"{src.stem}_unlocked{src.suffix}"))
+    out_bytes = ZteCrypto.encode_xml(patched_xml, matched_key, matched_iv, outer_prefix, target_out)
+    print(f"\n[+] Wrote unlocked config: {target_out} ({out_bytes} bytes)")
+    print("[*] Next steps for PON_6.0 / PON_7.0+:")
+    print("    1. Connect via LAN port 2, 3, or 4 (avoid LAN 1).")
+    print("    2. Open router Web UI -> Management & Diagnosis -> Backup & Restore -> Restore Configuration.")
+    print(f"    3. Upload {target_out} and wait ~60s for reboot.")
+    print("    4. Run: python3 homeshield.py deploy --ip 192.168.1.1")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="HomeShield: Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks"
     )
     parser.add_argument(
         "action",
-        choices=["deploy", "uninstall", "status", "start", "stop", "pause", "resume", "toggle", "update", "check", "test", "whitelist", "tv", "device"],
+        choices=[
+            "deploy", "uninstall", "status", "start", "stop", "pause", "resume",
+            "toggle", "update", "check", "test", "whitelist", "tv", "device", "unlock-config",
+        ],
         help="Action to execute",
     )
     parser.add_argument("--domain", default="", help="Domain for whitelist add/remove")
@@ -445,9 +590,37 @@ def main() -> int:
     parser.add_argument("--tv-ip", default="", help="Target Smart TV IP address")
     parser.add_argument("--snapshot", default="", help="Path to snapshot file for TV restore")
     parser.add_argument("--dry-run", action="store_true", help="Simulate actions without disabling packages")
+    parser.add_argument("--telnet-user", default=None, help="Direct Telnet username (overrides default/Factory Mode)")
+    parser.add_argument("--telnet-pass", default=None, help="Direct Telnet password (overrides default/Factory Mode)")
+    parser.add_argument("--factory-user", default=None, help="Custom ZTE Factory Mode username (for PON_7.0+)")
+    parser.add_argument("--factory-pass", default=None, help="Custom ZTE Factory Mode password (for PON_7.0+)")
+    parser.add_argument("--no-factory", action="store_true", help="Skip ZTE Factory Mode and use Direct Telnet only")
+    parser.add_argument("--config", default="", help="Path to ZTE config.bin for unlock-config")
+    parser.add_argument("--out", default="", help="Output path for unlock-config")
+    parser.add_argument("--serial", default="", help="Router GPON Serial Number for Payload Type 5 config.bin")
+    parser.add_argument("--mac", default="", help="Router MAC address for Payload Type 5 config.bin")
+    parser.add_argument("--key", default="", help="Custom config.bin decryption key (or hex:<hex>)")
+    parser.add_argument("--iv", default="", help="Custom config.bin decryption IV (or hex:<16-byte-hex>)")
+    parser.add_argument("--inspect-only", action="store_true", help="Only inspect config.bin header without decrypting")
     args = parser.parse_args()
 
-    if args.action == "deploy":
+    _ACTIVE_AUTH_OPTS["telnet_user"] = args.telnet_user.strip() if args.telnet_user else None
+    _ACTIVE_AUTH_OPTS["telnet_pass"] = args.telnet_pass
+    _ACTIVE_AUTH_OPTS["factory_user"] = args.factory_user.strip() if args.factory_user else None
+    _ACTIVE_AUTH_OPTS["factory_pass"] = args.factory_pass
+    _ACTIVE_AUTH_OPTS["skip_factory"] = bool(args.no_factory)
+
+    if args.action == "unlock-config":
+        return unlock_config_file(
+            config_path=args.config,
+            out_path=args.out,
+            serial=args.serial,
+            mac=args.mac,
+            key=args.key,
+            iv=args.iv,
+            inspect_only=args.inspect_only,
+        )
+    elif args.action == "deploy":
         return 0 if deploy_homeshield(args.ip, engine=args.engine) else 1
     elif args.action == "uninstall":
         return 0 if uninstall_homeshield(args.ip) else 1

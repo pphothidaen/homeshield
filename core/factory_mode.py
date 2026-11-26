@@ -2,9 +2,10 @@
 """
 ZTE F6107A Factory Mode Challenge-Response Engine.
 Handles Protocol v1 and v2 handshakes, dynamic AES key derivation, and authentication.
-Compatible with PON_2.0 and PON_6.0.
+Compatible with PON_2.0, PON_6.0, and forward-compatible custom credentials for PON_7.0+.
 """
 
+import os
 import time
 import requests
 from random import Random
@@ -58,8 +59,28 @@ class FactoryModeClient:
     ]
 
     @classmethod
-    def negotiate(cls, ip="192.168.1.1", port=80, timeout=5, max_retries=3):
+    def build_credential_candidates(cls, extra_credentials=None):
+        """Returns deduplicated (user, pass) candidates prioritizing explicit overrides and env vars."""
+        candidates = []
+        if extra_credentials:
+            for item in extra_credentials:
+                if item and len(item) == 2 and item[0] and item[1] is not None:
+                    pair = (str(item[0]), str(item[1]))
+                    if pair not in candidates:
+                        candidates.append(pair)
+        env_u = os.getenv("HOMESHIELD_FACTORY_USER", "").strip()
+        env_p = os.getenv("HOMESHIELD_FACTORY_PASS")
+        if env_u and env_p is not None and (env_u, env_p) not in candidates:
+            candidates.append((env_u, env_p))
+        for pair in cls.CREDENTIAL_CANDIDATES:
+            if pair not in candidates:
+                candidates.append(pair)
+        return candidates
+
+    @classmethod
+    def negotiate(cls, ip="192.168.1.1", port=80, timeout=5, max_retries=3, extra_credentials=None):
         """Performs full Factory Mode negotiation and returns (username, password), matched_user, proto_version."""
+        candidates = cls.build_credential_candidates(extra_credentials)
         last_err = None
         for attempt in range(1, max_retries + 1):
             session = requests.Session()
@@ -96,7 +117,7 @@ class FactoryModeClient:
 
                 authenticated = False
                 used_user = ""
-                for user, pwd in cls.CREDENTIAL_CANDIDATES:
+                for user, pwd in candidates:
                     payload = f'CheckLoginAuth.gch?version50&user={user}&pass={pwd}'.encode()
                     try:
                         r = session.post(f"http://{ip}:{port}/webFacEntry", 
@@ -111,7 +132,13 @@ class FactoryModeClient:
                         continue
 
                 if not authenticated:
-                    raise RuntimeError("Authentication rejected for all candidate credentials.")
+                    raise RuntimeError(
+                        "Authentication rejected for all candidate credentials. "
+                        "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
+                        "(1) pass --factory-user / --factory-pass if known, "
+                        "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
+                        "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
+                    )
 
                 # Request credentials (Try modes: 2, 3, 1, 0)
                 for m in [2, 3, 1, 0]:

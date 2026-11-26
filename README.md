@@ -345,6 +345,11 @@ Deploy the embedded Rust daemon to your router:
 cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- deploy --ip 192.168.1.1 --engine auto
 # Or via Python compatibility wrapper:
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
+
+# Hardened ZTE F6107A (PON_6.0 / PON_7.0+) or custom Telnet credentials:
+python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+# After restoring config_unlocked.bin via Web UI (LAN ports 2-4):
+python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
 *(HomeShield automatically runs a Canary test in volatile RAM. If the binary fails verification, it seamlessly rolls back to the POSIX shell engine).*
 
@@ -582,7 +587,7 @@ HomeShield supports embedded network devices across four major hardware categori
 ### 1. Optical Network Terminals & Modems (GPON / EPON / XGS-PON)
 | Vendor & Series | Chipset & Architecture | Runtime Environment | Compatibility | Deployment Notes |
 | :--- | :--- | :--- | :---: | :--- |
-| **ZTE ZXHN F6107A** | ARMv7 Cortex-A9 Dual-Core (ZXIC) | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Reference testbed; native ARMv7 daemon (`408 kB` RSS, `285k+` domains) |
+| **ZTE ZXHN F6107A** | ARMv7 Cortex-A9 Dual-Core (ZXIC) | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Reference testbed (`PON_2.0` one-click direct; `PON_6.0` / `PON_7.0+` via `unlock-config` Web UI restore, `--factory-user`/`--factory-pass`, or Bridge Mode + secondary router) |
 | **ZTE ZXHN F680 / F670L** | ARMv7 Cortex-A9 Dual-Core | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Factory Mode Telnet handshake supported out of the box |
 | **ZTE ZXHN F6600 / F6600P** | ARMv7 / ARMv8 (32-bit compat mode) | Wi-Fi 6 AX3000 Embedded Linux | 🟢 **Grade A (9/10)** | High-throughput gateway; native daemon & shell fallback |
 | **Huawei EchoLife HG8145V5 / EG8145V5** | HiSilicon SD5115 ARMv7-A | Huawei V5 Embedded Linux | 🟡 **Grade B+ (8/10)** | Requires Telnet unlock via ONT maintenance utility |

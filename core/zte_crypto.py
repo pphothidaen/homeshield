@@ -101,7 +101,106 @@ class ZteCrypto:
         return payload_header[1] if payload_header is not None else None
 
     @classmethod
-    def decode_bin(cls, bin_path):
+    def inspect_header(cls, bin_path):
+        """Inspects ZTE config.bin container headers without requiring decryption."""
+        is_le = cls.detect_endianness(bin_path)
+        file_size = os.path.getsize(bin_path)
+        with open(bin_path, "rb") as f:
+            header_len = cls.read_header(f, little_endian=is_le)
+            sig = cls.read_signature(f)
+            pt = cls.read_payload_type(f, raise_on_error=False)
+            aes_hdr_pos = f.tell()
+            hdr_bytes = f.read(12)
+            u_len, enc_len, _ = struct.unpack(">3I", hdr_bytes) if len(hdr_bytes) == 12 else (0, 0, 0)
+        return {
+            "little_endian": is_le,
+            "header_len": header_len,
+            "signature": sig.rstrip(b"\x00").decode("ascii", errors="replace"),
+            "payload_type": pt,
+            "aes_hdr_pos": aes_hdr_pos,
+            "unpadded_len": u_len,
+            "encrypted_len": enc_len,
+            "file_size": file_size,
+        }
+
+    @classmethod
+    def derive_device_keypairs(cls, serial=None, mac=None):
+        """Generates forward-compatible Payload Type 5 candidate (key, iv) pairs from Serial/MAC."""
+        pairs = []
+        default_iv = "ZTE%FN$GponNJ025"
+        serials = []
+        if serial:
+            s = serial.strip()
+            if s:
+                serials.extend([s, s.upper(), s.lower()])
+        macs = []
+        if mac:
+            m_clean = re.sub(r"[^0-9a-fA-F]", "", mac)
+            if len(m_clean) == 12:
+                colon_lo = ":".join(m_clean[i:i+2].lower() for i in range(0, 12, 2))
+                colon_hi = colon_lo.upper()
+                macs.extend([m_clean.lower(), m_clean.upper(), colon_lo, colon_hi])
+            else:
+                macs.append(mac.strip())
+
+        def add(k, iv):
+            if k and iv and (k, iv) not in pairs:
+                pairs.append((k, iv))
+
+        for s in serials:
+            add(s, default_iv)
+            add(f"ZTE{s}", default_iv)
+            add(f"{s}Key", f"{s}IV")
+        for m in macs:
+            add(m, default_iv)
+        for s in serials:
+            for m in macs:
+                add(f"{s}{m}", default_iv)
+                add(f"{m}{s}", default_iv)
+                add(s, m)
+        return pairs
+
+    @staticmethod
+    def resolve_key_bytes(key_str: str) -> bytes:
+        """Resolves either a raw `hex:<16|24|32-byte-hex>` key or SHA-256 derived AES key."""
+        if key_str.lower().startswith("hex:"):
+            raw = bytes.fromhex(key_str[4:].strip())
+            if len(raw) not in (16, 24, 32):
+                raise ValueError(f"Raw hex AES key must be 16, 24, or 32 bytes (got {len(raw)}).")
+            return raw
+        return sha256(key_str.encode()).digest()
+
+    @staticmethod
+    def resolve_iv_bytes(iv_str: str) -> bytes:
+        """Resolves either a raw `hex:<16-byte-hex>` IV or SHA-256 derived 16-byte IV."""
+        if iv_str.lower().startswith("hex:"):
+            raw = bytes.fromhex(iv_str[4:].strip())
+            if len(raw) != 16:
+                raise ValueError(f"Raw hex AES IV must be 16 bytes (got {len(raw)}).")
+            return raw
+        return sha256(iv_str.encode()).digest()[:16]
+
+    @classmethod
+    def extract_auth_summary(cls, xml_text):
+        """Extracts DevAuthInfo account metadata (without exposing plaintext passwords)."""
+        accounts = []
+        m = re.search(r'<Tbl name="DevAuthInfo".*?</Tbl>', xml_text, flags=re.DOTALL)
+        if not m:
+            return accounts
+        for row_m in re.finditer(r'<Row\b[^>]*>(.*?)</Row>', m.group(0), flags=re.DOTALL):
+            row = row_m.group(1)
+            fields = dict(re.findall(r'<DM name="([^"]+)" val="([^"]*)"', row))
+            if fields:
+                accounts.append({
+                    "view": fields.get("ViewName", ""),
+                    "user": fields.get("User", fields.get("user", "")),
+                    "level": fields.get("Level", ""),
+                    "enable": fields.get("Enable", ""),
+                })
+        return accounts
+
+    @classmethod
+    def decode_bin(cls, bin_path, serial=None, mac=None, extra_keypairs=None):
         """Decodes config.bin into raw XML string and returns exact container metadata."""
         is_le = cls.detect_endianness(bin_path)
 
@@ -118,17 +217,39 @@ class ZteCrypto:
         with open(bin_path, "rb") as f:
             raw_file = f.read()
 
+        candidate_keypairs = []
+        if extra_keypairs:
+            for k, iv in extra_keypairs:
+                if k and iv and (k, iv) not in candidate_keypairs:
+                    candidate_keypairs.append((k, iv))
+        env_k = os.getenv("HOMESHIELD_CONFIG_KEY", "").strip()
+        env_iv = os.getenv("HOMESHIELD_CONFIG_IV", "").strip()
+        if env_k and env_iv and (env_k, env_iv) not in candidate_keypairs:
+            candidate_keypairs.append((env_k, env_iv))
+        for pair in cls.derive_device_keypairs(serial=serial, mac=mac):
+            if pair not in candidate_keypairs:
+                candidate_keypairs.append(pair)
+        for pair in cls.KNOWN_KEYPAIRS:
+            if pair not in candidate_keypairs:
+                candidate_keypairs.append(pair)
+
         matched_key = None
         matched_iv = None
         decrypted_stream = None
 
-        for key_str, iv_str in cls.KNOWN_KEYPAIRS:
-            key_bytes = sha256(key_str.encode()).digest()
+        for key_str, iv_str in candidate_keypairs:
+            try:
+                key_bytes = cls.resolve_key_bytes(key_str)
+            except ValueError:
+                continue
 
             candidate_ivs = []
             if key_str in cls.KNOWN_REAL_IVS:
                 candidate_ivs.append(cls.KNOWN_REAL_IVS[key_str])
-            candidate_ivs.append(sha256(iv_str.encode()).digest()[:16])
+            try:
+                candidate_ivs.append(cls.resolve_iv_bytes(iv_str))
+            except ValueError:
+                continue
 
             for iv_bytes in candidate_ivs:
                 try:
@@ -147,9 +268,12 @@ class ZteCrypto:
 
         # Dynamically derive real IV if block 0 was altered
         if not matched_key:
-            for key_str, iv_str in cls.KNOWN_KEYPAIRS:
-                key_bytes = sha256(key_str.encode()).digest()
-                iv_candidate = sha256(iv_str.encode()).digest()[:16]
+            for key_str, iv_str in candidate_keypairs:
+                try:
+                    key_bytes = cls.resolve_key_bytes(key_str)
+                    iv_candidate = cls.resolve_iv_bytes(iv_str)
+                except ValueError:
+                    continue
                 cipher = AES.new(key_bytes, AES.MODE_CBC, iv_candidate)
                 dec = cipher.decrypt(ciphertext)
                 chunk_val = struct.unpack(">I", dec[16:20])[0]
@@ -183,7 +307,12 @@ class ZteCrypto:
                         continue
 
         if not matched_key:
-            raise RuntimeError(f"Could not decrypt {bin_path} with known keys!")
+            info = cls.inspect_header(bin_path)
+            raise RuntimeError(
+                f"Could not decrypt {bin_path} with known/derived keys "
+                f"(signature={info['signature']!r}, payload_type={info['payload_type']}, little_endian={info['little_endian']}). "
+                "For PON_7.0+ Payload Type 5 backups, retry with --serial <SN> --mac <MAC> or --key <KEY> --iv <IV>."
+            )
 
         pos = 60
         decompressed_data = bytearray()
@@ -196,7 +325,7 @@ class ZteCrypto:
                 break
 
         raw_xml = decompressed_data.decode("utf-8")
-        outer_header_prefix = raw_file[:214]
+        outer_header_prefix = raw_file[:aes_hdr_pos]
 
         return raw_xml, sig, matched_key, matched_iv, pt, is_le, outer_header_prefix
 
@@ -239,17 +368,23 @@ class ZteCrypto:
         if pad_len != 0:
             full_inner.extend(b"\x00" * pad_len)
 
-        key_bytes = sha256(key_str.encode()).digest()
+        key_bytes = cls.resolve_key_bytes(key_str)
         cipher = AES.new(key_bytes, AES.MODE_CBC, iv_bytes)
         encrypted_payload = cipher.encrypt(bytes(full_inner))
 
         final_bin = bytearray()
-        final_bin.extend(outer_prefix[:214])
+        final_bin.extend(outer_prefix)
         final_bin.extend(struct.pack(">3I", unpadded_payload_len, len(encrypted_payload), 0))
         final_bin.extend(encrypted_payload)
 
-        signed_payload_size = len(final_bin) - 128
-        struct.pack_into("<I", final_bin, 72, signed_payload_size)
+        if len(final_bin) >= 128 and bytes(final_bin[:16]) == struct.pack(">4I", *ZTE_MAGIC):
+            signed_payload_size = len(final_bin) - 128
+            le_marker = struct.unpack_from("<I", final_bin, 24)[0]
+            be_marker = struct.unpack_from(">I", final_bin, 24)[0]
+            if le_marker == 4:
+                struct.pack_into("<I", final_bin, 72, signed_payload_size)
+            elif be_marker == 4:
+                struct.pack_into(">I", final_bin, 72, signed_payload_size)
 
         with open(out_path, "wb") as f:
             f.write(final_bin)

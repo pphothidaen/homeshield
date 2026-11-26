@@ -514,7 +514,14 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- update 
 
 # ผ่าน Python:
 python3 homeshield.py update --ip 192.168.1.1
+
+# สำหรับรุ่นเฟิร์มแวร์ PON_6.0 / PON_7.0+ (สำรอง config.bin มาปลดล็อก Telnet หรือส่งรหัสเอง):
+python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
+
+> [!NOTE]
+> **หมายเหตุเฟิร์มแวร์ ZTE F6107A:** รองรับการทำงานแบบ One-Click ทันทีบน **`PON_2.0`** สำหรับ **`PON_6.0` / `PON_7.0+`** ที่ปิดพอร์ต Telnet หรือเปลี่ยนรหัส Factory Mode สามารถใช้ `unlock-config` เพื่อแพตช์ไฟล์ `config.bin` แล้ว Restore ผ่าน Web UI (เสียบสาย LAN ช่อง 2–4) หรือใช้ `--factory-user` / `--factory-pass` / `--no-factory` ได้เลย (หากผู้ให้บริการเปลี่ยนคีย์ `config.bin` ใหม่ทั้งหมด แนะนำขอเปิด Bridge Mode แล้วใช้เร้าเตอร์รอง เช่น OpenWrt / ASUS / `PON_2.0`)
 
 ---
 
