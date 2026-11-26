@@ -218,6 +218,40 @@ class TestZteCryptoCompat(unittest.TestCase):
             ZteCrypto.encode_xml(SAMPLE_ZTE_XML, key_hex, iv_bytes, no_magic_prefix, str(bin_plain))
             self.assertEqual(bin_plain.read_bytes()[72:76], b"\xaa\xaa\xaa\xaa")
 
+    def test_signatureless_outer_header_env_key_default_iv_and_truncated_file(self):
+        import hashlib
+        import tempfile
+
+        custom_key = "CustomPON7SecretKey"
+        iv_bytes = hashlib.sha256("ZTE%FN$GponNJ025".encode()).digest()[:16]
+
+        # 128-byte LE outer header WITHOUT SIGNATURE_MAGIC block (payload starts at offset 128)
+        sigless_prefix = bytearray()
+        sigless_prefix.extend(struct.pack(">4I", *ZTE_MAGIC))
+        hdr_words = [0] * 28
+        hdr_words[2] = 4
+        sigless_prefix.extend(struct.pack("<28I", *hdr_words))
+        p_hdr = [0] * 15
+        p_hdr[0] = 0x01020304
+        p_hdr[1] = 4
+        sigless_prefix.extend(struct.pack(">15I", *p_hdr))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_sigless = Path(tmp) / "sigless.bin"
+            ZteCrypto.encode_xml(SAMPLE_ZTE_XML, custom_key, iv_bytes, sigless_prefix, str(bin_sigless))
+
+            with patch.dict("os.environ", {"HOMESHIELD_CONFIG_KEY": custom_key, "HOMESHIELD_CONFIG_IV": ""}):
+                xml, sig, matched_key, *_ = ZteCrypto.decode_bin(str(bin_sigless))
+            self.assertEqual(sig, b"")
+            self.assertEqual(matched_key, custom_key)
+            self.assertIn("TelnetCfg", xml)
+
+            bad_bin = Path(tmp) / "truncated.bin"
+            bad_bin.write_bytes(b"\x99\x99\x99\x99short")
+            info = ZteCrypto.inspect_header(str(bad_bin))
+            self.assertIsNone(info["payload_type"])
+            self.assertEqual(homeshield.unlock_config_file(str(bad_bin)), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

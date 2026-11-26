@@ -49,46 +49,72 @@ class ZteCrypto:
     def detect_endianness(cls, bin_path):
         """Detects whether ZTE 128-byte outer header is little-endian or big-endian."""
         with open(bin_path, "rb") as f:
-            magic = struct.unpack(">4I", f.read(16))
+            magic_bytes = f.read(16)
+            if len(magic_bytes) < 16:
+                return False
+            magic = struct.unpack(">4I", magic_bytes)
             if magic != ZTE_MAGIC:
                 return False
-            header_le = struct.unpack("<28I", f.read(112))
+            hdr_bytes = f.read(112)
+            if len(hdr_bytes) < 112:
+                return False
+            header_le = struct.unpack("<28I", hdr_bytes)
             return header_le[2] == 4
 
     @staticmethod
     def read_header(infile, little_endian=False):
         """Expects to be at position 0 of file, returns size of outer header (128) or 0 if none."""
-        fmt = ">4I"
-        header_magic = struct.unpack(fmt, infile.read(struct.calcsize(fmt)))
+        start_pos = infile.tell()
+        magic_bytes = infile.read(16)
+        if len(magic_bytes) < 16:
+            infile.seek(start_pos)
+            return start_pos
+        header_magic = struct.unpack(">4I", magic_bytes)
         if header_magic == ZTE_MAGIC:
             fmt = f'{"<" if little_endian else ">"}28I'
-            header = struct.unpack(fmt, infile.read(struct.calcsize(fmt)))
+            hdr_size = struct.calcsize(fmt)
+            hdr_bytes = infile.read(hdr_size)
+            if len(hdr_bytes) < hdr_size:
+                infile.seek(start_pos)
+                return start_pos
+            header = struct.unpack(fmt, hdr_bytes)
             if header[2] == 0x4000000:
-                infile.seek(0)
+                infile.seek(start_pos)
                 return ZteCrypto.read_header(infile, not little_endian)
             assert header[2] == 4, f"Expected header[2] to be 0x4, was actually 0x{header[2]:X}"
         else:
-            infile.seek(0)
+            infile.seek(start_pos)
         return infile.tell()
 
     @staticmethod
     def read_signature(infile):
         """Expects to be at start of signature magic, returns signature bytes."""
-        fmt = ">3I"
-        signature_header = struct.unpack(fmt, infile.read(struct.calcsize(fmt)))
+        start_pos = infile.tell()
+        buf = infile.read(12)
+        if len(buf) < 12:
+            infile.seek(start_pos)
+            return b""
+        signature_header = struct.unpack(">3I", buf)
         if signature_header[0] == SIGNATURE_MAGIC:
             signature_length = signature_header[2]
             return infile.read(signature_length)
         else:
-            infile.seek(0)
+            infile.seek(start_pos)
             return b""
 
     @staticmethod
     def read_payload(infile, raise_on_error=True):
         """Expects to be at start of payload magic, reads 60-byte payload header."""
-        fmt = ">15I"
-        payload_header = struct.unpack(fmt, infile.read(struct.calcsize(fmt)))
+        start_pos = infile.tell()
+        buf = infile.read(60)
+        if len(buf) < 60:
+            infile.seek(start_pos)
+            if raise_on_error:
+                raise ValueError("Payload header is truncated (< 60 bytes).")
+            return None
+        payload_header = struct.unpack(">15I", buf)
         if payload_header[0] != PAYLOAD_MAGIC:
+            infile.seek(start_pos)
             if raise_on_error:
                 raise ValueError("Payload header does not start with PAYLOAD_MAGIC.")
             return None
@@ -211,8 +237,13 @@ class ZteCrypto:
             aes_hdr_pos = f.tell()
 
             # Read 12-byte AES block header: unpadded_len, enc_len, 0
-            u_len, enc_len, _ = struct.unpack(">3I", f.read(12))
+            aes_hdr_bytes = f.read(12)
+            if len(aes_hdr_bytes) < 12:
+                raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
+            u_len, enc_len, _ = struct.unpack(">3I", aes_hdr_bytes)
             ciphertext = f.read(enc_len)
+            if enc_len < 16 or len(ciphertext) < enc_len:
+                raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
 
         with open(bin_path, "rb") as f:
             raw_file = f.read()
@@ -223,8 +254,8 @@ class ZteCrypto:
                 if k and iv and (k, iv) not in candidate_keypairs:
                     candidate_keypairs.append((k, iv))
         env_k = os.getenv("HOMESHIELD_CONFIG_KEY", "").strip()
-        env_iv = os.getenv("HOMESHIELD_CONFIG_IV", "").strip()
-        if env_k and env_iv and (env_k, env_iv) not in candidate_keypairs:
+        env_iv = os.getenv("HOMESHIELD_CONFIG_IV", "").strip() or "ZTE%FN$GponNJ025"
+        if env_k and (env_k, env_iv) not in candidate_keypairs:
             candidate_keypairs.append((env_k, env_iv))
         for pair in cls.derive_device_keypairs(serial=serial, mac=mac):
             if pair not in candidate_keypairs:
@@ -276,6 +307,8 @@ class ZteCrypto:
                     continue
                 cipher = AES.new(key_bytes, AES.MODE_CBC, iv_candidate)
                 dec = cipher.decrypt(ciphertext)
+                if len(dec) < 28:
+                    continue
                 chunk_val = struct.unpack(">I", dec[16:20])[0]
                 if chunk_val == cls.CHUNK_SIZE:
                     pos = 60

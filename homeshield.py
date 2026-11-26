@@ -525,39 +525,43 @@ def unlock_config_file(
         print(f"[-] Error: --config file not found: {config_path!r}")
         return 1
 
-    info = ZteCrypto.inspect_header(config_path)
-    print("=== ZTE CONFIG.BIN HEADER ===")
-    print(f"  File Size     : {info['file_size']} bytes")
-    print(f"  Endianness    : {'little-endian' if info['little_endian'] else 'big-endian'}")
-    print(f"  Signature     : {info['signature'] or '(none)'}")
-    print(f"  Payload Type  : {info['payload_type']}")
-    print(f"  Encrypted Len : {info['encrypted_len']} bytes")
+    try:
+        info = ZteCrypto.inspect_header(config_path)
+        print("=== ZTE CONFIG.BIN HEADER ===")
+        print(f"  File Size     : {info['file_size']} bytes")
+        print(f"  Endianness    : {'little-endian' if info['little_endian'] else 'big-endian'}")
+        print(f"  Signature     : {info['signature'] or '(none)'}")
+        print(f"  Payload Type  : {info['payload_type']}")
+        print(f"  Encrypted Len : {info['encrypted_len']} bytes")
 
-    if inspect_only:
-        return 0
+        if inspect_only:
+            return 0
 
-    extra_keypairs = [(key, iv or "ZTE%FN$GponNJ025")] if key else None
-    xml, sig, matched_key, matched_iv, pt, is_le, outer_prefix = ZteCrypto.decode_bin(
-        config_path,
-        serial=serial or None,
-        mac=mac or None,
-        extra_keypairs=extra_keypairs,
-    )
-    print(f"[+] Decrypted config.bin (payload_type={pt}, key={matched_key!r})")
+        extra_keypairs = [(key, iv or "ZTE%FN$GponNJ025")] if key else None
+        xml, sig, matched_key, matched_iv, pt, is_le, outer_prefix = ZteCrypto.decode_bin(
+            config_path,
+            serial=serial or None,
+            mac=mac or None,
+            extra_keypairs=extra_keypairs,
+        )
+        print(f"[+] Decrypted config.bin (payload_type={pt}, key={matched_key!r})")
 
-    accounts = ZteCrypto.extract_auth_summary(xml)
-    if accounts:
-        print("=== DevAuthInfo Accounts ===")
-        for acc in accounts:
-            print(f"  {acc['view']:<10} user={acc['user']!r:<14} level={acc['level']} enable={acc['enable']}")
+        accounts = ZteCrypto.extract_auth_summary(xml)
+        if accounts:
+            print("=== DevAuthInfo Accounts ===")
+            for acc in accounts:
+                print(f"  {acc['view']:<10} user={acc['user']!r:<14} level={acc['level']} enable={acc['enable']}")
 
-    patched_xml, patches = ZteCrypto.apply_base_unlock_patches(xml)
-    for p in patches:
-        print(f"  [+] {p}")
+        patched_xml, patches = ZteCrypto.apply_base_unlock_patches(xml)
+        for p in patches:
+            print(f"  [+] {p}")
 
-    src = Path(config_path)
-    target_out = out_path or str(src.with_name(f"{src.stem}_unlocked{src.suffix}"))
-    out_bytes = ZteCrypto.encode_xml(patched_xml, matched_key, matched_iv, outer_prefix, target_out)
+        src = Path(config_path)
+        target_out = out_path or str(src.with_name(f"{src.stem}_unlocked{src.suffix}"))
+        out_bytes = ZteCrypto.encode_xml(patched_xml, matched_key, matched_iv, outer_prefix, target_out)
+    except (RuntimeError, ValueError, OSError) as e:
+        print(f"[-] Error: {e}")
+        return 1
     print(f"\n[+] Wrote unlocked config: {target_out} ({out_bytes} bytes)")
     print("[*] Next steps for PON_6.0 / PON_7.0+:")
     print("    1. Connect via LAN port 2, 3, or 4 (avoid LAN 1).")
