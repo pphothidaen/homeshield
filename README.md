@@ -54,7 +54,7 @@ In the past, ad blockers were a mere luxury for visual convenience. Today, rogue
     <td width="50%" valign="top">
       <h3>1. 🛑 Anti-Scam & Financial Cybercrime Defense</h3>
       <ul>
-        <li><b>Fake Banking & Gov Portals:</b> Sinkholes phishing lookalike domains and typosquatting URLs imitating official institutions.</li>
+        <li><b>Fake Banking & Gov Portals:</b> Sinkholes phishing-lookalike domains and typosquatting URLs that imitate official institutions.</li>
         <li><b>Malvertising Shield:</b> Neutralizes deceptive ad networks distributing malicious Android APKs and credential harvesters.</li>
         <li><b>Zero-Hop Disconnect:</b> Resolves malicious domains to <code>0.0.0.0</code> & <code>::</code> instantly, terminating connections in &lt; 0.1 ms with zero timeout latency.</li>
       </ul>
@@ -671,6 +671,6 @@ Please review our [Contributing Guidelines](CONTRIBUTING.md) and [Security Polic
 
 - **Apex domain** `https://adblock.turtlecute.org/` resolves correctly (HTTP 200) via GitHub Pages.
 - **WWW sub‑domain** `https://www.adblock.turtlecute.org/` has no DNS record, resulting in `ERR_NAME_NOT_RESOLVED`.
-- Findings are documented in the investigation notes in this section above.
+- Findings are documented in the investigation notes above.
 
-These updates reflect the current accessibility of the TurtleCute test suite used in the verification steps.
+This section documents the current accessibility of the TurtleCute test suite used in the verification steps.
