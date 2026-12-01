@@ -1,6 +1,5 @@
-use crate::telnet::client::TelnetSession;
+use crate::telnet::client::{is_connection_refused, TelnetSession};
 use crate::telnet::factory_mode;
-use crate::telnet::client::is_connection_refused;
 use crate::WhitelistCommands;
 use anyhow::{bail, Result};
 use homeshield_core::blocklist::is_valid_domain;
@@ -81,7 +80,7 @@ pub async fn connect_router_with_retry(ip: &str, attempts: usize) -> Result<Teln
         match connect_router(ip).await {
             Ok(session) => return Ok(session),
             Err(err) => {
-                let retryable = !crate::telnet::client::is_connection_refused(&err);
+                let retryable = !is_connection_refused(&err);
                 last_err = Some(err);
                 if !retryable || attempt == attempts {
                     break;
@@ -142,7 +141,7 @@ pub async fn connect_router_with_options(
 
     match TelnetSession::connect_with_options(ip, &user, &pass, allow_default_fallbacks).await {
         Ok(session) => Ok(session),
-        Err(err) if crate::telnet::client::is_connection_refused(&err) => {
+        Err(err) if is_connection_refused(&err) => {
             bail!(
                 "Hardened firmware detected on {ip} (Factory Mode succeeded, but Telnet port 23 refused). \
                  For ZTE F6107A PON_6.0 / PON_7.0+, backup config.bin from Web UI, run \
