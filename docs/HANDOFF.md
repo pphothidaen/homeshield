@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-01 (`13:45 ICT / +07:00`)
 **Repository:** `/Users/kimlenglim/Project/homeshield`
-**Branch / Git State:** `main` at commit `f91500a` (5 commits ahead of `origin/main` `aba7872`), working tree **CLEAN** (all 36 modified files + `docs/HANDOFF.md` committed).
+**Branch / Git State:** `main` at commit `f91500a` (5 commits ahead of `origin/main` `aba7872`), working tree **CLEAN** (all 36 modified files, including `docs/HANDOFF.md`, committed).
 
 ---
 
