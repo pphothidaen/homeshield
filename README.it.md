@@ -18,13 +18,13 @@ Italian translation of HomeShield README (machine-translated).
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
-  <b>Protezione completa contro truffatori finanziari, APK falsi di prestiti malevoli, malvertising, trappole di gioco e spyware Smart TV — in esecuzione direttamente sui router broadband standard senza hardware aggiuntivo.</b>
+  <b>Protezione completa contro truffatori finanziari, APK falsi di prestiti malevoli, malvertising, trappole di gioco e spyware Smart TV — eseguito direttamente sui router broadband standard senza hardware aggiuntivo.</b>
 </p>
 
 [Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
-  🌐 <b>Languages / Lingue:</b> English | <a href="README.md">English</a> | Italiano (Italian) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
+  🌐 <b>Lingue:</b> <a href="README.md">English</a> | Italiano (Italian) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
 </p>
 ---
 
