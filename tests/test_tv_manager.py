@@ -3,12 +3,16 @@ Unit tests for HomeShield TVManager and CleanYourTV integration.
 """
 
 import json
+import os
 import shutil
+import stat
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import homeshield
 from core.tv_manager import PROTECTED_PACKAGES, TVManager
 
 
@@ -258,6 +262,219 @@ class TestTVManager(unittest.TestCase):
                 self.assertEqual(snap_data["newly_disabled"], ["com.tcl.bootadservice"])
                 sh_text = Path(real_res["rollback_script"]).read_text(encoding="utf-8")
                 self.assertIn('TV_TARGET="${RAW_TARGET}:5555"', sh_text)
+
+    def test_protected_packages_includes_google_and_android_core_variants(self):
+        expected = {
+            "com.android.packageinstaller",
+            "com.google.android.packageinstaller",
+            "com.android.inputmethod.latin",
+            "com.google.android.inputmethod.latin",
+            "com.android.networkstack",
+            "com.google.android.networkstack",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
+        }
+        self.assertTrue(expected.issubset(PROTECTED_PACKAGES))
+
+    def test_clean_tv_permissions_and_pre_execution_snapshot(self):
+        sample_tsv = (
+            "com.tcl.bootadservice\tTCL Boot Ad\tStartup advert\tads\n"
+            "com.example.tracker\tTracker\tTelemetry\ttracking\n"
+        )
+        self.cache_file.write_text(sample_tsv, encoding="utf-8")
+        self.mgr.fetch_facts(force_refresh=False)
+
+        pre_snapshots = []
+
+        def fake_adb(args, timeout=15):
+            if "disable-user" in args:
+                snaps = list(self.backup_dir.glob("tv_snapshot_*.json"))
+                self.assertEqual(len(snaps), 1)
+                pre_snapshots.append(json.loads(snaps[0].read_text(encoding="utf-8")))
+                return 0, f"Package {args[-1]} new state: disabled"
+            return 0, ""
+
+        with patch.object(self.mgr, "get_installed_packages", return_value=(["com.tcl.bootadservice", "com.example.tracker"], [])), \
+             patch.object(self.mgr, "_run_adb", side_effect=fake_adb):
+            res = self.mgr.clean_tv("192.168.1.50", dry_run=False)
+
+        self.assertEqual(pre_snapshots[0]["newly_disabled"], [])
+        snap_mode = stat.S_IMODE(os.stat(res["snapshot_file"]).st_mode)
+        sh_mode = stat.S_IMODE(os.stat(res["rollback_script"]).st_mode)
+        self.assertEqual(snap_mode, 0o600)
+        self.assertEqual(sh_mode, 0o700)
+
+    def test_fetch_facts_rejects_html_and_preserves_cache(self):
+        valid_lines = "\n".join(f"com.test.pkg{i}\tPkg {i}\tDesc {i}\tads" for i in range(12)) + "\n"
+        self.cache_file.write_text(valid_lines, encoding="utf-8")
+
+        html_resp = MagicMock()
+        html_resp.read.return_value = b"<html><body>Captive Portal</body></html>"
+        html_cm = MagicMock()
+        html_cm.__enter__.return_value = html_resp
+
+        with patch("core.tv_manager.urllib.request.urlopen", return_value=html_cm):
+            facts = self.mgr.fetch_facts(force_refresh=True)
+
+        self.assertEqual(len(facts), 12)
+        self.assertIn("com.test.pkg0", self.cache_file.read_text(encoding="utf-8"))
+
+        # Fresh cache missing: HTML response must not create cache file
+        self.cache_file.unlink()
+        with patch("core.tv_manager.urllib.request.urlopen", return_value=html_cm):
+            facts2 = self.mgr.fetch_facts(force_refresh=False)
+        self.assertEqual(facts2, {})
+        self.assertFalse(self.cache_file.exists())
+
+    def test_connect_tv_rejects_missing_target_when_adb_devices_populated(self):
+        with patch.object(self.mgr, "_run_adb", side_effect=[
+            (0, "connected to 192.168.1.50:5555"),
+            (0, "List of devices attached\n192.168.1.99:5555\tdevice\n"),
+        ]):
+            ok, msg = self.mgr.connect_tv("192.168.1.50")
+        self.assertFalse(ok)
+        self.assertIn("not found", msg)
+
+    def test_discover_tvs_session_factory_ansi_strip_and_handle_tv_command(self):
+        sock = MagicMock()
+        leases = (
+            "1700000000 aa:bb:cc:dd:ee:01 192.168.1.55 \x1b[31mSony-TV\x1b[0m *\n"
+            "1700000000 aa:bb:cc:dd:ee:02 8.8.8.8 google-tv *\n"
+            "1700000000 aa:bb:cc:dd:ee:03 127.0.0.1 loopback-tv *\n"
+        )
+        run_cmd = MagicMock(return_value=leases)
+        factory = MagicMock(return_value=(sock, run_cmd))
+
+        with patch.object(self.mgr, "is_port_open", return_value=True):
+            devs = self.mgr.discover_tvs_from_router("192.168.1.1", session_factory=factory)
+
+        factory.assert_called_once_with("192.168.1.1")
+        sock.close.assert_called_once()
+        self.assertEqual(len(devs), 1)
+        self.assertEqual(devs[0]["ip"], "192.168.1.55")
+        self.assertEqual(devs[0]["hostname"], "Sony-TV")
+
+        with patch("core.tv_manager.TVManager.discover_tvs_from_router", return_value=[]) as mock_disc:
+            rc = homeshield.handle_tv_command(SimpleNamespace(tv_action="discover", ip="192.168.1.1"))
+        self.assertEqual(rc, 0)
+        mock_disc.assert_called_once_with("192.168.1.1", session_factory=homeshield.get_telnet_session)
+
+    def test_connect_tv_empty_adb_devices_and_daemon_lines_fail_closed(self):
+        # Empty `adb devices` output must fail closed
+        with patch.object(self.mgr, "_run_adb", side_effect=[
+            (0, "connected to 192.168.1.50:5555"),
+            (0, "List of devices attached\n\n"),
+        ]):
+            ok, msg = self.mgr.connect_tv("192.168.1.50")
+        self.assertFalse(ok)
+        self.assertIn("not found", msg)
+
+        # `* daemon ...` startup lines are skipped, real device line succeeds
+        with patch.object(self.mgr, "_run_adb", side_effect=[
+            (0, "connected to 192.168.1.50:5555"),
+            (0, "* daemon not running; starting now at tcp:5037\n* daemon started successfully\nList of devices attached\n192.168.1.50:5555\tdevice\n"),
+        ]):
+            ok2, _ = self.mgr.connect_tv("192.168.1.50")
+        self.assertTrue(ok2)
+
+    def test_restore_sh_ipv6_case_and_snapshot_port_isolation_and_zero_disabled_cleanup(self):
+        import subprocess
+
+        _, sh_path = self.mgr.create_snapshot_and_rollback_script(
+            "fd00::1", ["com.example.ad"], [], ["com.example.ad"]
+        )
+        sh_text = sh_path.read_text(encoding="utf-8")
+        # Extract the POSIX case block and test all 5 target formats in /bin/sh
+        case_snippet = "\n".join(
+            line for line in sh_text.splitlines()
+            if line.startswith("RAW_TARGET=") or line.startswith("case ") or line.startswith("    ") or line == "esac"
+        )
+        for arg, expected in [
+            ("[fd00::1]:5556", "[fd00::1]:5556"),
+            ("[fd00::1]", "[fd00::1]:5555"),
+            ("fd00::1", "[fd00::1]:5555"),
+            ("192.168.1.50:5556", "192.168.1.50:5556"),
+            ("192.168.1.50", "192.168.1.50:5555"),
+        ]:
+            proc = subprocess.run(
+                ["sh", "-c", f'{case_snippet}\nprintf "%s" "$TV_TARGET"', "sh", arg],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertEqual(proc.stdout, expected)
+
+        # 0-disabled packages leaves no snapshot or rollback script
+        self.cache_file.write_text("com.example.ad\tAd\tDesc\tads\n", encoding="utf-8")
+        self.mgr.fetch_facts(force_refresh=False)
+        with patch.object(self.mgr, "get_installed_packages", return_value=(["com.example.ad"], [])), \
+             patch.object(self.mgr, "_run_adb", return_value=(1, "SecurityException")):
+            res0 = self.mgr.clean_tv("192.168.1.50", dry_run=False)
+        self.assertIsNone(res0["snapshot_file"])
+        self.assertIsNone(res0["rollback_script"])
+        self.assertEqual(list(self.backup_dir.glob("*192_168_1_50*")), [])
+
+        # Snapshot for :5556 must NOT be picked when restoring default :5555
+        snap_5556, _ = self.mgr.create_snapshot_and_rollback_script(
+            "192.168.1.50:5556", ["com.example.ad"], [], ["com.example.ad"], timestamp="20990101_000000"
+        )
+        self.assertTrue(snap_5556.exists())
+        restore_none = self.mgr.restore_from_snapshot("192.168.1.50")
+        self.assertFalse(restore_none["success"])
+        self.assertIn("No snapshots found", restore_none["error"])
+
+        # Same-second clean_tv calls create distinct snapshots without overwriting
+        with patch.object(self.mgr, "get_installed_packages", return_value=(["com.example.ad"], [])), \
+             patch.object(self.mgr, "_run_adb", return_value=(0, "Package com.example.ad new state: disabled")):
+            r1 = self.mgr.clean_tv("192.168.1.61", dry_run=False)
+            r2 = self.mgr.clean_tv("192.168.1.61", dry_run=False)
+        self.assertNotEqual(r1["snapshot_file"], r2["snapshot_file"])
+        self.assertTrue(Path(r1["snapshot_file"]).exists())
+        self.assertTrue(Path(r2["snapshot_file"]).exists())
+
+    def test_osc_ansi_stripping_validation_discovery_errors_and_redirect_scheme(self):
+        from core.tv_manager import _sanitize_terminal_text, _validate_package_name, _validate_tv_target
+
+        self.assertEqual(_sanitize_terminal_text("\x1b]0;EvilTitle\x07Sony-TV"), "Sony-TV")
+        self.assertEqual(_sanitize_terminal_text("\x1b]2;Title\x1b\\LG-TV"), "LG-TV")
+
+        with self.assertRaises(ValueError):
+            _validate_tv_target("fe80::1%eth0")
+        with self.assertRaises(ValueError):
+            _validate_tv_target("192.168.1.50&id")
+        with self.assertRaises(ValueError):
+            _validate_package_name("com.example.app\n")
+
+        # discover_tvs_from_router catches run_cmd errors and filters reserved/broadcast/CGNAT IPs
+        sock = MagicMock()
+        bad_run_cmd = MagicMock(side_effect=TimeoutError("telnet timeout"))
+        devs_err = self.mgr.discover_tvs_from_router("192.168.1.1", session_factory=lambda _: (sock, bad_run_cmd))
+        self.assertEqual(devs_err, [])
+        sock.close.assert_called_once()
+
+        sock2 = MagicMock()
+        leases = (
+            "1700000000 aa:bb:cc:dd:ee:01 240.0.0.1 reserved-tv *\n"
+            "1700000000 aa:bb:cc:dd:ee:02 255.255.255.255 bcast-tv *\n"
+            "1700000000 aa:bb:cc:dd:ee:03 100.64.0.1 cgnat-tv *\n"
+            "1700000000 aa:bb:cc:dd:ee:04 169.254.1.10 linklocal-tv *\n"
+            "1700000000 aa:bb:cc:dd:ee:05 fd00::10 ula-tv *\n"
+        )
+        with patch.object(self.mgr, "is_port_open", return_value=True):
+            devs = self.mgr.discover_tvs_from_router("192.168.1.1", session_factory=lambda _: (sock2, lambda _: leases))
+        self.assertEqual([d["ip"] for d in devs], ["169.254.1.10", "fd00::10"])
+
+        # fetch_facts rejects post-redirect non-http(s) schemes
+        self.cache_file.unlink(missing_ok=True)
+        bad_redir = MagicMock()
+        bad_redir.geturl.return_value = "file:///etc/passwd"
+        bad_redir.read.return_value = b"\n".join(f"com.t.p{i}\tP\tD\tads".encode() for i in range(15))
+        cm = MagicMock()
+        cm.__enter__.return_value = bad_redir
+        with patch("core.tv_manager.urllib.request.urlopen", return_value=cm):
+            facts = self.mgr.fetch_facts(force_refresh=True)
+        self.assertEqual(facts, {})
+        self.assertFalse(self.cache_file.exists())
 
 
 if __name__ == "__main__":

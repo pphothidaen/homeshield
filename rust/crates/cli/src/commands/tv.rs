@@ -67,9 +67,9 @@ fn validate_tv_target(raw: &str) -> Result<(String, String, String)> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
-        || trimmed
-            .chars()
-            .any(|c| c.is_whitespace() || matches!(c, '/' | ';' | '|' | '&' | '$' | '`' | '\'' | '"' | '\\'))
+        || trimmed.chars().any(|c| {
+            c.is_whitespace() || matches!(c, '/' | ';' | '|' | '&' | '$' | '`' | '\'' | '"' | '\\')
+        })
     {
         bail!("Invalid TV target address: {raw:?}");
     }
@@ -127,12 +127,9 @@ fn validate_pkg_name(pkg: &str) -> Result<&str> {
     };
     let valid_first = !first.is_empty()
         && first.as_bytes()[0].is_ascii_alphabetic()
-        && first
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_');
-    let valid_rest = segs.all(|s| {
-        !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-    });
+        && first.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+    let valid_rest =
+        segs.all(|s| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
     if !valid_first || !valid_rest {
         bail!("Invalid Android package name: {pkg:?}");
     }
@@ -361,33 +358,168 @@ pub fn parse_facts_tsv(raw: &str) -> HashMap<String, PackageFact> {
     facts
 }
 
+const MAX_FACTS_BYTES: usize = 4 * 1024 * 1024;
+
+fn is_private_or_link_local(ip_str: &str) -> bool {
+    match ip_str.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => v4.is_private() || v4.is_link_local(),
+        Ok(std::net::IpAddr::V6(v6)) => v6.is_unique_local() || v6.is_unicast_link_local(),
+        Err(_) => false,
+    }
+}
+
+fn sanitize_terminal_text(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\x1b' {
+            match chars.peek().copied() {
+                Some('[') => {
+                    chars.next();
+                    for nc in chars.by_ref() {
+                        if ('@'..='~').contains(&nc) {
+                            break;
+                        }
+                    }
+                }
+                Some(']') => {
+                    chars.next();
+                    while let Some(nc) = chars.next() {
+                        if nc == '\x07' {
+                            break;
+                        }
+                        if nc == '\x1b' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some(_) => {
+                    chars.next();
+                }
+                None => {}
+            }
+            continue;
+        }
+        if !c.is_control() {
+            out.push(c);
+        }
+    }
+    out
+}
+
+async fn atomic_write_with_mode(path: &Path, content: &[u8], unix_mode: Option<u32>) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            tokio::fs::create_dir_all(parent).await?;
+        }
+    }
+    let suffix: u64 = rand::random();
+    let tmp_name = format!(
+        "{}.tmp.{}.{}",
+        path.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("homeshield"),
+        std::process::id(),
+        suffix
+    );
+    let tmp_path = path.with_file_name(tmp_name);
+
+    let write_res: std::io::Result<()> = (|| {
+        use std::io::Write;
+        let mut opts = std::fs::OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(mode) = unix_mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(mode);
+        }
+        let mut file = opts.open(&tmp_path)?;
+        file.write_all(content)?;
+        file.sync_all()?;
+        Ok(())
+    })();
+
+    if let Err(err) = write_res {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err.into());
+    }
+    if let Err(err) = tokio::fs::rename(&tmp_path, path).await {
+        let _ = tokio::fs::remove_file(&tmp_path).await;
+        return Err(err.into());
+    }
+    Ok(())
+}
+
+async fn fetch_facts_body(url: &str) -> Result<String> {
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        bail!("Unsupported CleanYourTV facts URL scheme: {url}");
+    }
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(8))
+        .user_agent("HomeShield-TVManager/1.0")
+        .build()?;
+
+    let mut resp = client.get(url).send().await?.error_for_status()?;
+    if !matches!(resp.url().scheme(), "http" | "https") {
+        bail!(
+            "Unsupported redirected facts URL scheme: {}",
+            resp.url().scheme()
+        );
+    }
+    if let Some(len) = resp.content_length() {
+        if len > MAX_FACTS_BYTES as u64 {
+            bail!("Facts payload exceeds {MAX_FACTS_BYTES} byte limit ({len} bytes)");
+        }
+    }
+
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if buf.len().saturating_add(chunk.len()) > MAX_FACTS_BYTES {
+            bail!("Facts payload exceeded {MAX_FACTS_BYTES} byte limit");
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(String::from_utf8_lossy(&buf).into_owned())
+}
+
 async fn fetch_facts(
     cache_file: &Path,
     force_refresh: bool,
 ) -> Result<HashMap<String, PackageFact>> {
-    let raw_text = if force_refresh || !cache_file.exists() {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(8))
-            .user_agent("HomeShield-TVManager/1.0")
-            .build()?;
-
-        match client.get(CLEANYOURTV_FACTS_URL).send().await {
-            Ok(resp) if resp.status().is_success() => {
-                let text = resp.text().await?;
-                if let Some(parent) = cache_file.parent() {
-                    let _ = tokio::fs::create_dir_all(parent).await;
+    if force_refresh || !cache_file.exists() {
+        match fetch_facts_body(CLEANYOURTV_FACTS_URL).await {
+            Ok(text) => {
+                let parsed = parse_facts_tsv(&text);
+                if parsed.len() >= 10 {
+                    if let Err(err) =
+                        atomic_write_with_mode(cache_file, text.as_bytes(), None).await
+                    {
+                        eprintln!(
+                            "[warn] Failed to write facts cache {}: {err}",
+                            cache_file.display()
+                        );
+                    }
+                    return Ok(parsed);
                 }
-                let _ = tokio::fs::write(cache_file, &text).await;
-                text
+                eprintln!(
+                    "[warn] Upstream CleanYourTV facts validation failed (only {} valid rows)",
+                    parsed.len()
+                );
             }
-            _ if cache_file.exists() => tokio::fs::read_to_string(cache_file).await?,
-            _ => String::new(),
+            Err(err) => {
+                eprintln!("[warn] Failed to fetch upstream CleanYourTV facts: {err}");
+            }
         }
-    } else {
-        tokio::fs::read_to_string(cache_file).await?
-    };
+        if cache_file.exists() {
+            let cached = tokio::fs::read_to_string(cache_file).await?;
+            return Ok(parse_facts_tsv(&cached));
+        }
+        return Ok(HashMap::new());
+    }
 
-    Ok(parse_facts_tsv(&raw_text))
+    let cached = tokio::fs::read_to_string(cache_file).await?;
+    Ok(parse_facts_tsv(&cached))
 }
 
 fn is_ipv4(token: &str) -> bool {
@@ -440,11 +572,14 @@ pub fn parse_router_leases(leases_output: &str) -> Vec<(String, String, String, 
         }
 
         if parts.len() >= 4 && parts[3] != "*" && !is_mac(parts[3]) {
-            hostname = parts[3].to_string();
+            hostname = sanitize_terminal_text(parts[3]);
         }
 
         let Some(ip) = ip_match else { continue };
-        if ip.starts_with("127.") || ip == "0.0.0.0" || mac_match.as_deref() == Some("00:00:00:00:00:00") || !seen_ips.insert(ip.clone()) {
+        if !is_private_or_link_local(&ip)
+            || mac_match.as_deref() == Some("00:00:00:00:00:00")
+            || !seen_ips.insert(ip.clone())
+        {
             continue;
         }
 
@@ -627,6 +762,41 @@ fn builtin_device_fact(pkg: &str) -> Option<PackageFact> {
         })
 }
 
+fn verify_adb_devices_output(target: &str, dcode: i32, dev_out: &str) -> Result<()> {
+    if dcode != 0 {
+        bail!("`adb devices` failed (exit {dcode}): {}", dev_out.trim());
+    }
+    let mut target_ready = false;
+    for line in dev_out.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("List of devices") || trimmed.starts_with('*')
+        {
+            continue;
+        }
+        let mut cols = trimmed.split_whitespace();
+        if let (Some(serial), Some(state)) = (cols.next(), cols.next()) {
+            if serial == target {
+                match state {
+                    "device" => target_ready = true,
+                    "unauthorized" => {
+                        bail!("Device is unauthorized. Please check the device screen and select 'Always allow from this computer'.");
+                    }
+                    "offline" => {
+                        bail!("Device {target} is offline. Verify network connectivity and USB/Network debugging on the device.");
+                    }
+                    other => {
+                        bail!("Device {target} is not ready (ADB state: {other}).");
+                    }
+                }
+            }
+        }
+    }
+    if !target_ready {
+        bail!("Device {target} did not appear in 'device' state in `adb devices`.");
+    }
+    Ok(())
+}
+
 async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
     let (_host, target, _) = validate_tv_target(target_ip)?;
     println!("[*] Connecting to Android/IoT device at {target}...");
@@ -643,21 +813,8 @@ async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
         );
     }
 
-    let (_dcode, dev_out) = run_adb(&["devices"], 5).await?;
-    for line in dev_out.lines() {
-        let mut cols = line.split_whitespace();
-        if cols.next() == Some(target.as_str()) {
-            match cols.next() {
-                Some("unauthorized") => {
-                    bail!("Device is unauthorized. Please check the device screen and select 'Always allow from this computer'.");
-                }
-                Some("offline") => {
-                    bail!("Device {target} is offline. Verify network connectivity and USB/Network debugging on the device.");
-                }
-                _ => {}
-            }
-        }
-    }
+    let (dcode, dev_out) = run_adb(&["devices"], 5).await?;
+    verify_adb_devices_output(&target, dcode, &dev_out)?;
 
     let (_, chars_raw) = run_adb(
         &[
@@ -672,13 +829,13 @@ async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
     .await?;
     let (_, model_raw) =
         run_adb(&["-s", &target, "shell", "getprop", "ro.product.model"], 5).await?;
-    let chars = chars_raw.trim().to_ascii_lowercase();
-    let model = model_raw.trim();
-    let category = classify_device("", Some(model), Some(&chars));
+    let chars = sanitize_terminal_text(chars_raw.trim()).to_ascii_lowercase();
+    let model = sanitize_terminal_text(model_raw.trim());
+    let category = classify_device("", Some(&model), Some(&chars));
 
     println!(
         "[*] Device Verified: Model: {}, Profile: {}, Characteristics: {}",
-        if model.is_empty() { "Unknown" } else { model },
+        if model.is_empty() { "Unknown" } else { &model },
         category,
         if chars.is_empty() { "standard" } else { &chars }
     );
@@ -687,12 +844,10 @@ async fn connect_and_verify_device(target_ip: &str) -> Result<DeviceCategory> {
 
 async fn get_installed_packages(tv_ip: &str) -> Result<(Vec<String>, Vec<String>)> {
     let (_host, target, _) = validate_tv_target(tv_ip)?;
-    let (all_code, all_out) = run_adb(&["-s", &target, "shell", "pm", "list", "packages"], 15).await?;
+    let (all_code, all_out) =
+        run_adb(&["-s", &target, "shell", "pm", "list", "packages"], 15).await?;
     if all_code != 0 || all_out.trim_start().starts_with("error:") {
-        bail!(
-            "Failed to list packages on {target}: {}",
-            all_out.trim()
-        );
+        bail!("Failed to list packages on {target}: {}", all_out.trim());
     }
     let (dis_code, dis_out) = run_adb(
         &["-s", &target, "shell", "pm", "list", "packages", "-d"],
@@ -766,32 +921,35 @@ pub fn analyze_packages_from_lists(
     }
 }
 
-async fn create_snapshot_and_rollback_script(
-    backup_dir: &Path,
-    tv_ip: &str,
+async fn write_snapshot_atomic(
+    snapshot_file: &Path,
+    host_ip: &str,
+    timestamp: &str,
     all_pkgs: &[String],
     disabled_pkgs: &[String],
+    newly_disabled: &[String],
+) -> Result<()> {
+    let snapshot = TvSnapshot {
+        tv_ip: host_ip.to_string(),
+        timestamp: timestamp.to_string(),
+        all_packages: all_pkgs.to_vec(),
+        originally_disabled: disabled_pkgs.to_vec(),
+        newly_disabled: newly_disabled.to_vec(),
+    };
+    let json = serde_json::to_string_pretty(&snapshot)?;
+    atomic_write_with_mode(snapshot_file, json.as_bytes(), Some(0o600)).await
+}
+
+async fn write_rollback_script_atomic(
+    restore_sh_file: &Path,
+    host_ip: &str,
+    adb_target: &str,
+    timestamp: &str,
     target_disable: &[String],
-) -> Result<(PathBuf, PathBuf)> {
-    let (host_ip, adb_target, safe_ip) = validate_tv_target(tv_ip)?;
+) -> Result<()> {
     for pkg in target_disable {
         validate_pkg_name(pkg)?;
     }
-
-    tokio::fs::create_dir_all(backup_dir).await?;
-    let timestamp = Local::now().format("%Y%m%d_%H%M%S").to_string();
-
-    let snapshot_file = backup_dir.join(format!("tv_snapshot_{safe_ip}_{timestamp}.json"));
-    let restore_sh_file = backup_dir.join(format!("restore_{safe_ip}_{timestamp}.sh"));
-
-    let snapshot = TvSnapshot {
-        tv_ip: host_ip.clone(),
-        timestamp: timestamp.clone(),
-        all_packages: all_pkgs.to_vec(),
-        originally_disabled: disabled_pkgs.to_vec(),
-        newly_disabled: target_disable.to_vec(),
-    };
-    tokio::fs::write(&snapshot_file, serde_json::to_string_pretty(&snapshot)?).await?;
 
     let mut lines = vec![
         "#!/bin/sh".to_string(),
@@ -801,6 +959,9 @@ async fn create_snapshot_and_rollback_script(
         String::new(),
         format!("RAW_TARGET=\"${{1:-{adb_target}}}\""),
         "case \"$RAW_TARGET\" in".to_string(),
+        "    \\[*\\]:*) TV_TARGET=\"$RAW_TARGET\" ;;".to_string(),
+        "    \\[*\\]) TV_TARGET=\"${RAW_TARGET}:5555\" ;;".to_string(),
+        "    *:*:*) TV_TARGET=\"[${RAW_TARGET}]:5555\" ;;".to_string(),
         "    *:*) TV_TARGET=\"$RAW_TARGET\" ;;".to_string(),
         "    *) TV_TARGET=\"${RAW_TARGET}:5555\" ;;".to_string(),
         "esac".to_string(),
@@ -818,16 +979,7 @@ async fn create_snapshot_and_rollback_script(
     lines.push("echo \"Rollback complete! All packages restored.\"".to_string());
     lines.push(String::new());
 
-    tokio::fs::write(&restore_sh_file, lines.join("\n")).await?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let perms = std::fs::Permissions::from_mode(0o755);
-        std::fs::set_permissions(&restore_sh_file, perms)?;
-    }
-
-    Ok((snapshot_file, restore_sh_file))
+    atomic_write_with_mode(restore_sh_file, lines.join("\n").as_bytes(), Some(0o700)).await
 }
 
 async fn cmd_discover(router_ip: &str) -> Result<()> {
@@ -842,18 +994,30 @@ async fn cmd_discover(router_ip: &str) -> Result<()> {
                 Duration::from_secs(10),
             )
             .await
-            .unwrap_or_default(),
-        Err(_) => String::new(),
+            .unwrap_or_else(|err| {
+                eprintln!("[!] Failed to read DHCP/ARP leases from router {router_ip}: {err}");
+                String::new()
+            }),
+        Err(err) => {
+            eprintln!("[!] Failed to connect to router {router_ip}: {err}");
+            String::new()
+        }
     };
 
     let candidates = parse_router_leases(&leases_output);
 
-    // Scatter-Gather Pattern: probe all LAN hosts on ADB port 5555 concurrently via JoinSet
-    // so discovery takes ~800ms total instead of N * 800ms sequentially.
+    // Scatter-Gather Pattern: bounded concurrency (max 32 simultaneous probes) over private/link-local LAN hosts.
+    let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(32));
     let mut probe_set = JoinSet::new();
     for (idx, (ip, mac, hostname, is_device)) in candidates.into_iter().enumerate() {
+        let sem = std::sync::Arc::clone(&sem);
         probe_set.spawn(async move {
-            let adb_ready = is_port_open(&ip, 5555, 800).await;
+            let adb_ready = if is_private_or_link_local(&ip) {
+                let _permit = sem.acquire_owned().await.ok();
+                is_port_open(&ip, 5555, 800).await
+            } else {
+                false
+            };
             (idx, ip, mac, hostname, is_device, adb_ready)
         });
     }
@@ -867,8 +1031,9 @@ async fn cmd_discover(router_ip: &str) -> Result<()> {
     let mut found = Vec::new();
     for (_idx, ip, mac, hostname, is_device, adb_ready) in probed {
         if adb_ready || is_device {
-            let category = classify_device(&hostname, None, None);
-            found.push((ip, mac, hostname, category, adb_ready));
+            let safe_hostname = sanitize_terminal_text(&hostname);
+            let category = classify_device(&safe_hostname, None, None);
+            found.push((ip, mac, safe_hostname, category, adb_ready));
         }
     }
 
@@ -944,7 +1109,7 @@ async fn cmd_analyze(tv_ip: &str) -> Result<()> {
 }
 
 async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
-    let (_, target, _) = validate_tv_target(tv_ip)?;
+    let (host_ip, target, safe_ip) = validate_tv_target(tv_ip)?;
     let category = connect_and_verify_device(tv_ip).await?;
     println!("[*] Running Safe Debloat on {tv_ip} ({category}, Dry Run: {dry_run})...");
     let facts = fetch_facts(Path::new(CACHE_FILE), false).await?;
@@ -968,12 +1133,38 @@ async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
         return Ok(());
     }
 
+    if to_disable.is_empty() {
+        println!("\n=== CLEAN OPERATION SUMMARY ===");
+        println!("Target Packages to Disable: 0");
+        println!("Successfully Disabled:      0");
+        println!("Snapshot Backup Created:    (skipped - nothing to disable)");
+        println!("Standalone Rollback Script: (skipped - nothing to disable)");
+        return Ok(());
+    }
+
+    let backup_dir = Path::new(BACKUP_DIR);
+    tokio::fs::create_dir_all(backup_dir).await?;
+    let timestamp = Local::now().format("%Y%m%d_%H%M%S_%3f").to_string();
+    let snapshot_file = backup_dir.join(format!("tv_snapshot_{safe_ip}_{timestamp}.json"));
+    let rollback_script = backup_dir.join(format!("restore_{safe_ip}_{timestamp}.sh"));
+
+    // Write pre-execution snapshot before mutating device package state.
+    write_snapshot_atomic(
+        &snapshot_file,
+        &host_ip,
+        &timestamp,
+        &all_pkgs,
+        &dis_pkgs,
+        &[],
+    )
+    .await?;
+
     let mut disabled_count = 0usize;
     let mut actually_disabled = Vec::new();
     let mut failed = Vec::new();
 
     for pkg in &to_disable {
-        let (code, out) = run_adb(
+        match run_adb(
             &[
                 "-s",
                 &target,
@@ -986,39 +1177,89 @@ async fn cmd_clean(tv_ip: &str, dry_run: bool) -> Result<()> {
             ],
             15,
         )
-        .await?;
-        if is_adb_action_success(code, &out, "new state: disabled") {
-            disabled_count += 1;
-            actually_disabled.push(pkg.clone());
-        } else {
-            failed.push((pkg.clone(), out.trim().to_string()));
+        .await
+        {
+            Ok((code, out)) => {
+                if is_adb_action_success(code, &out, "new state: disabled") {
+                    disabled_count += 1;
+                    actually_disabled.push(pkg.clone());
+                } else {
+                    failed.push((pkg.clone(), out.trim().to_string()));
+                }
+            }
+            Err(err) => {
+                failed.push((pkg.clone(), err.to_string()));
+            }
         }
     }
 
-    let (snapshot_file, rollback_script) = create_snapshot_and_rollback_script(
-        Path::new(BACKUP_DIR),
-        tv_ip,
-        &all_pkgs,
-        &dis_pkgs,
-        &actually_disabled,
-    )
-    .await?;
+    if actually_disabled.is_empty() {
+        let _ = tokio::fs::remove_file(&snapshot_file).await;
+        println!("\n=== CLEAN OPERATION SUMMARY ===");
+        println!("Target Packages to Disable: {}", to_disable.len());
+        println!("Successfully Disabled:      0");
+        println!("Snapshot Backup Created:    (none - no packages disabled)");
+        println!("Standalone Rollback Script: (none - no packages disabled)");
+    } else {
+        write_snapshot_atomic(
+            &snapshot_file,
+            &host_ip,
+            &timestamp,
+            &all_pkgs,
+            &dis_pkgs,
+            &actually_disabled,
+        )
+        .await?;
+        write_rollback_script_atomic(
+            &rollback_script,
+            &host_ip,
+            &target,
+            &timestamp,
+            &actually_disabled,
+        )
+        .await?;
 
-    println!("\n=== CLEAN OPERATION SUMMARY ===");
-    println!("Target Packages to Disable: {}", to_disable.len());
-    println!("Successfully Disabled:      {disabled_count}");
-    println!("Snapshot Backup Created:    {}", snapshot_file.display());
-    println!("Standalone Rollback Script: {}", rollback_script.display());
+        println!("\n=== CLEAN OPERATION SUMMARY ===");
+        println!("Target Packages to Disable: {}", to_disable.len());
+        println!("Successfully Disabled:      {disabled_count}");
+        println!("Snapshot Backup Created:    {}", snapshot_file.display());
+        println!("Standalone Rollback Script: {}", rollback_script.display());
+        println!("\nNote: You can rollback anytime with:");
+        println!("  homeshield device restore --target {tv_ip}");
+        println!("  OR directly on host: sh {}", rollback_script.display());
+    }
     if !failed.is_empty() {
         println!("\nFailed to disable ({}):", failed.len());
         for (pkg, err) in failed {
             println!("  - {pkg}: {err}");
         }
     }
-    println!("\nNote: You can rollback anytime with:");
-    println!("  homeshield device restore --target {tv_ip}");
-    println!("  OR directly on host: sh {}", rollback_script.display());
     Ok(())
+}
+
+fn is_valid_snapshot_suffix(suffix: &str) -> bool {
+    let Some(stem) = suffix.strip_suffix(".json") else {
+        return false;
+    };
+    let mut parts = stem.split('_');
+    let Some(date) = parts.next() else {
+        return false;
+    };
+    let Some(time) = parts.next() else {
+        return false;
+    };
+    if date.len() != 8
+        || !date.bytes().all(|b| b.is_ascii_digit())
+        || time.len() != 6
+        || !time.bytes().all(|b| b.is_ascii_digit())
+    {
+        return false;
+    }
+    match (parts.next(), parts.next()) {
+        (None, None) => true,
+        (Some(ms), None) => !ms.is_empty() && ms.bytes().all(|b| b.is_ascii_digit()),
+        _ => false,
+    }
 }
 
 fn find_latest_snapshot(backup_dir: &Path, safe_ip: &str) -> Result<PathBuf> {
@@ -1029,13 +1270,17 @@ fn find_latest_snapshot(backup_dir: &Path, safe_ip: &str) -> Result<PathBuf> {
         .filter(|p| {
             p.file_name()
                 .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".json"))
+                .and_then(|n| n.strip_prefix(&prefix))
+                .is_some_and(is_valid_snapshot_suffix)
         })
         .collect();
     matches.sort();
-    matches
-        .pop()
-        .with_context(|| format!("No snapshots found for {safe_ip} in {}", backup_dir.display()))
+    matches.pop().with_context(|| {
+        format!(
+            "No snapshots found for {safe_ip} in {}",
+            backup_dir.display()
+        )
+    })
 }
 
 async fn cmd_restore(tv_ip: &str, snapshot: Option<PathBuf>) -> Result<()> {
@@ -1094,13 +1339,15 @@ mod tests {
     #[test]
     fn test_parse_router_leases_filters_tv_candidates() {
         let leases = "\
-1700000000 aa:bb:cc:dd:ee:01 192.168.1.50 MiBox4 *
+1700000000 aa:bb:cc:dd:ee:01 192.168.1.50 MiBox4\x1b[31m!\x1b[0m *
 1700000000 aa:bb:cc:dd:ee:02 192.168.1.51 MacBook-Pro *
+1700000000 aa:bb:cc:dd:ee:03 8.8.8.8 PublicDns *
 1700000000 00:11:22:33:44:55 127.0.0.1 localhost *
 ";
         let parsed = parse_router_leases(leases);
         assert_eq!(parsed.len(), 2);
         assert_eq!(parsed[0].0, "192.168.1.50");
+        assert_eq!(parsed[0].2, "MiBox4!");
         assert!(parsed[0].3);
         assert_eq!(parsed[1].0, "192.168.1.51");
         assert!(!parsed[1].3);
@@ -1163,5 +1410,161 @@ mod tests {
         let report = analyze_packages_from_lists(&all, &[], &facts);
         assert_eq!(report.protected_count, 2);
         assert_eq!(report.to_disable.len(), 3);
+    }
+
+    #[test]
+    fn test_validate_tv_target() {
+        assert_eq!(
+            validate_tv_target("192.168.1.50").unwrap(),
+            (
+                "192.168.1.50".to_string(),
+                "192.168.1.50:5555".to_string(),
+                "192_168_1_50".to_string()
+            )
+        );
+        assert_eq!(
+            validate_tv_target("[fe80::1]:5556").unwrap(),
+            (
+                "fe80::1".to_string(),
+                "[fe80::1]:5556".to_string(),
+                "fe80__1_5556".to_string()
+            )
+        );
+        assert!(validate_tv_target("-evil").is_err());
+        assert!(validate_tv_target("192.168.1.50;id").is_err());
+        assert!(validate_tv_target("192.168.1.50:0").is_err());
+        assert!(validate_tv_target("not-an-ip").is_err());
+    }
+
+    #[test]
+    fn test_validate_pkg_name() {
+        assert_eq!(
+            validate_pkg_name("com.miui.analytics").unwrap(),
+            "com.miui.analytics"
+        );
+        assert!(validate_pkg_name("com.example.app_1").is_ok());
+        assert!(validate_pkg_name("").is_err());
+        assert!(validate_pkg_name("com.example;rm -rf /").is_err());
+        assert!(validate_pkg_name("123.bad.pkg").is_err());
+        assert!(validate_pkg_name("com..bad").is_err());
+    }
+
+    #[test]
+    fn test_shell_quote_posix() {
+        assert_eq!(
+            shell_quote_posix("com.miui.analytics"),
+            "com.miui.analytics"
+        );
+        assert_eq!(shell_quote_posix("a b"), "'a b'");
+        assert_eq!(shell_quote_posix("a'b"), "'a'\\''b'");
+    }
+
+    #[test]
+    fn test_protected_packages_unique_and_sanitization() {
+        let unique: HashSet<&str> = PROTECTED_PACKAGES.iter().copied().collect();
+        assert_eq!(unique.len(), PROTECTED_PACKAGES.len());
+        assert!(unique.contains("com.google.android.packageinstaller"));
+        assert!(unique.contains("com.google.android.permissioncontroller"));
+
+        assert_eq!(
+            sanitize_terminal_text("MiBox4\x1b[31mEvil\x1b[0m\n"),
+            "MiBox4Evil"
+        );
+        assert!(is_private_or_link_local("192.168.1.50"));
+        assert!(is_private_or_link_local("169.254.1.2"));
+        assert!(!is_private_or_link_local("8.8.8.8"));
+    }
+
+    #[test]
+    fn test_verify_adb_devices_output_fails_closed() {
+        assert!(verify_adb_devices_output(
+            "192.168.1.50:5555",
+            0,
+            "List of devices attached\n192.168.1.50:5555\tdevice\n"
+        )
+        .is_ok());
+        assert!(verify_adb_devices_output(
+            "192.168.1.50:5555",
+            1,
+            "List of devices attached\n192.168.1.50:5555\tdevice\n"
+        )
+        .is_err());
+        assert!(
+            verify_adb_devices_output("192.168.1.50:5555", 0, "List of devices attached\n")
+                .is_err()
+        );
+        assert!(verify_adb_devices_output("192.168.1.50:5555", 0, "").is_err());
+        assert!(verify_adb_devices_output(
+            "192.168.1.50:5555",
+            0,
+            "List of devices attached\n192.168.1.50:5555\tunauthorized\n"
+        )
+        .is_err());
+        assert!(verify_adb_devices_output(
+            "192.168.1.50:5555",
+            0,
+            "List of devices attached\n192.168.1.50:5555\toffline\n"
+        )
+        .is_err());
+        assert!(verify_adb_devices_output(
+            "192.168.1.50:5555",
+            0,
+            "List of devices attached\n192.168.1.50:5555\n"
+        )
+        .is_err());
+    }
+
+    #[tokio::test]
+    async fn test_atomic_write_find_snapshot_and_ipv6_restore_script() {
+        let dir = std::env::temp_dir().join(format!(
+            "hs_tv_test_{}_{}",
+            std::process::id(),
+            rand::random::<u64>()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let snap_5555 = dir.join("tv_snapshot_192_168_1_50_20261201_120000_123.json");
+        let snap_5556 = dir.join("tv_snapshot_192_168_1_50_5556_20261201_120001_456.json");
+        atomic_write_with_mode(&snap_5555, b"{}", Some(0o600))
+            .await
+            .unwrap();
+        atomic_write_with_mode(&snap_5556, b"{}", Some(0o600))
+            .await
+            .unwrap();
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&snap_5555).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+
+        assert_eq!(
+            find_latest_snapshot(&dir, "192_168_1_50").unwrap(),
+            snap_5555
+        );
+        assert_eq!(
+            find_latest_snapshot(&dir, "192_168_1_50_5556").unwrap(),
+            snap_5556
+        );
+
+        let restore_path = dir.join("restore_fe80__1.sh");
+        write_rollback_script_atomic(
+            &restore_path,
+            "fe80::1",
+            "[fe80::1]:5555",
+            "20261201_120000_123",
+            &["com.miui.analytics".to_string()],
+        )
+        .await
+        .unwrap();
+        let script = std::fs::read_to_string(&restore_path).unwrap();
+        assert!(script.contains("\\[*\\]:*) TV_TARGET=\"$RAW_TARGET\" ;;"));
+        assert!(script.contains("\\[*\\]) TV_TARGET=\"${RAW_TARGET}:5555\" ;;"));
+        assert!(script.contains("*:*:*) TV_TARGET=\"[${RAW_TARGET}]:5555\" ;;"));
+        assert!(script.contains("*:*) TV_TARGET=\"$RAW_TARGET\" ;;"));
+        assert!(script.contains("*) TV_TARGET=\"${RAW_TARGET}:5555\" ;;"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

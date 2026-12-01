@@ -14,6 +14,7 @@ use std::rc::Rc;
 struct MockState {
     epoch: u64,
     connected: bool,
+    dnsmasq_alive: bool,
     hup_count: usize,
     feeds: HashMap<String, String>,
     existing_iptables_rules: Vec<Vec<String>>,
@@ -32,6 +33,7 @@ impl MockSystem {
             state: Rc::new(RefCell::new(MockState {
                 epoch,
                 connected,
+                dnsmasq_alive: true,
                 ..Default::default()
             })),
         }
@@ -86,6 +88,31 @@ impl SystemOps for MockSystem {
                     stderr: String::new(),
                 });
             }
+            if let Some(d_pos) = arg_vec.iter().position(|a| a == "-D") {
+                let mut del_sig = vec![program.to_string()];
+                if d_pos >= 2 && arg_vec[0] == "-t" {
+                    del_sig.push(arg_vec[1].clone());
+                } else {
+                    del_sig.push("filter".to_string());
+                }
+                del_sig.push(arg_vec[d_pos + 1].clone());
+                del_sig.extend(arg_vec[d_pos + 2..].iter().cloned());
+                let status_code = if let Some(idx) = st
+                    .existing_iptables_rules
+                    .iter()
+                    .position(|r| r == &del_sig)
+                {
+                    st.existing_iptables_rules.remove(idx);
+                    0
+                } else {
+                    1
+                };
+                return Ok(CommandOutput {
+                    status_code,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                });
+            }
         }
 
         Ok(CommandOutput {
@@ -110,6 +137,10 @@ impl SystemOps for MockSystem {
 
     fn find_process_pids(&self, _name_substr: &str) -> Vec<u32> {
         self.state.borrow().daemon_pids.clone()
+    }
+
+    fn is_dnsmasq_alive(&self) -> bool {
+        self.state.borrow().dnsmasq_alive
     }
 
     fn check_connectivity(&self) -> bool {
@@ -152,6 +183,7 @@ impl TempWorkspace {
             block_canary_doh: true,
             block_apple_private_relay: true,
             min_valid_lines: 5,
+            ..HomeShieldConfig::default()
         }
     }
 }
@@ -592,4 +624,462 @@ fn test_low_tmpfs_mode_without_ram_copy_stays_healthy_and_heals_wipe() {
     fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
     sup.tick();
     assert_eq!(engine.do_status().unwrap().blocked_domains, 2);
+}
+
+#[test]
+fn test_supervisor_hardening_defaults_doq_udp853_and_custom_iface() {
+    let ws = TempWorkspace::new("sup_hardening");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 1;
+    fs::write(&cfg.backup_file, "0.0.0.0 ad.example.com\n").unwrap();
+    fs::write(&cfg.last_epoch_file, "1750000000\n").unwrap();
+
+    // 1. Default config: no legacy bridge/subnet 192.168.168.1 commands, and enforces UDP/853 DoQ REJECT
+    let sys = MockSystem::new(1_750_000_100, false);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    sup.tick();
+
+    {
+        let st = sys.state.borrow();
+        assert!(
+            !st.recorded_commands.iter().any(
+                |(prog, args)| prog == "ip" && args.iter().any(|a| a.contains("192.168.168.1"))
+            ),
+            "default config must not run legacy 192.168.168.1 ip addr hook"
+        );
+        assert!(
+            !st.existing_iptables_rules
+                .iter()
+                .any(|r| r.contains(&"POSTROUTING".to_string())),
+            "default config must not inject legacy POSTROUTING masquerade rules"
+        );
+        assert!(st.existing_iptables_rules.iter().any(|r| {
+            r == &vec![
+                "iptables", "filter", "FORWARD", "-p", "udp", "--dport", "853", "-j", "REJECT",
+            ]
+        }));
+        assert!(st.existing_iptables_rules.iter().any(|r| {
+            r == &vec![
+                "ip6tables",
+                "filter",
+                "FORWARD",
+                "-p",
+                "udp",
+                "--dport",
+                "853",
+                "-j",
+                "REJECT",
+            ]
+        }));
+    }
+
+    // 2. Custom lan_bridge_iface + explicit enable_legacy_subnet_bridge opt-in
+    let mut custom_cfg = ws.config();
+    custom_cfg.lan_bridge_iface = "br-lan".to_string();
+    custom_cfg.enable_legacy_subnet_bridge = true;
+    let sys_custom = MockSystem::new(1_750_000_100, false);
+    let mut sup_custom = Supervisor::new(AdblockEngine::new(custom_cfg, sys_custom.clone()));
+    sup_custom.tick();
+
+    let st_custom = sys_custom.state.borrow();
+    assert!(st_custom.existing_iptables_rules.iter().any(|r| {
+        r == &vec![
+            "iptables",
+            "nat",
+            "PREROUTING",
+            "-i",
+            "br-lan",
+            "-p",
+            "udp",
+            "--dport",
+            "53",
+            "-j",
+            "REDIRECT",
+            "--to-ports",
+            "53",
+        ]
+    }));
+    assert!(st_custom.existing_iptables_rules.iter().any(|r| {
+        r == &vec![
+            "ip6tables",
+            "filter",
+            "FORWARD",
+            "-i",
+            "br-lan",
+            "-p",
+            "udp",
+            "--dport",
+            "53",
+            "-j",
+            "REJECT",
+        ]
+    }));
+    assert!(st_custom
+        .recorded_commands
+        .iter()
+        .any(|(prog, args)| { prog == "ip" && args == &vec!["addr", "show", "dev", "br-lan"] }));
+    assert!(st_custom
+        .existing_iptables_rules
+        .iter()
+        .any(|r| { r.contains(&"POSTROUTING".to_string()) && r.contains(&"br-lan".to_string()) }));
+}
+
+#[test]
+fn test_supervisor_monotonic_do_check_survives_backward_ntp_jump() {
+    let ws = TempWorkspace::new("monotonic_check");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 1;
+    cfg.update_interval_seconds = 100;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+
+    fs::write(&cfg.backup_file, "0.0.0.0 initial-ad.com\n").unwrap();
+    fs::write(&cfg.last_epoch_file, "1750000500\n").unwrap();
+    fs::write(&cfg.last_update_file, "2025-06-15 00:00:00\n").unwrap();
+
+    let sys = MockSystem::new(1_750_000_500, true);
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 refreshed-after-jump.com\n".to_string(),
+    );
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    sup.check_interval_secs = 10;
+    sup.sleep_secs = 5;
+
+    // Tick 0: initial do_check runs; elapsed=0 < 100 so no update yet.
+    sup.tick();
+    assert!(!fs::read_to_string(&cfg.system_hosts_file)
+        .unwrap()
+        .contains("refreshed-after-jump.com"));
+
+    // Backward NTP clock jump while update is due relative to last_epoch_file.
+    sys.state.borrow_mut().epoch = 1_750_000_000;
+    fs::write(&cfg.last_epoch_file, "1749999800\n").unwrap();
+
+    // Tick 1 (5s elapsed < 10s): periodic check waits for interval.
+    sup.tick();
+    assert!(!fs::read_to_string(&cfg.system_hosts_file)
+        .unwrap()
+        .contains("refreshed-after-jump.com"));
+
+    // Tick 2 (10s elapsed >= 10s): monotonic counter fires do_check despite backward NTP jump!
+    sup.tick();
+    assert!(fs::read_to_string(&cfg.system_hosts_file)
+        .unwrap()
+        .contains("refreshed-after-jump.com"));
+}
+
+#[test]
+fn test_lock_guard_stale_recovery_and_zero_wear_last_update_skip() {
+    let ws = TempWorkspace::new("lock_and_zerowear");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 2;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 lock-ad1.com\n0.0.0.0 lock-ad2.com\n".to_string(),
+    );
+
+    // 1. Seed a stale lock directory owned by a dead PID (999999)
+    let lock_dir = cfg.paused_file.parent().unwrap().join("homeshield.lock");
+    fs::create_dir_all(&lock_dir).unwrap();
+    fs::write(lock_dir.join("pid"), "999999\n").unwrap();
+
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_update().expect("stale lock should be recovered"));
+    assert!(
+        !lock_dir.exists(),
+        "LockGuard Drop must clean up lock directory"
+    );
+    assert_eq!(
+        fs::read_to_string(&cfg.last_epoch_file).unwrap(),
+        "1750000000\n"
+    );
+
+    // 2. Zero-wear Flash: when flash_changed == false and last_update/last_epoch already exist,
+    //    do_update() must NOT rewrite last_update_file or last_epoch_file.
+    sys.state.borrow_mut().epoch = 1_750_003_600;
+    let mut lu_ro = fs::metadata(&cfg.last_update_file).unwrap().permissions();
+    lu_ro.set_readonly(true);
+    fs::set_permissions(&cfg.last_update_file, lu_ro).unwrap();
+    let mut le_ro = fs::metadata(&cfg.last_epoch_file).unwrap().permissions();
+    le_ro.set_readonly(true);
+    fs::set_permissions(&cfg.last_epoch_file, le_ro).unwrap();
+
+    assert!(engine.do_update().unwrap());
+    assert_eq!(
+        fs::read_to_string(&cfg.last_epoch_file).unwrap(),
+        "1750000000\n",
+        "flash_changed == false must skip rewriting existing last_epoch_file"
+    );
+
+    // Restore write permissions and confirm flash_changed == true DOES update timestamps
+    let mut lu_rw = fs::metadata(&cfg.last_update_file).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    lu_rw.set_readonly(false);
+    let _ = fs::set_permissions(&cfg.last_update_file, lu_rw);
+    let mut le_rw = fs::metadata(&cfg.last_epoch_file).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    le_rw.set_readonly(false);
+    let _ = fs::set_permissions(&cfg.last_epoch_file, le_rw);
+
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 lock-ad1.com\n0.0.0.0 lock-ad2.com\n0.0.0.0 lock-ad3.com\n".to_string(),
+    );
+    assert!(engine.do_update().unwrap());
+    assert_eq!(
+        fs::read_to_string(&cfg.last_epoch_file).unwrap(),
+        "1750003600\n"
+    );
+
+    // 3. Active lock held by a live PID returns WouldBlock instead of clobbering
+    fs::create_dir_all(&lock_dir).unwrap();
+    fs::write(lock_dir.join("pid"), format!("{}\n", std::process::id())).unwrap();
+    let err = engine
+        .do_stop()
+        .expect_err("live lock should block do_stop");
+    assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+    let _ = fs::remove_dir_all(&lock_dir);
+}
+
+#[test]
+fn test_zero_wear_24h_unchanged_update_prevents_check_loop_and_due_now() {
+    let ws = TempWorkspace::new("zerowear_24h");
+    let mut cfg = ws.config();
+    cfg.update_interval_seconds = 86_400;
+    cfg.min_valid_lines = 2;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 steady-ad1.com\n0.0.0.0 steady-ad2.com\n".to_string(),
+    );
+
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_update().unwrap());
+    assert_eq!(
+        fs::read_to_string(&cfg.last_epoch_file).unwrap(),
+        "1750000000\n"
+    );
+
+    // Make Flash timestamp files read-only to prove 25h unchanged check does zero Flash writes
+    let mut lu_ro = fs::metadata(&cfg.last_update_file).unwrap().permissions();
+    lu_ro.set_readonly(true);
+    fs::set_permissions(&cfg.last_update_file, lu_ro).unwrap();
+    let mut le_ro = fs::metadata(&cfg.last_epoch_file).unwrap().permissions();
+    le_ro.set_readonly(true);
+    fs::set_permissions(&cfg.last_epoch_file, le_ro).unwrap();
+
+    // 25 hours later: do_check triggers do_update_inner(), payload unchanged
+    sys.state.borrow_mut().epoch = 1_750_090_000;
+    assert!(engine.do_check().unwrap());
+    assert_eq!(
+        fs::read_to_string(&cfg.last_epoch_file).unwrap(),
+        "1750000000\n",
+        "Flash last_epoch_file must stay untouched on unchanged 24h+ refresh"
+    );
+
+    // 30 minutes later: replace feed with a sentinel domain; do_check must NOT re-fetch
+    sys.state.borrow_mut().epoch = 1_750_091_800;
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 should-not-fetch1.com\n0.0.0.0 should-not-fetch2.com\n".to_string(),
+    );
+    assert!(engine.do_check().unwrap());
+    let sys_hosts = fs::read_to_string(&cfg.system_hosts_file).unwrap();
+    assert!(!sys_hosts.contains("should-not-fetch1.com"));
+
+    let status = engine.do_status().unwrap();
+    assert_ne!(status.next_update, "DUE_NOW");
+    assert_eq!(status.next_update, "IN 0d 23h (autonomous)");
+
+    let mut lu_rw = fs::metadata(&cfg.last_update_file).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    lu_rw.set_readonly(false);
+    let _ = fs::set_permissions(&cfg.last_update_file, lu_rw);
+    let mut le_rw = fs::metadata(&cfg.last_epoch_file).unwrap().permissions();
+    #[allow(clippy::permissions_set_readonly_false)]
+    le_rw.set_readonly(false);
+    let _ = fs::set_permissions(&cfg.last_epoch_file, le_rw);
+}
+
+#[test]
+fn test_lock_guard_path_parity_self_pid_instant_wouldblock_and_safe_drop() {
+    use crate::engine::LockGuard;
+    use std::time::Instant;
+
+    let ws = TempWorkspace::new("lock_parity_drop");
+    let cfg = ws.config();
+    let expected_lock_dir = ws.dir.join("homeshield.lock");
+
+    // 1. Lock path matches scripts/adblock.sh (<parent>/homeshield.lock)
+    {
+        let guard = LockGuard::acquire(&cfg.paused_file).expect("acquire lock");
+        assert!(expected_lock_dir.is_dir());
+        assert_eq!(
+            fs::read_to_string(expected_lock_dir.join("pid")).unwrap(),
+            format!("{}\n", std::process::id())
+        );
+
+        // 2. Self-PID re-entry returns WouldBlock immediately (does not sleep 30s)
+        let started = Instant::now();
+        let err = match LockGuard::acquire(&cfg.paused_file) {
+            Ok(_) => panic!("self-PID lock re-entry must fail with WouldBlock"),
+            Err(err) => err,
+        };
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(1),
+            "self-PID lock conflict must return immediately"
+        );
+        drop(guard);
+    }
+    assert!(
+        !expected_lock_dir.exists(),
+        "normal Drop with matching PID must remove lock dir"
+    );
+
+    // 3. Safe Drop: if pid file is missing or owned by another PID, Drop must NOT delete lock_dir
+    {
+        let guard = LockGuard::acquire(&cfg.paused_file).expect("acquire lock");
+        fs::remove_file(expected_lock_dir.join("pid")).unwrap();
+        drop(guard);
+    }
+    assert!(
+        expected_lock_dir.exists(),
+        "Drop must NOT delete lock_dir when pid file is missing"
+    );
+    let _ = fs::remove_dir_all(&expected_lock_dir);
+
+    {
+        let guard = LockGuard::acquire(&cfg.paused_file).expect("acquire lock");
+        fs::write(expected_lock_dir.join("pid"), "123456\n").unwrap();
+        drop(guard);
+    }
+    assert!(
+        expected_lock_dir.exists(),
+        "Drop must NOT delete lock_dir when pid file belongs to another PID"
+    );
+    let _ = fs::remove_dir_all(&expected_lock_dir);
+}
+
+#[test]
+fn test_do_check_flash_restore_fallthrough_when_update_fails_closed() {
+    let ws = TempWorkspace::new("check_fallthrough");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 5;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+
+    fs::write(&cfg.backup_file, "0.0.0.0 fallback-ad.com\n").unwrap();
+    fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
+
+    // Connected + epoch=0 forces do_update_inner() attempt, which fails closed (empty feeds)
+    let sys = MockSystem::new(1_750_000_000, true);
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_check().unwrap());
+
+    let sys_hosts = fs::read_to_string(&cfg.system_hosts_file).unwrap();
+    assert!(
+        sys_hosts.contains("0.0.0.0 fallback-ad.com"),
+        "do_check must fall through to Flash backup restore when update fails closed"
+    );
+    assert_eq!(sys.state.borrow().hup_count, 1);
+}
+
+#[test]
+fn test_do_restart_force_applies_hosts_and_hup_when_already_active() {
+    let ws = TempWorkspace::new("restart_force");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 2;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 restart-one.com\n0.0.0.0 restart-two.com\n".to_string(),
+    );
+
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_update().unwrap());
+    assert_eq!(sys.state.borrow().hup_count, 1);
+
+    // do_start() when already active is a no-op
+    assert!(engine.do_start().unwrap());
+    assert_eq!(sys.state.borrow().hup_count, 1);
+
+    // do_restart() must force-apply hosts and signal dnsmasq HUP even when already active
+    assert!(engine.do_restart().unwrap());
+    assert_eq!(sys.state.borrow().hup_count, 2);
+}
+
+#[test]
+fn test_supervisor_fails_open_dns_rules_when_dnsmasq_is_down() {
+    let ws = TempWorkspace::new("dnsmasq_fail_open");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    sup.check_interval_secs = 999999;
+
+    // 1. When dnsmasq is alive, transparent port-53 interception rules are installed
+    sup.tick();
+    assert!(!sys.state.borrow().existing_iptables_rules.is_empty());
+    assert!(sys
+        .state
+        .borrow()
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"REDIRECT".to_string()) && r.contains(&"53".to_string())));
+
+    // 2. When dnsmasq crashes/stops, port-53 REDIRECT & IPv6 port-53 REJECT rules are removed (fail-open)
+    sys.state.borrow_mut().dnsmasq_alive = false;
+    sup.ensure_firewall_and_routing();
+    assert!(
+        !sys.state
+            .borrow()
+            .existing_iptables_rules
+            .iter()
+            .any(|r| r.contains(&"REDIRECT".to_string()) && r.contains(&"53".to_string())),
+        "port-53 REDIRECT must be removed when dnsmasq is down"
+    );
+
+    // 3. When dnsmasq recovers, rules are automatically re-installed
+    sys.state.borrow_mut().dnsmasq_alive = true;
+    sup.ensure_firewall_and_routing();
+    assert!(sys
+        .state
+        .borrow()
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"REDIRECT".to_string()) && r.contains(&"53".to_string())));
+}
+
+#[test]
+fn test_large_ram_hosts_reclaimed_when_backup_valid_on_start() {
+    let ws = TempWorkspace::new("ram_reclaim_on_start");
+    let cfg = ws.config();
+    fs::write(&cfg.base_hosts_file, "127.0.0.1 localhost\n").unwrap();
+    let big_payload = "0.0.0.0 a.test.example.com\n".repeat(45_000); // > 1 MiB
+    assert!(big_payload.len() as u64 >= 1_048_576);
+    fs::write(&cfg.backup_file, &big_payload).unwrap();
+    fs::write(&cfg.ram_hosts_file, &big_payload).unwrap();
+    fs::write(&cfg.paused_file, "\n").unwrap();
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    let engine = AdblockEngine::new(cfg.clone(), sys);
+    assert!(engine.do_start().unwrap());
+    assert!(!cfg.ram_hosts_file.exists());
+    assert!(cfg.system_hosts_file.exists());
+    assert!(
+        fs::metadata(&cfg.system_hosts_file).unwrap().len() >= big_payload.len() as u64,
+        "system_hosts_file must keep active dual-stack entries after ram reclaim"
+    );
 }

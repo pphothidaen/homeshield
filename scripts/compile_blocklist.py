@@ -13,6 +13,7 @@ import hashlib
 import json
 import re
 import sys
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -53,12 +54,15 @@ DEFAULT_FEEDS = [
     "https://raw.githubusercontent.com/crazy-max/WindowsSpyBlocker/master/data/hosts/spy.txt",
 ]
 
-CANARY_DOMAINS = [
-    "use-application-dns.net",
+CANARY_DOH_DOMAINS = ["use-application-dns.net"]
+APPLE_PRIVATE_RELAY_DOMAINS = [
     "mask.icloud.com",
     "mask-h2.icloud.com",
     "mask-api.fe.apple-dns.net",
 ]
+CANARY_DOMAINS = CANARY_DOH_DOMAINS + APPLE_PRIVATE_RELAY_DOMAINS
+
+MAX_FEED_BYTES = 32 * 1024 * 1024
 
 RESERVED_HOSTNAMES = {
     "localhost",
@@ -74,7 +78,22 @@ RESERVED_HOSTNAMES = {
     "0.0.0.0",
 }
 
-DOMAIN_RE = re.compile(r"^[a-z0-9_][-a-z0-9_.]*\.[a-z0-9]*[a-z][a-z0-9]*$")
+_DOMAIN_LABEL_RE = r"[a-z0-9_](?:[-a-z0-9_]{0,61}[a-z0-9_])?"
+_DOMAIN_TLD_RE = r"(?=[a-z0-9-]*[a-z])[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
+DOMAIN_RE = re.compile(rf"^(?:{_DOMAIN_LABEL_RE}\.)+{_DOMAIN_TLD_RE}$")
+
+_COSMETIC_MARKERS = ("##", "#@#", "#?#", "#$#", "#%#")
+_DISALLOWED_ADBLOCK_OPTS = (
+    "badfilter",
+    "domain=",
+    "removeparam",
+    "csp",
+    "redirect",
+    "header",
+    "rewrite",
+    "denyallow",
+    "dnsrewrite",
+)
 
 
 def load_whitelist(path: Path) -> Set[str]:
@@ -92,6 +111,8 @@ def parse_domain_line(raw_line: str) -> str | None:
     line = raw_line.strip()
     if not line or line[0] in ("#", "!", "[") or line.startswith("@@"):
         return None
+    if any(marker in line for marker in _COSMETIC_MARKERS):
+        return None
 
     candidate: str | None = None
     if line.startswith(("0.0.0.0 ", "0.0.0.0\t", "127.0.0.1 ", "127.0.0.1\t")):
@@ -100,11 +121,21 @@ def parse_domain_line(raw_line: str) -> str | None:
             candidate = parts[1].lower()
     elif line.startswith("||"):
         rest = line[2:]
-        for sep in ("^", "$", "/", "#"):
-            rest = rest.split(sep, 1)[0]
-        rest = rest.split()[0].lower() if rest.split() else ""
-        if "*" not in rest:
-            candidate = rest
+        m_sep = re.search(r"[\^$/#\s]", rest)
+        end = m_sep.start() if m_sep else len(rest)
+        domain_part = rest[:end]
+        suffix = rest[end:]
+        if "/" in suffix.split("$", 1)[0]:
+            return None
+        if "$" in suffix:
+            opts = suffix.split("$", 1)[1].split("#", 1)[0].lower()
+            if any(opt in opts for opt in _DISALLOWED_ADBLOCK_OPTS):
+                return None
+            if any(tok == "app" or tok.startswith("app=") for tok in (t.strip() for t in opts.split(","))):
+                return None
+        if "*" in domain_part:
+            return None
+        candidate = domain_part.lower()
     else:
         clean = line.split("#", 1)[0].strip().lower()
         if clean and len(clean.split()) == 1:
@@ -119,21 +150,28 @@ def parse_domain_line(raw_line: str) -> str | None:
     return candidate
 
 
-def compile_lines(lines: Iterable[str], whitelist: Set[str]) -> list[str]:
+def compile_lines(
+    lines: Iterable[str],
+    whitelist: Set[str],
+    block_canary_doh: bool = True,
+    block_apple_private_relay: bool = True,
+) -> list[str]:
     seen: Set[str] = set()
-    domains: list[str] = []
     for raw in lines:
         dom = parse_domain_line(raw)
-        if dom and dom not in whitelist and dom not in seen:
+        if dom and dom not in whitelist:
             seen.add(dom)
-            domains.append(dom)
 
-    for canary in CANARY_DOMAINS:
-        if canary not in whitelist and canary not in seen:
-            seen.add(canary)
-            domains.append(canary)
+    if block_canary_doh:
+        for canary in CANARY_DOH_DOMAINS:
+            if canary not in whitelist:
+                seen.add(canary)
+    if block_apple_private_relay:
+        for canary in APPLE_PRIVATE_RELAY_DOMAINS:
+            if canary not in whitelist:
+                seen.add(canary)
 
-    return domains
+    return sorted(seen)
 
 
 def normalize_feed_url(url: str) -> str:
@@ -160,11 +198,37 @@ def load_feeds_from_conf(conf_path: Path) -> list[str]:
     return feeds if feeds else list(DEFAULT_FEEDS)
 
 
+def load_anti_bypass_flags(conf_path: Path | None) -> tuple[bool, bool]:
+    """Read BLOCK_CANARY_DOH and BLOCK_APPLE_PRIVATE_RELAY from adblock.conf (defaulting to True)."""
+    block_doh = True
+    block_relay = True
+    if conf_path is None or not conf_path.exists():
+        return block_doh, block_relay
+    for raw in conf_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or "=" not in line:
+            continue
+        k, v = line.split("=", 1)
+        key = k.strip()
+        val = v.strip().strip('"').strip("'").lower()
+        if key == "BLOCK_CANARY_DOH":
+            block_doh = val in ("1", "true", "yes")
+        elif key == "BLOCK_APPLE_PRIVATE_RELAY":
+            block_relay = val in ("1", "true", "yes")
+    return block_doh, block_relay
+
+
 def fetch_url(url: str, timeout: int = 45) -> list[str]:
     clean_url = normalize_feed_url(url)
+    parsed = urllib.parse.urlparse(clean_url)
+    if parsed.scheme.lower() not in ("http", "https"):
+        raise ValueError(f"Unsupported URL scheme for blocklist feed: {clean_url!r}")
     req = urllib.request.Request(clean_url, headers={"User-Agent": "HomeShield-Tier0-Compiler/1.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="ignore").splitlines()
+        raw = resp.read(MAX_FEED_BYTES + 1)
+    if len(raw) > MAX_FEED_BYTES:
+        raise ValueError(f"Feed response exceeds {MAX_FEED_BYTES} bytes: {clean_url}")
+    return raw.decode("utf-8", errors="ignore").splitlines()
 
 
 def build_compiled_blocklist(
@@ -194,7 +258,13 @@ def build_compiled_blocklist(
         except Exception as exc:
             print(f"[warn] Failed to fetch {url}: {exc}", file=sys.stderr)
 
-    domains = compile_lines(all_lines, whitelist)
+    block_doh, block_relay = load_anti_bypass_flags(conf_path)
+    domains = compile_lines(
+        all_lines,
+        whitelist,
+        block_canary_doh=block_doh,
+        block_apple_private_relay=block_relay,
+    )
     if len(domains) < min_domains:
         raise RuntimeError(
             f"Compiled domain count ({len(domains)}) below safety threshold ({min_domains}); aborting publish."

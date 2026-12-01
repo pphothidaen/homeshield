@@ -5,12 +5,36 @@ Handles Protocol v1 and v2 handshakes, dynamic AES key derivation, and authentic
 Compatible with PON_2.0, PON_6.0, and forward-compatible custom credentials for PON_7.0+.
 """
 
+import ipaddress
 import os
+import re
 import time
 import requests
 from random import Random
 from urllib.parse import urlparse, parse_qs
 from Crypto.Cipher import AES
+
+_RFC1123_HOST_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+_BAD_HOST_CHARS = set("@/\\?#;\"'`$&|")
+
+
+def _format_http_host(ip: str) -> str:
+    """Validate router IP/hostname (reject control/whitespace/authority injection) and bracket IPv6."""
+    if not isinstance(ip, str) or not ip or ip.startswith("-") or len(ip) > 253:
+        raise ValueError(f"Invalid Factory Mode router address: {ip!r}")
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c in _BAD_HOST_CHARS for c in ip):
+        raise ValueError(f"Invalid Factory Mode router address: {ip!r}")
+
+    candidate = ip[1:-1] if (ip.startswith("[") and ip.endswith("]")) else ip
+    try:
+        parsed = ipaddress.ip_address(candidate)
+        return f"[{parsed}]" if parsed.version == 6 else str(parsed)
+    except ValueError:
+        if _RFC1123_HOST_RE.match(ip):
+            return ip
+        raise ValueError(f"Invalid Factory Mode router address: {ip!r}")
 
 def pad(d, b=16): return d + b'\x00' * (b - len(d) % b)
 def unpad(p, b=16):
@@ -84,21 +108,29 @@ class FactoryModeClient:
     @classmethod
     def negotiate(cls, ip="192.168.1.1", port=80, timeout=5, max_retries=3, extra_credentials=None):
         """Performs full Factory Mode negotiation and returns (username, password), matched_user, proto_version."""
+        host = _format_http_host(ip)
+        if not isinstance(port, int) or isinstance(port, bool) or not (1 <= port <= 65535):
+            raise ValueError(f"Invalid Factory Mode port: {port!r}")
+        base_url = f"http://{host}:{port}"
+
         candidates = cls.build_credential_candidates(extra_credentials)
+        for user, pwd in candidates:
+            if any(ch in user or ch in pwd for ch in ("&", "\r", "\n", "\x00")):
+                raise ValueError("Factory Mode credentials cannot contain '&' or control characters")
         last_err = None
         for attempt in range(1, max_retries + 1):
             with requests.Session() as session:
                 try:
-                    try: session.post(f"http://{ip}:{port}/webFac", data='SendSq.gch', timeout=2)
+                    try: session.post(f"{base_url}/webFac", data='SendSq.gch', timeout=2)
                     except Exception: pass
 
-                    try: session.post(f"http://{ip}:{port}/webFac", data='RequestFactoryMode.gch', timeout=2)
+                    try: session.post(f"{base_url}/webFac", data='RequestFactoryMode.gch', timeout=2)
                     except Exception: pass
 
                     time.sleep(0.4)
 
                     rand = Random().randint(0, 59)
-                    resp = session.post(f"http://{ip}:{port}/webFac", data=f'SendSq.gch?rand={rand}\r\n', timeout=timeout)
+                    resp = session.post(f"{base_url}/webFac", data=f'SendSq.gch?rand={rand}\r\n', timeout=timeout)
                     if resp.status_code != 200:
                         raise RuntimeError(f"SendSq rejected with status {resp.status_code}")
 
@@ -116,39 +148,46 @@ class FactoryModeClient:
                     cipher = AES.new(key, AES.MODE_ECB)
 
                     if proto_ver == 2:
-                        session.post(f"http://{ip}:{port}/webFacEntry",
+                        session.post(f"{base_url}/webFacEntry",
                                      data=cipher.encrypt(pad(b'SendInfo.gch?info=6|')), timeout=timeout)
 
                     authenticated = False
                     used_user = ""
+                    saw_response = False
                     for user, pwd in candidates:
                         payload = f'CheckLoginAuth.gch?version50&user={user}&pass={pwd}'.encode()
                         try:
-                            r = session.post(f"http://{ip}:{port}/webFacEntry",
+                            r = session.post(f"{base_url}/webFacEntry",
                                              data=cipher.encrypt(pad(payload)), timeout=timeout)
                             if r.status_code == 200:
                                 dec = safe_decrypt(cipher, r.content)
+                                if dec:
+                                    saw_response = True
                                 if b'FactoryMode.gch' in dec:
                                     authenticated = True
                                     used_user = user
                                     break
+                            elif r.status_code in (401, 403):
+                                saw_response = True
                         except Exception:
                             continue
 
                     if not authenticated:
-                        raise _AuthRejectedError(
-                            "Authentication rejected for all candidate credentials. "
-                            "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
-                            "(1) pass --factory-user / --factory-pass if known, "
-                            "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
-                            "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
-                        )
+                        if saw_response:
+                            raise _AuthRejectedError(
+                                "Authentication rejected for all candidate credentials. "
+                                "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
+                                "(1) pass --factory-user / --factory-pass if known, "
+                                "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
+                                "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
+                            )
+                        raise RuntimeError("No valid response received during Factory Mode CheckLoginAuth")
 
                     # Request credentials (Try modes: 2, 3, 1, 0)
                     for m in [2, 3, 1, 0]:
                         payload = f'FactoryMode.gch?mode={m}&user=notused'.encode()
                         try:
-                            r = session.post(f"http://{ip}:{port}/webFacEntry",
+                            r = session.post(f"{base_url}/webFacEntry",
                                              data=cipher.encrypt(pad(payload)), timeout=timeout)
                             if r.status_code == 200:
                                 dec = safe_decrypt(cipher, r.content).decode('ascii', errors='replace').rstrip('\x00')

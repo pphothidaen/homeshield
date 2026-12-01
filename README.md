@@ -195,7 +195,7 @@ graph TD
 
         subgraph IPTables["🔒 iptables & ip6tables Anti-Bypass Rules"]
             IP4["IPv4: NAT REDIRECT\nUDP/TCP 53 → dnsmasq"]
-            IP6["IPv6: FORWARD REJECT\nport 53 / 853 (Anti-DoT)"]
+            IP6["IPv6: FORWARD REJECT\nport 53 & TCP/UDP 853 (Anti-DoT/DoQ)"]
         end
 
         subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Sinkhole"]
@@ -276,7 +276,7 @@ graph TD
     subgraph L3_Manual["🚨 Level 3: Manual Emergency (Telnet)"]
         M1["1. killall homeshield-daemon\n    watchdog.sh adblock.sh"]
         M2["2. iptables/ip6tables -D\n    flush all DNS redirect rules"]
-        M3["3. echo '127.0.0.1 localhost'\n    > /var/tmp/hosts\n    killall -HUP dnsmasq"]
+        M3["3. Restore /var/tmp/hosts.base\n    (fallback: 127.0.0.1 localhost)\n    killall -HUP dnsmasq"]
         M4["4. rm -rf /userconfig/homeshield-*\n    /userconfig/adblock.*\n    /userconfig/watchdog.sh\n    /userconfig/whitelist.txt"]
     end
 
@@ -347,6 +347,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- deploy 
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 
 # Hardened ZTE F6107A (PON_6.0 / PON_7.0+) or custom Telnet credentials:
+# (unlock-config defaults to LAN-only RemoteAccess=0 with RFC1918 whitelist & 0600 permissions; add --allow-remote-admin only if WAN access is required)
 python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
 # After restoring config_unlocked.bin via Web UI (LAN ports 2-4):
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
@@ -380,21 +381,29 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- toggle 
 ```
 
 **How It Works:**
-- **Atomic Memory Swap:** Swaps the active hosts table in volatile RAM (`/var/tmpfs`) and signals `dnsmasq` via `SIGHUP`. The switch takes `< 100 ms` without dropping in-flight packets.
+- **Atomic Memory Swap:** Swaps the active hosts table in volatile RAM (`/var/tmp`) and signals `dnsmasq` via `SIGHUP`. The switch takes `< 100 ms` without dropping in-flight packets.
 - **Daemon Stays Alive:** The background autonomous supervisor and 24h update timer continue running unaffected.
 - **Instant Diagnostic Verification:** When `PAUSED`, blocked queries resolve to their genuine upstream IP (`142.250.66.110`). When `ACTIVE`, all 285k+ domains immediately drop to `0.0.0.0` & `::`.
 
-### 5. Whitelist Management
-Custom domains can be whitelisted at any time:
+### 5. Whitelist Management & Lifecycle Controls
+Custom domains can be whitelisted and protection started, paused, or verified at any time via either the Rust CLI or Python CLI:
 ```bash
 # View active whitelist
-python3 homeshield.py whitelist --whitelist-action list
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist list --ip 192.168.1.1
+# Or via Python: python3 homeshield.py whitelist --whitelist-action list
 
 # Add a domain
-python3 homeshield.py whitelist --whitelist-action add --domain custom-domain.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist add custom-domain.com --ip 192.168.1.1
+# Or via Python: python3 homeshield.py whitelist --whitelist-action add --domain custom-domain.com
 
 # Remove a domain
-python3 homeshield.py whitelist --whitelist-action remove --domain custom-domain.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist remove custom-domain.com --ip 192.168.1.1
+# Or via Python: python3 homeshield.py whitelist --whitelist-action remove --domain custom-domain.com
+
+# Explicit lifecycle controls (start/resume, stop/pause, check)
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- stop --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- start --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- check --ip 192.168.1.1
 ```
 
 ### 6. Universal Device & Smart TV Telemetry Shield (`device` / `tv`)
@@ -490,7 +499,7 @@ sequenceDiagram
 
     %% Level 1
     User->>CLI: python3 homeshield.py toggle --ip 192.168.1.1
-    CLI->>Router: Atomic swap /var/tmp/hosts → empty
+    CLI->>Router: Atomic swap /var/tmp/hosts ← /var/tmp/hosts.base
     CLI->>Router: SIGHUP dnsmasq
     Router-->>User: PAUSED (< 100 ms)
 
@@ -563,7 +572,7 @@ HomeShield follows strict embedded safety principles to ensure zero disruption t
 | Safety Mechanism | Implementation Details |
 | :--- | :--- |
 | **Fail-Closed Fallback** | If the compiled blocklist is corrupted, HomeShield keeps existing rules intact and retries gracefully on the next cycle. |
-| **RAM-First Execution** | Binary testing, downloads, and filtering happen exclusively in volatile memory (`/var/tmpfs`). Flash ROM (`/userconfig/`) is only touched after verified integrity. |
+| **RAM-First Execution** | Binary testing, downloads, and filtering happen exclusively in volatile memory (`/var/tmp`). Flash ROM (`/userconfig/`) is only touched after verified integrity. |
 | **NTP Desync Guard** | If the router reboots before NTP time syncs (clock resets to 1970), updates are delayed until clock synchronization to prevent timestamp thrashing. |
 | **Zero-Touch TV Shield** | Operator set-top boxes and streaming media devices are automatically detected and preserved to prevent breaking live TV streams or OTT entitlements. |
 
@@ -575,7 +584,7 @@ Every deployment and configuration change is backed by an automated 4-tier recov
 | **Level 1** | False-positive block or ad-stream viewing | `python3 homeshield.py toggle` | **< 100 ms** |
 | **Level 2** | Architecture / binary panic | `python3 homeshield.py deploy --engine shell` | **< 5 s** |
 | **Level 3** | Gateway maintenance / full uninstall | `python3 homeshield.py uninstall` | **< 30 s** |
-| **Level 4** | Smart TV debloat restoration | `python3 homeshield.py tv --tv-action restore` | **< 10 s** |
+| **Level 4** | Smart TV debloat restoration | `python3 homeshield.py tv --tv-action restore --tv-ip <tv_ip>` | **< 10 s** |
 
 📖 *For comprehensive incident response runbooks and manual emergency procedures, read the full [Operations Playbook & Rollback Plan](docs/PLAYBOOK.md).*
 
@@ -628,12 +637,13 @@ We welcome community contributions, additional OEM TV filters, and hardware port
 
 ### Local Development & Verification
 ```bash
-# 1. Run unit tests (19 Rust + 22 Python = 41 total)
+# 1. Run full Python & Rust test suites + POSIX shell syntax/lint checks
 python3 -m pytest tests/ -v
 cargo test --manifest-path rust/Cargo.toml --workspace
+sh -n scripts/adblock.sh scripts/watchdog.sh && shellcheck -s sh scripts/adblock.sh scripts/watchdog.sh
 
-# 2. Strict Rust static analysis (0 clippy warnings)
-cd rust && cargo clippy --workspace -- -D warnings
+# 2. Strict Rust formatting & static analysis (0 clippy warnings)
+cd rust && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
 
 # 3. Cross-compile ARMv7 binary via Docker
 bash rust/build-armv7.sh

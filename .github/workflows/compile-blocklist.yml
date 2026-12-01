@@ -67,13 +67,36 @@ jobs:
           EOF
           ls -lh dist/
 
-      - name: Health-check blocklist URLs
+      - name: Verify compiled blocklist metadata
         run: |
-          urls=$(grep '^BLOCKLIST_URLS=' config/adblock.conf | cut -d'"' -f2)
-          for url in $urls; do
-            echo "Checking $url"
-            curl -fsSL --max-time 30 "$url" -o /dev/null || { echo "FAILED $url"; exit 1; }
-          done
+          python3 - << 'EOF'
+          import json
+          import sys
+          from pathlib import Path
+
+          meta_path = Path("dist/metadata.json")
+          if not meta_path.is_file():
+              print("ERROR: dist/metadata.json not found", file=sys.stderr)
+              sys.exit(1)
+
+          meta = json.loads(meta_path.read_text(encoding="utf-8"))
+          feeds_succeeded = int(meta.get("feeds_succeeded", 0))
+          feeds_total = int(meta.get("feeds_total", 0))
+          domain_count = int(meta.get("domain_count", 0))
+
+          print(f"Compiled metadata: feeds_succeeded={feeds_succeeded}/{feeds_total}, domain_count={domain_count}")
+
+          if feeds_succeeded < 20:
+              print(f"ERROR: feeds_succeeded ({feeds_succeeded}) < 20", file=sys.stderr)
+              sys.exit(1)
+
+          if domain_count < 100000:
+              print(f"ERROR: domain_count ({domain_count}) < 100000", file=sys.stderr)
+              sys.exit(1)
+
+          if feeds_succeeded < feeds_total:
+              print(f"::warning::Only {feeds_succeeded}/{feeds_total} upstream feeds succeeded; continuing publish.")
+          EOF
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5

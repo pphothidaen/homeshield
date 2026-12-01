@@ -19,11 +19,15 @@ import shlex
 import shutil
 import socket
 import subprocess
+import sys
+import tempfile
 import time
+import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 
 # Upstream CleanYourTV facts source
 CLEANYOURTV_FACTS_URL = (
@@ -90,7 +94,83 @@ PROTECTED_PACKAGES: Set[str] = {
     "com.android.captiveportallogin",
 }
 
-_PKG_NAME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$")
+_PKG_NAME_RE = re.compile(r"\A[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*\Z")
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[@-Z\\^_]")
+_CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f-\x9f]")
+
+MAX_FACTS_BYTES = 4 * 1024 * 1024
+MIN_VALID_FACTS_COUNT = 10
+
+_ALLOWED_DISCOVERY_NETS = (
+    ipaddress.IPv4Network("10.0.0.0/8"),
+    ipaddress.IPv4Network("172.16.0.0/12"),
+    ipaddress.IPv4Network("192.168.0.0/16"),
+    ipaddress.IPv4Network("169.254.0.0/16"),
+    ipaddress.IPv6Network("fc00::/7"),
+    ipaddress.IPv6Network("fe80::/10"),
+)
+_SNAPSHOT_TS_RE = re.compile(r"^\d{8}_\d{6}(?:_\d+)?\.json$")
+
+
+def _is_allowed_discovery_ip(parsed_ip) -> bool:
+    """Allow only RFC1918, IPv4 link-local, and IPv6 ULA/link-local addresses."""
+    if (
+        parsed_ip.is_unspecified
+        or parsed_ip.is_loopback
+        or parsed_ip.is_multicast
+        or parsed_ip.is_reserved
+        or str(parsed_ip) == "255.255.255.255"
+    ):
+        return False
+    return any(parsed_ip in net for net in _ALLOWED_DISCOVERY_NETS if parsed_ip.version == net.version)
+
+
+def _sanitize_terminal_text(text: str) -> str:
+    """Strip ANSI escape sequences and ASCII/C1 control characters from untrusted strings."""
+    cleaned = _ANSI_ESCAPE_RE.sub("", text or "")
+    return _CONTROL_CHARS_RE.sub("", cleaned).strip()
+
+
+def _atomic_write_text(path: Path, content: str, mode: int) -> None:
+    """Atomically write text file via temp file + os.replace with explicit permissions."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, mode)
+        try:
+            f = os.fdopen(fd, "w", encoding="utf-8")
+        except Exception:
+            os.close(fd)
+            raise
+        with f:
+            f.write(content)
+        os.replace(tmp_path, path)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def _parse_facts_tsv(raw_text: str) -> Dict[str, Dict[str, str]]:
+    """Parse CleanYourTV TSV lines into package -> metadata dict."""
+    parsed: Dict[str, Dict[str, str]] = {}
+    for line in raw_text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        parts = line.split("\t")
+        if len(parts) >= 4:
+            pkg, name, desc, cat = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip()
+            if pkg:
+                parsed[pkg] = {
+                    "name": name,
+                    "description": desc,
+                    "category": cat,
+                }
+    return parsed
 
 
 def _validate_package_name(pkg: str) -> str:
@@ -103,7 +183,14 @@ def _validate_package_name(pkg: str) -> str:
 def _validate_tv_target(tv_ip: str) -> Tuple[str, str, str]:
     """Validate IP/host[:port] and return (host_ip, adb_target, safe_file_tag)."""
     raw = (tv_ip or "").strip()
-    if not raw or raw.startswith("-") or any(c.isspace() or c in "/;|$`\"'\\" for c in raw):
+    if (
+        not raw
+        or raw.startswith("-")
+        or any(
+            c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c in "/;|$`\"'\\&%"
+            for c in raw
+        )
+    ):
         raise ValueError(f"Invalid TV target address: {tv_ip!r}")
 
     host = raw
@@ -191,20 +278,35 @@ class TVManager:
         Fetch CleanYourTV package facts from upstream GitHub or local cache.
         Returns a mapping: package_name -> {name, description, category}
         """
-        raw_text = ""
-        # 1. Try online fetch first as requested by user
         if force_refresh or not self.cache_file.exists():
             try:
+                parsed_url = urllib.parse.urlparse(CLEANYOURTV_FACTS_URL)
+                if parsed_url.scheme.lower() not in ("http", "https"):
+                    raise ValueError(f"Unsupported facts URL scheme: {parsed_url.scheme!r}")
                 req = urllib.request.Request(
                     CLEANYOURTV_FACTS_URL,
-                    headers={"User-Agent": "HomeShield-TVManager/1.0"}
+                    headers={"User-Agent": "HomeShield-TVManager/1.0"},
                 )
                 with urllib.request.urlopen(req, timeout=8) as response:
-                    raw_text = response.read().decode("utf-8")
-                self.cache_file.parent.mkdir(parents=True, exist_ok=True)
-                self.cache_file.write_text(raw_text, encoding="utf-8")
+                    final_url = response.geturl() if hasattr(response, "geturl") else CLEANYOURTV_FACTS_URL
+                    if isinstance(final_url, str) and final_url:
+                        final_scheme = urllib.parse.urlparse(final_url).scheme.lower()
+                        if final_scheme not in ("http", "https"):
+                            raise ValueError(f"Unsupported redirected facts URL scheme: {final_scheme!r}")
+                    raw_bytes = response.read(MAX_FACTS_BYTES + 1)
+                if len(raw_bytes) > MAX_FACTS_BYTES:
+                    raise ValueError(f"Facts payload exceeds {MAX_FACTS_BYTES} byte limit")
+                raw_text = raw_bytes.decode("utf-8")
+                parsed_facts = _parse_facts_tsv(raw_text)
+                if len(parsed_facts) < MIN_VALID_FACTS_COUNT:
+                    raise ValueError(
+                        f"Fetched facts payload too small ({len(parsed_facts)} entries < {MIN_VALID_FACTS_COUNT})"
+                    )
+                _atomic_write_text(self.cache_file, raw_text, 0o644)
+                self.facts = parsed_facts
+                return self.facts
             except Exception as e:
-                # Fallback to cache if offline
+                print(f"[warn] Failed to refresh TV facts from upstream: {e}", file=sys.stderr)
                 if self.cache_file.exists():
                     raw_text = self.cache_file.read_text(encoding="utf-8")
                 else:
@@ -212,20 +314,7 @@ class TVManager:
         else:
             raw_text = self.cache_file.read_text(encoding="utf-8")
 
-        # Parse TSV
-        self.facts = {}
-        for line in raw_text.splitlines():
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            parts = line.split("\t")
-            if len(parts) >= 4:
-                pkg, name, desc, cat = parts[0].strip(), parts[1].strip(), parts[2].strip(), parts[3].strip()
-                self.facts[pkg] = {
-                    "name": name,
-                    "description": desc,
-                    "category": cat
-                }
+        self.facts = _parse_facts_tsv(raw_text)
         return self.facts
 
     @staticmethod
@@ -237,22 +326,25 @@ class TVManager:
         except (socket.timeout, ConnectionRefusedError, OSError):
             return False
 
-    def discover_tvs_from_router(self, router_ip: str = "192.168.1.1") -> List[Dict[str, Any]]:
+    def discover_tvs_from_router(
+        self,
+        router_ip: str = "192.168.1.1",
+        session_factory: Optional[Callable[[str], Tuple[Any, Callable[[str], str]]]] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Query DHCP lease tables and ARP on router via Telnet (Zero Noise discovery).
-        Then test port 5555 on candidate devices.
+        Then test port 5555 concurrently on candidate private/link-local devices.
         """
         try:
-            try:
-                from homeshield import get_telnet_session
-                sock, run_cmd = get_telnet_session(router_ip)
-            except ImportError:
+            if session_factory is not None:
+                sock, run_cmd = session_factory(router_ip)
+            else:
                 from core.factory_mode import FactoryModeClient
                 from core.telnet_client import TelnetClient
                 (u, p), _, _ = FactoryModeClient.negotiate(router_ip)
                 sock, run_cmd = TelnetClient.create_session(router_ip, u, p)
-        except Exception:
-            # If router telnet fails, return empty list
+        except Exception as exc:
+            print(f"[warn] Router discovery connection to {router_ip} failed: {exc}", file=sys.stderr)
             return []
 
         leases_output = ""
@@ -265,10 +357,13 @@ class TVManager:
                 "cat /proc/net/arp 2>/dev/null"
             )
             leases_output = run_cmd(cmd)
+        except Exception as exc:
+            print(f"[warn] Router discovery command on {router_ip} failed: {exc}", file=sys.stderr)
+            return []
         finally:
             sock.close()
 
-        devices: List[Dict[str, Any]] = []
+        candidates: List[Dict[str, Any]] = []
         seen_ips: Set[str] = set()
 
         for line in leases_output.splitlines():
@@ -284,19 +379,23 @@ class TVManager:
             # Check dnsmasq.leases format: epoch mac ip hostname client-id
             # or /proc/net/arp: IP type flags MAC mask device
             for token in parts:
-                if re.match(r"^\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}$", token):
-                    ip_match = token
-                elif re.match(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$", token):
+                if re.match(r"^([0-9A-Fa-f]{2}[:-]){5}([0-9A-Fa-f]{2})$", token):
                     mac_match = token.lower()
+                elif ip_match is None:
+                    try:
+                        ipaddress.ip_address(token)
+                        ip_match = token
+                    except ValueError:
+                        pass
 
             if len(parts) >= 4 and parts[3] != "*" and not re.match(r"^([0-9A-Fa-f]{2}[:-]){5}", parts[3]):
-                hostname = parts[3]
+                hostname = _sanitize_terminal_text(parts[3])
 
-            if not ip_match or ip_match in seen_ips or ip_match.startswith("127."):
+            if not ip_match or ip_match in seen_ips:
                 continue
             try:
                 parsed_ip = ipaddress.ip_address(ip_match)
-                if parsed_ip.is_unspecified or parsed_ip.is_loopback:
+                if not _is_allowed_discovery_ip(parsed_ip):
                     continue
             except ValueError:
                 continue
@@ -304,19 +403,30 @@ class TVManager:
                 continue
             seen_ips.add(ip_match)
 
-            # Match against known TV keywords
             lower_host = hostname.lower()
             is_candidate = any(kw in lower_host for kw in TV_KEYWORDS)
+            candidates.append({
+                "ip": ip_match,
+                "mac": mac_match or "unknown",
+                "hostname": hostname or "(unnamed)",
+                "is_candidate": is_candidate,
+            })
 
-            # Probe ADB port 5555
-            adb_active = self.is_port_open(ip_match, 5555, timeout=0.8)
-            if adb_active or is_candidate:
+        if not candidates:
+            return []
+
+        devices: List[Dict[str, Any]] = []
+        with ThreadPoolExecutor(max_workers=32) as pool:
+            adb_results = list(pool.map(lambda c: self.is_port_open(c["ip"], 5555, 0.8), candidates))
+
+        for c, adb_active in zip(candidates, adb_results):
+            if adb_active or c["is_candidate"]:
                 devices.append({
-                    "ip": ip_match,
-                    "mac": mac_match or "unknown",
-                    "hostname": hostname or "(unnamed)",
+                    "ip": c["ip"],
+                    "mac": c["mac"],
+                    "hostname": c["hostname"],
                     "adb_ready": adb_active,
-                    "is_tv_candidate": is_candidate
+                    "is_tv_candidate": c["is_candidate"],
                 })
 
         return devices
@@ -350,20 +460,28 @@ class TVManager:
             return False, str(e)
 
         code, out = self._run_adb(["connect", target], timeout=8)
-        if "connected to" in out or "already connected" in out:
+        if code == 0 and ("connected to" in out or "already connected" in out):
             # Check device authorization status using exact device target token matching
-            _, dev_out = self._run_adb(["devices"], timeout=5)
+            dev_code, dev_out = self._run_adb(["devices"], timeout=5)
+            if dev_code != 0:
+                return False, f"Failed to verify ADB device authorization: {dev_out.strip() or f'exit {dev_code}'}"
             for line in dev_out.splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[0] == target:
-                    state = parts[1]
+                stripped = line.strip()
+                if not stripped or stripped.startswith("*") or stripped.lower().startswith("list of devices"):
+                    continue
+                parts = stripped.split()
+                if len(parts) < 2:
+                    continue
+                serial, state = parts[0], parts[1]
+                if serial == target:
                     if state == "unauthorized":
                         return False, "Device is unauthorized. Please look at your TV screen and select 'Always allow from this computer'."
                     if state == "offline":
                         return False, f"Device {target} is offline. Verify network connectivity and USB/Network debugging on the device."
                     if state == "device":
                         return True, "Connected and authorized"
-            return True, "Connected"
+                    return False, f"Device {target} is in unexpected state: {state}"
+            return False, f"Device {target} not found in adb devices output"
         return False, out.strip() or "Connection timed out"
 
     def verify_is_tv(self, tv_ip: str) -> Tuple[bool, str]:
@@ -378,8 +496,8 @@ class TVManager:
 
         _, chars = self._run_adb(["-s", target, "shell", "getprop", "ro.build.characteristics"], timeout=5)
         _, model = self._run_adb(["-s", target, "shell", "getprop", "ro.product.model"], timeout=5)
-        chars = chars.strip().lower()
-        model = model.strip()
+        chars = _sanitize_terminal_text(chars).lower()
+        model = _sanitize_terminal_text(model)
 
         is_tv = "tv" in chars or "leanback" in chars or any(kw in model.lower() for kw in TV_KEYWORDS)
         info = f"Model: {model or 'Unknown'}, Characteristics: {chars or 'standard'}"
@@ -476,38 +594,71 @@ class TVManager:
 
         return results
 
-    def create_snapshot_and_rollback_script(
-        self, tv_ip: str, all_pkgs: List[str], disabled_pkgs: List[str], target_disable: List[str]
-    ) -> Tuple[Path, Path]:
-        """
-        Create snapshot JSON and standalone bash/sh rollback script.
-        """
-        host_ip, adb_target, safe_ip = _validate_tv_target(tv_ip)
-        validated_targets = [_validate_package_name(pkg) for pkg in target_disable]
-
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-
-        snapshot_file = self.backup_dir / f"tv_snapshot_{safe_ip}_{timestamp}.json"
-        restore_sh_file = self.backup_dir / f"restore_{safe_ip}_{timestamp}.sh"
-
+    def _write_snapshot_json(
+        self,
+        snapshot_file: Path,
+        host_ip: str,
+        timestamp: str,
+        all_pkgs: List[str],
+        disabled_pkgs: List[str],
+        newly_disabled: List[str],
+    ) -> None:
         snapshot_data = {
             "tv_ip": host_ip,
             "timestamp": timestamp,
             "all_packages": all_pkgs,
             "originally_disabled": disabled_pkgs,
-            "newly_disabled": validated_targets,
+            "newly_disabled": newly_disabled,
         }
-        snapshot_file.write_text(json.dumps(snapshot_data, indent=2), encoding="utf-8")
+        _atomic_write_text(snapshot_file, json.dumps(snapshot_data, indent=2), 0o600)
+
+    def _next_snapshot_timestamp(self, safe_ip: str) -> str:
+        """Generate a collision-free snapshot timestamp matching _SNAPSHOT_TS_RE."""
+        now = datetime.now()
+        base_sec = now.strftime("%Y%m%d_%H%M%S")
+        usec = now.microsecond
+        while True:
+            ts = f"{base_sec}_{usec:06d}"
+            snap_candidate = self.backup_dir / f"tv_snapshot_{safe_ip}_{ts}.json"
+            sh_candidate = self.backup_dir / f"restore_{safe_ip}_{ts}.sh"
+            if not snap_candidate.exists() and not sh_candidate.exists():
+                return ts
+            usec += 1
+
+    def create_snapshot_and_rollback_script(
+        self,
+        tv_ip: str,
+        all_pkgs: List[str],
+        disabled_pkgs: List[str],
+        target_disable: List[str],
+        snapshot_file: Optional[Path] = None,
+        restore_sh_file: Optional[Path] = None,
+        timestamp: Optional[str] = None,
+    ) -> Tuple[Path, Path]:
+        """
+        Create snapshot JSON (0600) and standalone bash/sh rollback script (0700).
+        """
+        host_ip, adb_target, safe_ip = _validate_tv_target(tv_ip)
+        validated_targets = [_validate_package_name(pkg) for pkg in target_disable]
+
+        ts = timestamp or self._next_snapshot_timestamp(safe_ip)
+        snap_path = snapshot_file or (self.backup_dir / f"tv_snapshot_{safe_ip}_{ts}.json")
+        sh_path = restore_sh_file or (self.backup_dir / f"restore_{safe_ip}_{ts}.sh")
+
+        self._write_snapshot_json(snap_path, host_ip, ts, all_pkgs, disabled_pkgs, validated_targets)
 
         # Standalone POSIX sh rollback script
         restore_content = [
             "#!/bin/sh",
             f"# Standalone Rollback Script for Smart TV at {host_ip}",
-            f"# Generated by HomeShield on {timestamp}",
+            f"# Generated by HomeShield on {ts}",
             "# Usage: sh restore.sh [TV_IP[:PORT]]",
             "",
             f'RAW_TARGET="${{1:-{adb_target}}}"',
             'case "$RAW_TARGET" in',
+            '    \\[*\\]:*) TV_TARGET="$RAW_TARGET" ;;',
+            '    \\[*\\]) TV_TARGET="${RAW_TARGET}:5555" ;;',
+            '    *:*:*) TV_TARGET="[${RAW_TARGET}]:5555" ;;',
             '    *:*) TV_TARGET="$RAW_TARGET" ;;',
             '    *) TV_TARGET="${RAW_TARGET}:5555" ;;',
             'esac',
@@ -523,28 +674,26 @@ class TVManager:
             'echo "Rollback complete! All packages restored."',
             ""
         ])
-        restore_sh_file.write_text("\n".join(restore_content), encoding="utf-8")
-        restore_sh_file.chmod(0o755)
+        _atomic_write_text(sh_path, "\n".join(restore_content), 0o700)
 
-        return snapshot_file, restore_sh_file
+        return snap_path, sh_path
 
     def clean_tv(self, tv_ip: str, dry_run: bool = False) -> Dict[str, Any]:
         """
         Perform safe debloat on Smart TV:
         1. Analyzes packages
-        2. Disables targeted ads/telemetry packages using 'pm disable-user --user 0' (skipped on dry-run)
-        3. Creates snapshot & rollback script containing only actually disabled packages
+        2. Creates pre-execution snapshot JSON (newly_disabled: []) before disabling
+        3. Disables targeted ads/telemetry packages using 'pm disable-user --user 0' (skipped on dry-run)
+        4. Atomically updates snapshot & writes rollback script with actually disabled packages
         """
-        _, target, _ = _validate_tv_target(tv_ip)
+        host_ip, target, safe_ip = _validate_tv_target(tv_ip)
         analysis = self.analyze_packages(tv_ip)
         to_disable = [_validate_package_name(item["package"]) for item in analysis["to_disable"] if not item["already_disabled"]]
 
-        all_pkgs, dis_pkgs = self.get_installed_packages(tv_ip)
-
-        if dry_run:
+        if dry_run or not to_disable:
             return {
                 "tv_ip": tv_ip,
-                "dry_run": True,
+                "dry_run": dry_run,
                 "snapshot_file": None,
                 "rollback_script": None,
                 "target_packages_count": len(to_disable),
@@ -553,30 +702,52 @@ class TVManager:
                 "categories_affected": analysis["summary_by_category"],
             }
 
+        all_pkgs, dis_pkgs = self.get_installed_packages(tv_ip)
+
         disabled_count = 0
         actually_disabled: List[str] = []
         failed = []
 
-        for pkg in to_disable:
-            code, out = self._run_adb([
-                "-s", target, "shell", "pm", "disable-user", "--user", "0", pkg
-            ])
-            lower_out = out.lower()
-            if "new state: disabled" in out or (code == 0 and "error" not in lower_out and "exception" not in lower_out):
-                disabled_count += 1
-                actually_disabled.append(pkg)
-            else:
-                failed.append({"package": pkg, "error": out.strip() or f"exit {code}"})
+        timestamp = self._next_snapshot_timestamp(safe_ip)
+        snapshot_path: Optional[Path] = self.backup_dir / f"tv_snapshot_{safe_ip}_{timestamp}.json"
+        rollback_path: Optional[Path] = self.backup_dir / f"restore_{safe_ip}_{timestamp}.sh"
+        self._write_snapshot_json(snapshot_path, host_ip, timestamp, all_pkgs, dis_pkgs, [])
 
-        snapshot_path, rollback_path = self.create_snapshot_and_rollback_script(
-            tv_ip, all_pkgs, dis_pkgs, actually_disabled
-        )
+        try:
+            for pkg in to_disable:
+                code, out = self._run_adb([
+                    "-s", target, "shell", "pm", "disable-user", "--user", "0", pkg
+                ])
+                lower_out = out.lower()
+                if "new state: disabled" in out or (code == 0 and "error" not in lower_out and "exception" not in lower_out):
+                    disabled_count += 1
+                    actually_disabled.append(pkg)
+                else:
+                    failed.append({"package": pkg, "error": out.strip() or f"exit {code}"})
+        finally:
+            if actually_disabled:
+                snapshot_path, rollback_path = self.create_snapshot_and_rollback_script(
+                    tv_ip,
+                    all_pkgs,
+                    dis_pkgs,
+                    actually_disabled,
+                    snapshot_file=snapshot_path,
+                    restore_sh_file=rollback_path,
+                    timestamp=timestamp,
+                )
+            else:
+                try:
+                    snapshot_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                snapshot_path = None
+                rollback_path = None
 
         return {
             "tv_ip": tv_ip,
             "dry_run": False,
-            "snapshot_file": str(snapshot_path),
-            "rollback_script": str(rollback_path),
+            "snapshot_file": str(snapshot_path) if snapshot_path else None,
+            "rollback_script": str(rollback_path) if rollback_path else None,
             "target_packages_count": len(to_disable),
             "disabled_count": disabled_count,
             "failed": failed,
@@ -589,7 +760,11 @@ class TVManager:
         """
         _, target, safe_ip = _validate_tv_target(tv_ip)
         if not snapshot_file:
-            snapshots = sorted(self.backup_dir.glob(f"tv_snapshot_{safe_ip}_*.json"))
+            prefix = f"tv_snapshot_{safe_ip}_"
+            snapshots = sorted(
+                p for p in self.backup_dir.glob(f"{prefix}*.json")
+                if _SNAPSHOT_TS_RE.match(p.name[len(prefix):])
+            )
             if not snapshots:
                 return {"success": False, "error": f"No snapshots found for {tv_ip} in {self.backup_dir}"}
             snapshot_file = snapshots[-1]

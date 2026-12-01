@@ -25,7 +25,7 @@
 
 HomeShield runs directly inside resource-constrained network gateways (such as ZTE ZXHN, Huawei EchoLife, ASUS, and OpenWrt devices with 256–512 MB RAM and 8–16 MB Flash). All operations must adhere to three foundational rules:
 
-1. **Zero Flash Wear:** Never write volatile or unverified data directly to `/userconfig/` (NAND Flash). Everything is processed in RAM (`/var/tmpfs`) and promoted to Flash only after size and FNV-1a checksum verification.
+1. **Zero Flash Wear:** Never write volatile or unverified data directly to `/userconfig/` (NAND Flash). Everything is processed in RAM (`/var/tmp`) and promoted to Flash only after size and FNV-1a checksum verification.
 2. **Fail-Closed Gatekeeper:** If upstream feeds or CDN artifacts return fewer unique valid domains than `min_valid_lines` (default: 1,000), the update is aborted and the active sinkhole remains untouched.
 3. **Zero-Touch Client Policy:** Never modify, sideload, or alter carrier set-top boxes, digital TV entitlement services, or client root certificates.
 
@@ -42,11 +42,12 @@ ping -c 3 192.168.1.1
 # 2. Verify gateway port 23 (Telnet) or 22 (SSH) availability
 nc -zv 192.168.1.1 23 || nc -zv 192.168.1.1 22
 
-# 3. Verify workstation Python environment & dependencies
+# 3. Verify workstation Python & Rust test suites
 python3 -m pytest tests/ -q
+cargo test --manifest-path rust/Cargo.toml --workspace -q
 ```
 
-*Expected Status:* Ping response `< 2 ms`, port open, all tests passed (23 Rust + 23 Python = 46).
+*Expected Status:* Ping response `< 2 ms`, port open, full Rust (`cargo test --workspace`) + Python (`pytest`) CI test suite passes.
 
 ---
 
@@ -60,15 +61,18 @@ python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 
 # Hardened ZTE F6107A (PON_6.0 / PON_7.0+):
 # 1. Backup config.bin from Web UI (Management -> Backup & Restore)
-# 2. Patch Telnet unlock flags (use --serial / --mac for Payload Type 5, or --key / --iv if custom)
+# 2. Patch Telnet unlock flags (use --serial / --mac for Payload Type 5, or --key / --iv if custom).
+#    Default is LAN-only: keeps RemoteAccess="0" with RFC1918 RemoteAccessWhitelist
+#    (192.168.0.0/16,10.0.0.0/8,172.16.0.0/12) and writes output with 0600 permissions.
+#    Pass --allow-remote-admin only if you explicitly want WAN SuperAdmin RemoteAccess="1".
 python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
 # 3. Restore config_unlocked.bin via Web UI (LAN ports 2-4), wait ~60s, then deploy:
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
 
 ### What Happens Internally:
-1. **RAM Staging:** Daemon binary (`445 KB`) is downloaded into volatile RAM (`/var/tmp/homeshield-daemon`).
-2. **Canary Execution:** The router executes `/var/tmp/homeshield-daemon --version` and `status` in memory.
+1. **RAM Staging:** Daemon binary (`445 KB`) is downloaded into volatile RAM (`/var/tmp/homeshield-daemon.canary`).
+2. **Canary Execution:** The router executes `/var/tmp/homeshield-daemon.canary --version` and `status` in memory.
 3. **Promotion on Success:** Only when the canary returns exit code `0` is the binary promoted to persistent Flash (`/userconfig/homeshield-daemon`).
 4. **Auto-Rollback on ABI Failure:** If the binary fails (e.g. `SIGILL` due to float ABI incompatibility), the deployment script immediately purges RAM and falls back to the universal POSIX shell engine (`scripts/adblock.sh`).
 
@@ -141,7 +145,7 @@ flowchart TD
     CHECK -->|"State = PAUSED"| PAU_1
 
     subgraph ActiveFlow["🔴 ACTIVE → PAUSED"]
-        ACT_1["1️⃣ Clear /var/tmp/hosts\n(Write empty stub hosts file)"]
+        ACT_1["1️⃣ Restore /var/tmp/hosts.base\n(Fallback: 127.0.0.1 localhost)"]
         ACT_2["2️⃣ Update state → PAUSED"]
         ACT_3["3️⃣ Send SIGHUP to dnsmasq\n(Reloads instantly — zero dropped packets)"]
         ACT_1 --> ACT_2 --> ACT_3
@@ -177,14 +181,22 @@ flowchart TD
 To ensure zero breakage of essential digital services (mobile banking, government services, push notifications):
 
 ```bash
-# 1. List active whitelisted domains
-python3 homeshield.py whitelist --whitelist-action list
+# 1. List active whitelisted domains (Rust CLI / Python CLI)
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist list --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action list
 
 # 2. Add domain to whitelist (Instant reload)
-python3 homeshield.py whitelist --whitelist-action add --domain portal.service.gov
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist add portal.service.gov --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action add --domain portal.service.gov
 
 # 3. Remove domain from whitelist
-python3 homeshield.py whitelist --whitelist-action remove --domain tracker-test.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist remove tracker-test.com --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action remove --domain tracker-test.com
+
+# 4. Lifecycle control & diagnostics via Rust CLI (start/resume, stop/pause, check)
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- stop --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- start --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- check --ip 192.168.1.1
 ```
 
 ---
@@ -272,7 +284,7 @@ graph TD
     subgraph L3_Manual["🚨 Level 3: Manual Emergency (Telnet)"]
         M1["1. killall homeshield-daemon\n    watchdog.sh adblock.sh"]
         M2["2. iptables/ip6tables -D\n    flush all DNS redirect rules"]
-        M3["3. echo '127.0.0.1 localhost'\n    > /var/tmp/hosts\n    killall -HUP dnsmasq"]
+        M3["3. Restore /var/tmp/hosts.base\n    (fallback: 127.0.0.1 localhost)\n    killall -HUP dnsmasq"]
         M4["4. rm -rf /userconfig/homeshield-*\n    /userconfig/adblock.*\n    /userconfig/watchdog.sh\n    /userconfig/whitelist.txt"]
     end
 
@@ -356,23 +368,39 @@ Connect via Telnet to gateway (`telnet 192.168.1.1`) and execute:
 # 1. Terminate all HomeShield processes
 killall -9 homeshield-daemon watchdog.sh adblock.sh 2>/dev/null
 
-# 2. Flush all iptables & ip6tables DNS redirection rules
-iptables -t nat -D PREROUTING -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
-iptables -t nat -D PREROUTING -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null
-iptables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
-ip6tables -D FORWARD -i br0 -p udp --dport 53 -j REJECT 2>/dev/null
-ip6tables -D FORWARD -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null
-ip6tables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null
+# 2. Flush all iptables & ip6tables DNS redirection & anti-bypass rules
+#    (Replace br0 with your configured LAN_BRIDGE_IFACE if customized in /userconfig/adblock.conf)
+while iptables -t nat -D PREROUTING -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null; do :; done
+while iptables -t nat -D PREROUTING -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null; do :; done
+while iptables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; do :; done
+while iptables -D FORWARD -p udp --dport 853 -j REJECT 2>/dev/null; do :; done
+while ip6tables -D FORWARD -i br0 -p udp --dport 53 -j REJECT 2>/dev/null; do :; done
+while ip6tables -D FORWARD -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null; do :; done
+while ip6tables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; do :; done
+while ip6tables -D FORWARD -p udp --dport 853 -j REJECT 2>/dev/null; do :; done
 
-# 3. Restore default system hosts file
-echo "127.0.0.1 localhost" > /var/tmp/hosts
-killall -HUP dnsmasq
+# 3. Restore original system hosts file atomically (fallback to 127.0.0.1 localhost)
+if [ -s /var/tmp/hosts.base ]; then
+    cp /var/tmp/hosts.base /var/tmp/hosts.restored.$$ && mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts
+elif [ -f /var/tmp/hosts ]; then
+    awk '$1 != "0.0.0.0" && $1 != "::"' /var/tmp/hosts > /var/tmp/hosts.restored.$$ && ([ -s /var/tmp/hosts.restored.$$ ] || printf '127.0.0.1 localhost\n' > /var/tmp/hosts.restored.$$) && mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts
+else
+    printf '127.0.0.1 localhost\n' > /var/tmp/hosts.restored.$$ && mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts
+fi
+rm -f /var/tmp/hosts.restored.$$
+killall -HUP dnsmasq 2>/dev/null
 
-# 4. Remove persistence files from Flash
+# 4. Remove persistence & temporary runtime files from Flash and RAM
 rm -rf /userconfig/homeshield-daemon \
+       /userconfig/homeshield-daemon.new \
        /userconfig/adblock.* \
        /userconfig/watchdog.sh \
-       /userconfig/whitelist.txt 2>/dev/null
+       /userconfig/whitelist.txt \
+       /var/tmp/adblock.* \
+       /var/tmp/hosts.base \
+       /var/tmp/homeshield-daemon.canary \
+       /var/tmp/homeshield.lock \
+       /var/tmp/hs_dl_rc 2>/dev/null
 
 echo "HomeShield successfully removed. Gateway is in factory state."
 ```

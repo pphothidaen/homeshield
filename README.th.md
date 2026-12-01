@@ -190,7 +190,7 @@ graph TD
 
         subgraph IPTables["🔒 กฎ iptables & ip6tables\nดักทราฟฟิกไม่ให้บายพาส"]
             IP4["IPv4: NAT REDIRECT\nUDP/TCP พอร์ต 53 → dnsmasq"]
-            IP6["IPv6: FORWARD REJECT\nพอร์ต 53 / 853 (Anti-DoT)"]
+            IP6["IPv6: FORWARD REJECT\nพอร์ต 53 & TCP/UDP 853 (Anti-DoT/DoQ)"]
         end
 
         subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Sinkhole"]
@@ -270,7 +270,7 @@ graph TD
     subgraph L3_Manual["🚨 Level 3: Manual Emergency (Telnet)"]
         M1["1. killall homeshield-daemon\n    watchdog.sh adblock.sh"]
         M2["2. iptables/ip6tables -D\n    flush all DNS redirect rules"]
-        M3["3. echo '127.0.0.1 localhost'\n    > /var/tmp/hosts\n    killall -HUP dnsmasq"]
+        M3["3. Restore /var/tmp/hosts.base\n    (fallback: 127.0.0.1 localhost)\n    killall -HUP dnsmasq"]
         M4["4. rm -rf /userconfig/homeshield-*\n    /userconfig/adblock.*\n    /userconfig/watchdog.sh\n    /userconfig/whitelist.txt"]
     end
 
@@ -359,7 +359,7 @@ sequenceDiagram
     participant TV as Smart TV / Device
 
     User->>CLI: python3 homeshield.py toggle --ip 192.168.1.1
-    CLI->>Router: Atomic swap /var/tmp/hosts → empty
+    CLI->>Router: Atomic swap /var/tmp/hosts ← /var/tmp/hosts.base
     CLI->>Router: SIGHUP dnsmasq
     Router-->>User: PAUSED (< 100 ms)
 
@@ -448,16 +448,24 @@ ROUTER_AUTONOMY: FULLY_AUTONOMOUS (Rust Daemon PID 17660)
 cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- toggle --ip 192.168.1.1
 ```
 
-### 5. จัดการรายการยกเว้น (Whitelist)
+### 5. จัดการรายการยกเว้น (Whitelist) และคำสั่งควบคุม (Start / Stop / Check)
 ```bash
-# ดูรายการที่ยกเว้นอยู่
-python3 homeshield.py whitelist --whitelist-action list
+# ดูรายการที่ยกเว้นอยู่ (Rust CLI / Python CLI)
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist list --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action list
 
 # เพิ่มโดเมนที่ไม่ต้องการบล็อก
-python3 homeshield.py whitelist --whitelist-action add --domain example.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist add example.com --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action add --domain example.com
 
 # ลบโดเมนออกจากรายการยกเว้น
-python3 homeshield.py whitelist --whitelist-action remove --domain example.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist remove example.com --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action remove --domain example.com
+
+# สั่งเริ่ม หยุดชั่วคราว และตรวจสอบความพร้อมผ่าน Rust CLI
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- stop --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- start --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- check --ip 192.168.1.1
 ```
 
 ### 6. จัดการขยะและ Telemetry บนอุปกรณ์ Android & Smart TV (`device` / `tv`)
@@ -515,7 +523,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- update 
 # ผ่าน Python:
 python3 homeshield.py update --ip 192.168.1.1
 
-# สำหรับรุ่นเฟิร์มแวร์ PON_6.0 / PON_7.0+ (สำรอง config.bin มาปลดล็อก Telnet หรือส่งรหัสเอง):
+# สำหรับรุ่นเฟิร์มแวร์ PON_6.0 / PON_7.0+ (ค่าเริ่มต้นปลดล็อกเฉพาะวง LAN: RemoteAccess=0 พร้อม RFC1918 whitelist และสิทธิ์ไฟล์ 0600; ใส่ --allow-remote-admin เฉพาะเมื่อต้องการเปิด WAN admin):
 python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
@@ -530,7 +538,7 @@ python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --
 | กลไกความปลอดภัย | รายละเอียดการทำงาน |
 | :--- | :--- |
 | **Fail-Closed Fallback** | หากไฟล์บล็อกลิสต์ที่โหลดมามีปัญหาหรือขาดหาย ระบบจะคงกฎเดิมไว้และรอรอบถัดไป อินเทอร์เน็ตจะไม่หยุดชะงัก |
-| **RAM-First Execution** | การทดสอบไบนารีและประมวลผลเกิดขึ้นใน RAM ชั่วคราว (`/var/tmpfs`) เท่านั้น จะบันทึกลง Flash ต่อเมื่อผ่านการตรวจสอบแล้ว |
+| **RAM-First Execution** | การทดสอบไบนารีและประมวลผลเกิดขึ้นใน RAM ชั่วคราว (`/var/tmp`) เท่านั้น จะบันทึกลง Flash ต่อเมื่อผ่านการตรวจสอบแล้ว |
 | **NTP Desync Guard** | หากเร้าเตอร์รีบูตแล้วเวลายังไม่ตรงกับสากล (NTP 1970) ระบบจะระงับการอัปเดตชั่วคราวเพื่อป้องกันการสับสนของเวลา |
 | **Zero-Touch TV Shield** | กล่องรับสัญญาณทีวีและบริการเคเบิลของผู้ให้บริการเครือข่ายจะได้รับการยกเว้นโดยอัตโนมัติ |
 

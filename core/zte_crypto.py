@@ -5,10 +5,13 @@ Decodes, surgically patches, and re-encodes ZTE config.bin with 100% header, IV,
 Guarantees 0% Integrity check failure on router Web UI restore.
 """
 
+import io
+import itertools
 import sys
 import os
 import re
 import struct
+import tempfile
 import zlib
 from hashlib import sha256
 from xml.sax.saxutils import escape as xml_escape
@@ -25,6 +28,25 @@ except ImportError as exc:
 PAYLOAD_MAGIC = 0x01020304
 SIGNATURE_MAGIC = 0x04030201
 ZTE_MAGIC = (0x99999999, 0x44444444, 0x55555555, 0xAAAAAAAA)
+MAX_CONFIG_BIN_SIZE = 16 * 1024 * 1024
+MAX_DECOMPRESSED_XML_SIZE = 32 * 1024 * 1024
+
+
+def _set_dm_val(block: str, dm_name: str, value: str) -> str:
+    """Set `val` attribute on matching `<DM>` tags regardless of attribute order."""
+    safe_val = xml_escape(str(value), {'"': '&quot;'})
+    escaped_name = re.escape(dm_name)
+    block = re.sub(
+        rf'(<DM\b[^>]*\bname="{escaped_name}"[^>]*\bval=")[^"]*(")',
+        lambda m: f"{m.group(1)}{safe_val}{m.group(2)}",
+        block,
+    )
+    block = re.sub(
+        rf'(<DM\b[^>]*\bval=")[^"]*("[^>]*\bname="{escaped_name}")',
+        lambda m: f"{m.group(1)}{safe_val}{m.group(2)}",
+        block,
+    )
+    return block
 
 class ZteCrypto:
     # Device Real IVs (precomputed from hardware recovery)
@@ -45,21 +67,30 @@ class ZteCrypto:
 
     CHUNK_SIZE = 65536
 
-    @classmethod
-    def detect_endianness(cls, bin_path):
-        """Detects whether ZTE 128-byte outer header is little-endian or big-endian."""
-        with open(bin_path, "rb") as f:
-            magic_bytes = f.read(16)
+    @staticmethod
+    def _detect_endianness_stream(infile):
+        """Detects whether ZTE 128-byte outer header in an open stream is little-endian."""
+        start_pos = infile.tell()
+        try:
+            magic_bytes = infile.read(16)
             if len(magic_bytes) < 16:
                 return False
             magic = struct.unpack(">4I", magic_bytes)
             if magic != ZTE_MAGIC:
                 return False
-            hdr_bytes = f.read(112)
+            hdr_bytes = infile.read(112)
             if len(hdr_bytes) < 112:
                 return False
             header_le = struct.unpack("<28I", hdr_bytes)
             return header_le[2] == 4
+        finally:
+            infile.seek(start_pos)
+
+    @classmethod
+    def detect_endianness(cls, bin_path):
+        """Detects whether ZTE 128-byte outer header is little-endian or big-endian."""
+        with open(bin_path, "rb") as f:
+            return cls._detect_endianness_stream(f)
 
     @staticmethod
     def read_header(infile, little_endian=False):
@@ -235,27 +266,74 @@ class ZteCrypto:
         return accounts
 
     @classmethod
+    def _decompress_zte_chunks(cls, stream_bytes: bytes, u_len: int, max_bytes: int | None = None):
+        """Decompress chunked ZTE zlib stream with strict length and decompression bomb caps."""
+        if max_bytes is None:
+            max_bytes = MAX_DECOMPRESSED_XML_SIZE
+        if u_len < 60 or u_len > len(stream_bytes):
+            raise ValueError(f"Invalid payload length: {u_len} (stream={len(stream_bytes)})")
+        pos = 60
+        last_chunk_pos = 60
+        decompressed_data = bytearray()
+        actual_data_crc = 0
+        while pos < u_len:
+            last_chunk_pos = pos
+            if pos + 12 > u_len:
+                raise ValueError("Truncated chunk header in payload stream")
+            _, c_l, more = struct.unpack(">3I", stream_bytes[pos:pos + 12])
+            if c_l == 0 or pos + 12 + c_l > u_len:
+                raise ValueError("Invalid compressed chunk length in payload stream")
+            chunk_bytes = stream_bytes[pos + 12:pos + 12 + c_l]
+            actual_data_crc = zlib.crc32(chunk_bytes, actual_data_crc) & 0xFFFFFFFF
+
+            remaining = max_bytes - len(decompressed_data)
+            if remaining <= 0:
+                raise ValueError("Decompressed payload exceeds safety limit")
+            decomp_obj = zlib.decompressobj()
+            out = decomp_obj.decompress(chunk_bytes, remaining)
+            if decomp_obj.unconsumed_tail:
+                raise ValueError("Decompressed payload exceeds safety limit")
+            if not decomp_obj.eof:
+                raise zlib.error("Incomplete zlib stream in chunk")
+            tail = decomp_obj.flush()
+            if len(out) + len(tail) > remaining:
+                raise ValueError("Decompressed payload exceeds safety limit")
+            decompressed_data.extend(out)
+            if tail:
+                decompressed_data.extend(tail)
+
+            pos += 12 + c_l
+            if more == 0:
+                break
+        return decompressed_data, pos, actual_data_crc, last_chunk_pos
+
+    @classmethod
     def decode_bin(cls, bin_path, serial=None, mac=None, extra_keypairs=None):
         """Decodes config.bin into raw XML string and returns exact container metadata."""
-        is_le = cls.detect_endianness(bin_path)
-
         with open(bin_path, "rb") as f:
-            header_len = cls.read_header(f, little_endian=is_le)
-            sig = cls.read_signature(f)
-            pt = cls.read_payload_type(f)
-            aes_hdr_pos = f.tell()
+            raw_file = f.read(MAX_CONFIG_BIN_SIZE + 1)
+        if len(raw_file) > MAX_CONFIG_BIN_SIZE:
+            raise ValueError(
+                f"Config file exceeds safety size limit ({len(raw_file)} > {MAX_CONFIG_BIN_SIZE} bytes): {bin_path}"
+            )
 
-            # Read 12-byte AES block header: unpadded_len, enc_len, 0
-            aes_hdr_bytes = f.read(12)
-            if len(aes_hdr_bytes) < 12:
-                raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
-            u_len, enc_len, _ = struct.unpack(">3I", aes_hdr_bytes)
-            ciphertext = f.read(enc_len)
-            if enc_len < 16 or enc_len % 16 != 0 or len(ciphertext) < enc_len:
-                raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
+        stream = io.BytesIO(raw_file)
+        is_le = cls._detect_endianness_stream(stream)
+        cls.read_header(stream, little_endian=is_le)
+        sig = cls.read_signature(stream)
+        pt = cls.read_payload_type(stream)
+        aes_hdr_pos = stream.tell()
 
-        with open(bin_path, "rb") as f:
-            raw_file = f.read()
+        # Read 12-byte AES block header: unpadded_len, enc_len, 0
+        aes_hdr_bytes = stream.read(12)
+        if len(aes_hdr_bytes) < 12:
+            raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
+        u_len, enc_len, _ = struct.unpack(">3I", aes_hdr_bytes)
+        if enc_len < 16 or enc_len % 16 != 0 or enc_len > MAX_CONFIG_BIN_SIZE:
+            raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
+        ciphertext = stream.read(enc_len)
+        if len(ciphertext) < enc_len:
+            raise ValueError(f"Invalid or truncated ZTE config container: {bin_path}")
 
         candidate_keypairs = []
         if extra_keypairs:
@@ -316,32 +394,29 @@ class ZteCrypto:
                     continue
                 cipher = AES.new(key_bytes, AES.MODE_CBC, iv_candidate)
                 dec = cipher.decrypt(ciphertext)
-                if len(dec) < 28:
+                if len(dec) < 60:
                     continue
                 chunk_val = struct.unpack(">I", dec[16:20])[0]
                 if chunk_val == cls.CHUNK_SIZE:
-                    pos = 60
-                    decomp = b""
+                    if u_len > len(dec) or u_len < 60:
+                        continue
                     try:
-                        while pos < u_len:
-                            u_l, c_l, more = struct.unpack(">3I", dec[pos:pos+12])
-                            decomp += zlib.decompress(dec[pos+12:pos+12+c_l])
-                            pos += 12 + c_l
-                            if more == 0:
-                                break
+                        decomp, pos, actual_data_crc, last_chunk_pos = cls._decompress_zte_chunks(dec, u_len)
                         target_crc = struct.unpack(">I", dec[24:28])[0]
                         data_crc = struct.unpack(">I", dec[20:24])[0]
+                        if data_crc != 0 and actual_data_crc != data_crc:
+                            continue
                         uncomp_len = len(decomp)
                         c0 = ciphertext[:16]
                         inter0 = AES.new(key_bytes, AES.MODE_ECB).decrypt(c0)
 
-                        derived_sizes = [60, pos, pos - 60]
+                        derived_sizes = [last_chunk_pos, 60, pos, pos - 60]
                         cand_sizes = []
                         for cs in derived_sizes:
                             if cs >= 60 and cs not in cand_sizes:
                                 cand_sizes.append(cs)
-                        max_fallback = max(100000, u_len + 1024)
-                        for comp_sz in cand_sizes + list(range(60, max_fallback)):
+                        max_fallback = min(pos + 1, 100000)
+                        for comp_sz in itertools.chain(cand_sizes, range(60, max_fallback)):
                             hdr = struct.pack(">6I", PAYLOAD_MAGIC, 0, uncomp_len, comp_sz, cls.CHUNK_SIZE, data_crc)
                             if (zlib.crc32(hdr) & 0xFFFFFFFF) == target_crc:
                                 real_p0 = struct.pack(">4I", PAYLOAD_MAGIC, 0, uncomp_len, comp_sz)
@@ -355,26 +430,33 @@ class ZteCrypto:
                         continue
 
         if not matched_key:
-            info = cls.inspect_header(bin_path)
+            sig_str = sig.rstrip(b"\x00").decode("ascii", errors="replace")
             raise RuntimeError(
                 f"Could not decrypt {bin_path} with known/derived keys "
-                f"(signature={info['signature']!r}, payload_type={info['payload_type']}, little_endian={info['little_endian']}). "
+                f"(signature={sig_str!r}, payload_type={pt}, little_endian={is_le}). "
                 "For PON_7.0+ Payload Type 5 backups, retry with --serial <SN> --mac <MAC> or --key <KEY> --iv <IV>."
             )
 
-        if u_len > len(decrypted_stream):
-            raise ValueError(f"Invalid payload length in {bin_path}: {u_len} > {len(decrypted_stream)}")
+        if u_len > len(decrypted_stream) or u_len < 60:
+            raise ValueError(f"Invalid payload length in {bin_path}: {u_len} (stream={len(decrypted_stream)})")
 
-        pos = 60
-        decompressed_data = bytearray()
+        expected_hdr_crc = struct.unpack(">I", decrypted_stream[24:28])[0]
+        if expected_hdr_crc != 0:
+            actual_hdr_crc = zlib.crc32(decrypted_stream[:24]) & 0xFFFFFFFF
+            if actual_hdr_crc != expected_hdr_crc:
+                raise ValueError(
+                    f"Inner header CRC32 mismatch in {bin_path}: "
+                    f"expected 0x{expected_hdr_crc:08x}, got 0x{actual_hdr_crc:08x}"
+                )
+
         try:
-            while pos < u_len:
-                u_l, c_l, more = struct.unpack(">3I", decrypted_stream[pos:pos+12])
-                chunk_bytes = decrypted_stream[pos+12:pos+12+c_l]
-                decompressed_data.extend(zlib.decompress(chunk_bytes))
-                pos += 12 + c_l
-                if more == 0:
-                    break
+            decompressed_data, _, actual_data_crc, _ = cls._decompress_zte_chunks(decrypted_stream, u_len)
+            expected_data_crc = struct.unpack(">I", decrypted_stream[20:24])[0]
+            if expected_data_crc != 0 and actual_data_crc != expected_data_crc:
+                raise ValueError(
+                    f"Payload data CRC32 mismatch in {bin_path}: "
+                    f"expected 0x{expected_data_crc:08x}, got 0x{actual_data_crc:08x}"
+                )
             raw_xml = decompressed_data.decode("utf-8")
         except (struct.error, zlib.error, UnicodeDecodeError) as e:
             raise ValueError(f"Corrupt or undecryptable payload stream in {bin_path}: {e}") from e
@@ -439,13 +521,34 @@ class ZteCrypto:
             elif be_marker == 4:
                 struct.pack_into(">I", final_bin, 72, signed_payload_size)
 
-        with open(out_path, "wb") as f:
-            f.write(final_bin)
+        out_dir = os.path.dirname(os.path.abspath(out_path))
+        os.makedirs(out_dir, exist_ok=True)
+        fd, tmp_path = tempfile.mkstemp(
+            dir=out_dir,
+            prefix=f".{os.path.basename(out_path)}.",
+            suffix=".tmp",
+        )
+        try:
+            os.fchmod(fd, 0o600)
+            try:
+                f = os.fdopen(fd, "wb")
+            except Exception:
+                os.close(fd)
+                raise
+            with f:
+                f.write(final_bin)
+            os.replace(tmp_path, out_path)
+        except Exception:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
 
         return os.path.getsize(out_path)
 
     @classmethod
-    def apply_base_unlock_patches(cls, xml_text):
+    def apply_base_unlock_patches(cls, xml_text, allow_remote_admin: bool = False):
         """Applies essential patches for Web UI, Telnet, Captcha, and SuperAdmin security."""
         new_xml = xml_text
         patches = []
@@ -456,8 +559,7 @@ class ZteCrypto:
             def patch_au3_row(r_match):
                 row = r_match.group(0)
                 if re.search(r'<DM\b(?=[^>]*\bname="ViewName")(?=[^>]*\bval="IGD\.AU3")', row):
-                    row = re.sub(r'(<DM\b[^>]*\bname="Enable"[^>]*\bval=")[^"]*(")', r'\g<1>1\2', row)
-                    row = re.sub(r'(<DM\b[^>]*\bval=")[^"]*("[^>]*\bname="Enable")', r'\g<1>1\2', row)
+                    row = _set_dm_val(row, "Enable", "1")
                 return row
             return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_au3_row, tbl, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="DevAuthInfo".*?</Tbl>', patch_devauth, new_xml, flags=re.DOTALL)
@@ -466,18 +568,19 @@ class ZteCrypto:
         # 2. MgtServer (Disable TR-069 remote provisioning)
         def patch_mgtserver(m):
             b = m.group(0)
-            b = re.sub(r'(<DM name="Tr069Enable" val=")[^"]*(")', r'\g<1>0\2', b)
-            b = re.sub(r'(<DM name="PeriodicInformEnable" val=")[^"]*(")', r'\g<1>0\2', b)
+            b = _set_dm_val(b, "Tr069Enable", "0")
+            b = _set_dm_val(b, "PeriodicInformEnable", "0")
             return b
         new_xml = re.sub(r'<Tbl name="MgtServer".*?</Tbl>', patch_mgtserver, new_xml, flags=re.DOTALL)
         patches.append("MgtServer: Disabled TR-069 (Tr069Enable=0, PeriodicInformEnable=0)")
 
-        # 3. TelnetCfg (TS_Enable=1, Lan_Enable=1, Lan_EnableAfterOlt=0)
+        # 3. TelnetCfg (TS_Enable=1, Lan_Enable=1, Lan_EnableAfterOlt=0, Wan_Enable=0)
         def patch_telnet(m):
             b = m.group(0)
-            b = b.replace('<DM name="TS_Enable" val="0"', '<DM name="TS_Enable" val="1"')
-            b = b.replace('<DM name="Lan_Enable" val="0"', '<DM name="Lan_Enable" val="1"')
-            b = b.replace('<DM name="Lan_EnableAfterOlt" val="1"', '<DM name="Lan_EnableAfterOlt" val="0"')
+            b = _set_dm_val(b, "TS_Enable", "1")
+            b = _set_dm_val(b, "Lan_Enable", "1")
+            b = _set_dm_val(b, "Lan_EnableAfterOlt", "0")
+            b = _set_dm_val(b, "Wan_Enable", "0")
             return b
         new_xml = re.sub(r'<Tbl name="TelnetCfg".*?</Tbl>', patch_telnet, new_xml, flags=re.DOTALL)
         patches.append("TelnetCfg: Enabled Telnet on LAN & Standalone mode")
@@ -488,7 +591,7 @@ class ZteCrypto:
             def patch_fwsc_row(r_match):
                 row = r_match.group(0)
                 if re.search(r'<DM\b(?=[^>]*\bname="ServiceList")(?=[^>]*\bval="TELNET")', row):
-                    row = re.sub(r'(<DM\b[^>]*\bname="FilterTarget"[^>]*\bval=")0(")', r'\g<1>1\2', row)
+                    row = _set_dm_val(row, "FilterTarget", "1")
                 return row
             return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_fwsc_row, b, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="FWSC".*?</Tbl>', patch_fwsc, new_xml, flags=re.DOTALL)
@@ -499,28 +602,36 @@ class ZteCrypto:
             b = m.group(0)
             def patch_row(r_match):
                 row = r_match.group(0)
-                if 'val="TELNET"' in row:
-                    row = row.replace('<DM name="PortEnable" val="0"', '<DM name="PortEnable" val="1"')
-                    row = row.replace('<DM name="PortLANEnable" val="0"', '<DM name="PortLANEnable" val="1"')
+                if re.search(r'<DM\b[^>]*\bval="TELNET"', row):
+                    row = _set_dm_val(row, "PortEnable", "1")
+                    row = _set_dm_val(row, "PortLANEnable", "1")
+                    row = _set_dm_val(row, "PortWANEnable", "0")
                 return row
             return re.sub(r'<Row\b[^>]*>.*?</Row>', patch_row, b, flags=re.DOTALL)
         new_xml = re.sub(r'<Tbl name="PortControl".*?</Tbl>', patch_portcontrol, new_xml, flags=re.DOTALL)
-        patches.append("PortControl: Unblocked LAN TELNET ports")
+        patches.append("PortControl: Unblocked LAN TELNET ports & blocked WAN TELNET")
 
-        # 6. SuperAdminACL (SuperAdminSecurity=0, RemoteAccess=1, unblock LAN whitelist)
+        # 6. SuperAdminACL (SuperAdminSecurity=0; LAN-only whitelist by default, WAN opt-in)
         def patch_superadmin_acl(m):
             tbl = m.group(0)
-            tbl = tbl.replace('<DM name="SuperAdminSecurity" val="1"', '<DM name="SuperAdminSecurity" val="0"')
-            tbl = tbl.replace('<DM name="RemoteAccess" val="0"', '<DM name="RemoteAccess" val="1"')
-            whitelist_str = '0.0.0.0/0,192.168.1.0/24,192.168.0.0/16,10.207.244.0/24,10.207.245.0/24,10.207.246.0/24,10.207.247.0/24,10.207.128.0/24,10.207.129.0/24,10.207.130.0/24,10.207.131.0/24'
-            tbl = re.sub(r'(<DM name="RemoteAccessWhitelist" val=")[^"]*(")', rf'\g<1>{whitelist_str}\2', tbl)
+            tbl = _set_dm_val(tbl, "SuperAdminSecurity", "0")
+            if allow_remote_admin:
+                tbl = _set_dm_val(tbl, "RemoteAccess", "1")
+                whitelist_str = '0.0.0.0/0,192.168.1.0/24,192.168.0.0/16,10.207.244.0/24,10.207.245.0/24,10.207.246.0/24,10.207.247.0/24,10.207.128.0/24,10.207.129.0/24,10.207.130.0/24,10.207.131.0/24'
+            else:
+                tbl = _set_dm_val(tbl, "RemoteAccess", "0")
+                whitelist_str = '192.168.0.0/16,10.0.0.0/8,172.16.0.0/12'
+            tbl = _set_dm_val(tbl, "RemoteAccessWhitelist", whitelist_str)
             return tbl
         new_xml = re.sub(r'<Tbl name="SuperAdminACL".*?</Tbl>', patch_superadmin_acl, new_xml, flags=re.DOTALL)
-        patches.append("SuperAdminACL: Disabled SuperAdminSecurity, enabled RemoteAccess, unblocked LAN whitelist")
+        if allow_remote_admin:
+            patches.append("SuperAdminACL: Disabled SuperAdminSecurity, enabled RemoteAccess (opt-in)")
+        else:
+            patches.append("SuperAdminACL: Disabled SuperAdminSecurity, kept RemoteAccess=0 (LAN-only whitelist)")
 
         # 7. WanMode & MultiAP UI Unhide
-        new_xml = new_xml.replace('<DM name="ShowWorkMode" val="0"', '<DM name="ShowWorkMode" val="1"')
-        new_xml = new_xml.replace('<DM name="SetRoleEnable" val="0"', '<DM name="SetRoleEnable" val="1"')
+        new_xml = _set_dm_val(new_xml, "ShowWorkMode", "1")
+        new_xml = _set_dm_val(new_xml, "SetRoleEnable", "1")
         patches.append("WanMode & MultiAP: Unhidden WorkMode and Role options in Web UI")
 
         return new_xml, patches

@@ -98,6 +98,12 @@ pub fn is_valid_domain(domain: &str) -> bool {
         return false;
     }
 
+    for label in domain.split('.') {
+        if label.is_empty() || label.len() > 63 || label.starts_with('-') || label.ends_with('-') {
+            return false;
+        }
+    }
+
     !RESERVED_HOSTNAMES
         .iter()
         .any(|reserved| domain.eq_ignore_ascii_case(reserved))
@@ -143,7 +149,8 @@ pub fn parse_domain_line(raw_line: &str) -> Option<Cow<'_, str>> {
             .find(|c: char| c == '^' || c == '$' || c == '/' || c == '#' || c.is_ascii_whitespace())
             .unwrap_or(rest.len());
         let suffix = &rest[end..];
-        if suffix.starts_with('/') {
+        let before_dollar = suffix.split('$').next().unwrap_or("").trim();
+        if !before_dollar.is_empty() && before_dollar != "^" {
             return None;
         }
         if let Some(dollar_idx) = suffix.find('$') {
@@ -155,6 +162,12 @@ pub fn parse_domain_line(raw_line: &str) -> Option<Cow<'_, str>> {
                 || opts.contains("redirect")
                 || opts.contains("header")
                 || opts.contains("rewrite")
+                || opts.contains("denyallow")
+                || opts.contains("dnsrewrite")
+                || opts
+                    .split(',')
+                    .map(str::trim)
+                    .any(|tok| tok == "app" || tok.starts_with("app="))
             {
                 return None;
             }
@@ -284,10 +297,32 @@ impl BlocklistCompiler {
         &self.domains
     }
 
-    /// Write canonical `0.0.0.0 <domain>` lines to a writer using a 128 KB buffer.
+    pub fn whitelist_arc(&self) -> Arc<HashSet<String>> {
+        Arc::clone(&self.whitelist)
+    }
+
+    /// Merge domains from a staging compiler, applying this compiler's whitelist and deduplication.
+    pub fn merge_from(&mut self, other: &BlocklistCompiler) -> usize {
+        self.raw_lines += other.raw_lines;
+        let mut added = 0usize;
+        for domain in &other.domains {
+            let d_ref = domain.as_ref();
+            if !self.whitelist.contains(d_ref) && !self.seen.contains(d_ref) {
+                let shared: Rc<str> = Rc::from(d_ref);
+                self.seen.insert(Rc::clone(&shared));
+                self.domains.push(shared);
+                added += 1;
+            }
+        }
+        added
+    }
+
+    /// Write deterministically sorted canonical `0.0.0.0 <domain>` lines using a 128 KB buffer.
     pub fn write_hosts<W: Write>(&self, writer: W) -> io::Result<usize> {
+        let mut sorted: Vec<&str> = self.domains.iter().map(AsRef::as_ref).collect();
+        sorted.sort_unstable();
         let mut buf = BufWriter::with_capacity(128 * 1024, writer);
-        for domain in &self.domains {
+        for domain in sorted {
             buf.write_all(b"0.0.0.0 ")?;
             buf.write_all(domain.as_bytes())?;
             buf.write_all(b"\n")?;
@@ -553,5 +588,63 @@ ads.example.com#$#abort-on-property-read\n\
         assert!(!text.contains("path.only.example.com"));
         assert!(!text.contains("exception.example.com"));
         assert!(!text.contains("scoped.example.com"));
+    }
+
+    #[test]
+    fn test_sorted_write_hosts_and_hardened_parser_rejections() {
+        let long_label = "a".repeat(64);
+        let max_label = "b".repeat(63);
+        let feed = format!(
+            "\
+0.0.0.0 z.example.com
+0.0.0.0 a.example.com
+0.0.0.0 m.example.com
+||caretpath.example.com^/ads
+||caretpath2.example.com^/ads$image
+||denyallow.example.com^$third-party,denyallow=good.example.com
+||dnsrewrite.example.com^$dnsrewrite=1.2.3.4
+||appmod.example.com^$app=com.example.app
+0.0.0.0 sub.-leading.example.com
+0.0.0.0 sub.trailing-.example.com
+0.0.0.0 {long_label}.example.com
+0.0.0.0 {max_label}.example.com
+"
+        );
+
+        let mut compiler = BlocklistCompiler::new(HashSet::new());
+        compiler.process_reader(Cursor::new(feed)).unwrap();
+
+        let mut out = Vec::new();
+        compiler.write_hosts(&mut out).unwrap();
+        let text = String::from_utf8(out).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+
+        assert_eq!(
+            lines,
+            vec![
+                "0.0.0.0 a.example.com",
+                &format!("0.0.0.0 {max_label}.example.com"),
+                "0.0.0.0 m.example.com",
+                "0.0.0.0 z.example.com",
+            ]
+        );
+
+        // Non-domain || path/query/wildcard suffixes must be rejected
+        assert_eq!(parse_domain_line("||example.com^?ad=1"), None);
+        assert_eq!(parse_domain_line("||example.com^*banner*"), None);
+        assert_eq!(parse_domain_line("||example.com^ads.js"), None);
+        assert_eq!(parse_domain_line("||example.com^?ad=1$script"), None);
+        assert_eq!(
+            parse_domain_line("||good.example.com^$third-party").as_deref(),
+            Some("good.example.com")
+        );
+        assert_eq!(
+            parse_domain_line("||bare.example.com").as_deref(),
+            Some("bare.example.com")
+        );
+        assert_eq!(
+            parse_domain_line("||nodollarcaret.example.com$image").as_deref(),
+            Some("nodollarcaret.example.com")
+        );
     }
 }

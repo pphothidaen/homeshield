@@ -24,6 +24,17 @@ Only the latest release on the `main` branch receives security updates and Tier 
 
 ## Integrity & Verification
 
-- Every release CI build ([`rust-daemon.yml`](.github/workflows/rust-daemon.yml)) compiles from public source with `cargo clippy --workspace -- -D warnings` and `cargo test --workspace` enabled.
-- During `homeshield.py deploy`, the workstation computes a SHA-256 digest and exact byte size before transferring `homeshield-daemon` into `/var/tmp/` for a live RAM Canary execution test (`--version` and `status`). Flash promotion (`/userconfig/homeshield-daemon`) aborts automatically on any mismatch or ABI failure.
-- Runtime protection operates exclusively in non-root/router-local network filtering without sideloading or modifying root CA certificates on Smart TVs, streaming sticks, or carrier set-top boxes.
+- Every CI build ([`rust-daemon.yml`](.github/workflows/rust-daemon.yml)) verifies source formatting, static analysis, and cross-language test coverage:
+  - Rust: `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, and `cargo test --workspace`
+  - Shell & Python: `sh -n` and `shellcheck -s sh` on `scripts/adblock.sh` and `scripts/watchdog.sh`, plus `python3 -m pytest tests/ -v`
+  - Release Artifact: cross-compiles the static ARMv7 binary and publishes `homeshield-daemon.sha256` alongside `homeshield-daemon` in the `homeshield-daemon-armv7` artifact
+- During `deploy` (`homeshield.py` and `homeshield-cli`), the workstation starts a single-use, peer-IP-restricted, random-token ephemeral HTTP server bound to `local_ip`, stages the binary to `/var/tmp/homeshield-daemon.canary`, and verifies exact byte size plus router-side `sha256sum` (with `md5sum` fallback in Python and a `DIGEST_UNAVAILABLE` warning fallback when neither checksum applet is built into minimal BusyBox firmware) followed by a live RAM Canary execution test (`--version` and `status`). Flash promotion (`/userconfig/homeshield-daemon`) aborts automatically on any size/digest mismatch or ABI failure.
+- **Privilege Boundary:** On the gateway, `homeshield-daemon` (and fallback shell scripts) run with router root privileges to manage `iptables`/`ip6tables`, `/var/tmp/hosts`, and `dnsmasq`. LAN client devices (Smart TVs, phones, PCs, streaming sticks, and carrier set-top boxes) require zero root, zero client apps, and zero root CA certificate modifications.
+
+## Hardened Security Defaults (Phases 1–4)
+
+- **Transport & Feed Hardening (`TLS_VERIFY="auto"`):** Downloads validate TLS certificates when a system CA bundle is present (falling back to `-k` only on minimal routers lacking CA certs) and enforce `--proto =https,http`, `--proto-redir =https,http`, and `--max-filesize 33554432` (32 MiB cap, with legacy `curl` flag fallback when needed).
+- **Anti-Bypass Firewall Enforcement:** `BLOCK_DOT=1` blocks both DNS-over-TLS (`TCP/853` via `REJECT --reject-with tcp-reset`) and DNS-over-QUIC (`UDP/853` via `REJECT`) across IPv4 and IPv6, alongside IPv6 `FORWARD` `REJECT` on `UDP/TCP 53` and IPv4 `NAT REDIRECT` on `LAN_BRIDGE_IFACE` (default `br0`).
+- **Least-Privilege Local Artifacts:** `unlock-config` writes unlocked `config.bin` payloads with `0600` permissions; ADB device cleaning writes JSON snapshots with `0600` permissions and standalone rollback shell scripts with `0700` permissions.
+- **LAN-Only `unlock-config` Default:** ZTE `unlock-config` keeps `RemoteAccess="0"` with an RFC1918 LAN-only `RemoteAccessWhitelist` (`192.168.0.0/16,10.0.0.0/8,172.16.0.0/12`) by default; WAN admin access requires the explicit `--allow-remote-admin` opt-in flag.
+- **System Hosts Preservation (`/var/tmp/hosts.base`):** The router's pre-sinkhole `/var/tmp/hosts` entries are preserved in `/var/tmp/hosts.base` and atomically restored on `stop`/`pause`, `toggle` (to `PAUSED`), and `uninstall`.

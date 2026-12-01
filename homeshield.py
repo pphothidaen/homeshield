@@ -7,9 +7,9 @@ Supports ZTE, Huawei, FiberHome, ASUS (Asuswrt-Merlin), OpenWrt, and Managed Swi
 from __future__ import annotations
 
 import argparse
-import functools
 import hashlib
 import http.server
+import ipaddress
 import os
 import re
 import secrets
@@ -40,7 +40,7 @@ try:
 except (ImportError, SystemExit):
     ZteCrypto = None
 
-ROUTER_IP = os.getenv("HOMESHIELD_IP") or os.getenv("ROUTERGUARD_IP", "192.168.1.1")
+ROUTER_IP = os.getenv("HOMESHIELD_IP") or os.getenv("ROUTERGUARD_IP") or "192.168.1.1"
 SCRIPT_PATH = PROJECT_DIR / "scripts" / "adblock.sh"
 WATCHDOG_PATH = PROJECT_DIR / "scripts" / "watchdog.sh"
 WHITELIST_PATH = PROJECT_DIR / "config" / "whitelist.txt"
@@ -54,6 +54,28 @@ _ACTIVE_AUTH_OPTS = {
     "factory_pass": None,
     "skip_factory": False,
 }
+
+
+_RFC1123_HOSTNAME_RE = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+_FORBIDDEN_ROUTER_HOST_CHARS = set(";&|$`'\"\\/")
+
+
+def _validate_router_ip(ip: str) -> str:
+    """Validate target router IPv4/IPv6 address or RFC-1123 hostname."""
+    if not isinstance(ip, str) or not ip or ip.startswith("-") or len(ip) > 253:
+        raise ValueError(f"Invalid router address: {ip!r}")
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7F or c in _FORBIDDEN_ROUTER_HOST_CHARS for c in ip):
+        raise ValueError(f"Invalid router address: {ip!r}")
+
+    host_candidate = ip[1:-1] if (ip.startswith("[") and ip.endswith("]")) else ip
+    try:
+        return str(ipaddress.ip_address(host_candidate))
+    except ValueError:
+        if _RFC1123_HOSTNAME_RE.match(ip):
+            return ip
+        raise ValueError(f"Invalid router address: {ip!r}")
 
 
 def get_telnet_session(
@@ -104,14 +126,20 @@ def get_telnet_session(
     # Explicit Direct Telnet (--no-factory or --telnet-user/--telnet-pass)
     if no_factory or explicit_telnet:
         try:
-            return TelnetClient.create_session(ip, t_user, t_pass, max_retries=3 if no_factory else 1)
+            return TelnetClient.create_session(
+                ip,
+                t_user,
+                t_pass,
+                max_retries=3 if no_factory else 1,
+                allow_default_fallbacks=not explicit_telnet,
+            )
         except Exception:
             if no_factory:
                 raise
 
     # ZTE Factory Mode first (grants unrestricted root shell on PON_2.0), with Direct Telnet fallback
     if FactoryModeClient is None:
-        if TelnetClient.probe_telnet(ip):
+        if not explicit_telnet and TelnetClient.probe_telnet(ip):
             return TelnetClient.create_session(ip, t_user, t_pass)
         raise RuntimeError("Core ZTE factory module not found.")
 
@@ -136,29 +164,92 @@ def get_telnet_session(
         raise
 
 
+def _strip_ipv6_brackets(addr: str) -> str:
+    return addr[1:-1] if (addr.startswith("[") and addr.endswith("]")) else addr
+
+
+def _normalize_peer_ip(addr: str) -> str:
+    clean = _strip_ipv6_brackets(addr)
+    try:
+        parsed = ipaddress.ip_address(clean)
+        return str(getattr(parsed, "ipv4_mapped", None) or parsed)
+    except ValueError:
+        return clean
+
+
 def _get_local_ip_for_router(router_ip: str) -> str:
     """Determine local LAN IP address on the same interface that reaches the router."""
-    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    host = _strip_ipv6_brackets(router_ip)
+    infos = socket.getaddrinfo(host, 23, type=socket.SOCK_DGRAM)
+    last_err = None
+    for family, socktype, proto, _, sockaddr in infos:
+        sock = socket.socket(family, socktype, proto)
+        try:
+            sock.connect(sockaddr)
+            return sock.getsockname()[0]
+        except OSError as exc:
+            last_err = exc
+        finally:
+            sock.close()
+    if last_err is not None:
+        raise last_err
+    raise OSError(f"Could not determine local IP for router {router_ip}")
+
+
+def _start_ephemeral_file_server(
+    bind_ip: str,
+    allowed_peer_ip: str,
+    filename: str,
+    payload: bytes,
+):
+    """
+    Start a single-use ephemeral HTTP server bound to `bind_ip` on a random free port.
+    Serves only `payload` at `/{token}/{filename}` to `allowed_peer_ip` (or `127.0.0.1`
+    when `bind_ip == "127.0.0.1"` for local unit tests).
+    """
+    token = secrets.token_hex(16)
+    expected_path = f"/{token}/{filename}"
+    effective_peer = _normalize_peer_ip("127.0.0.1" if bind_ip == "127.0.0.1" else allowed_peer_ip)
+    state_lock = threading.Lock()
+    served = {"done": False}
+
+    class _SingleFileHandler(http.server.BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            return
+
+        def do_GET(self):
+            if _normalize_peer_ip(self.client_address[0]) != effective_peer:
+                self.send_error(403, "Forbidden")
+                return
+            req_path = self.path.split("?", 1)[0]
+            if req_path != expected_path:
+                self.send_error(404, "Not Found")
+                return
+            with state_lock:
+                if served["done"]:
+                    self.send_error(404, "Not Found")
+                    return
+                served["done"] = True
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    is_v6 = False
     try:
-        sock.connect((router_ip, 23))
-        return sock.getsockname()[0]
-    finally:
-        sock.close()
+        is_v6 = ipaddress.ip_address(bind_ip).version == 6
+    except ValueError:
+        pass
 
+    class _EphemeralHTTPServer(http.server.ThreadingHTTPServer):
+        address_family = socket.AF_INET6 if is_v6 else socket.AF_INET
 
-class _QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format, *args):
-        return
-
-
-def _start_ephemeral_file_server(directory: Path):
-    """Start an ephemeral HTTP server on a random free port to serve a directory over LAN."""
-    handler = functools.partial(_QuietHandler, directory=str(directory))
-    server = http.server.ThreadingHTTPServer(("0.0.0.0", 0), handler)
+    server = _EphemeralHTTPServer((bind_ip, 0), _SingleFileHandler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    return server, port
+    return server, port, expected_path
 
 
 def _stop_all_supervisors(run_cmd) -> None:
@@ -176,41 +267,85 @@ def _rollback_to_shell(run_cmd) -> None:
     """Immediately restore the proven BusyBox shell engine if Rust canary fails."""
     print("  [!] Auto-Rollback triggered: reverting to shell engine (watchdog.sh + adblock.sh)...")
     _stop_all_supervisors(run_cmd)
-    run_cmd("rm -f /var/tmp/homeshield-daemon.canary /userconfig/homeshield-daemon")
+    run_cmd("rm -f /var/tmp/homeshield-daemon.canary /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new")
     run_cmd("/userconfig/watchdog.sh </dev/null >/dev/null 2>&1 &")
     run_cmd("/userconfig/adblock.sh start")
+
+
+def _resolve_peer_ip(router_ip: str) -> str:
+    host = _strip_ipv6_brackets(router_ip)
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        try:
+            infos = socket.getaddrinfo(host, 23, type=socket.SOCK_DGRAM)
+            if infos:
+                return str(ipaddress.ip_address(infos[0][4][0]))
+        except (OSError, ValueError):
+            pass
+        return host
 
 
 def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN) -> bool:
     """
     Transfer ARMv7 binary via ephemeral HTTP server into router RAM (/var/tmp),
-    verify exact byte size + run canary check, promote to /userconfig/, and verify
-    resident daemon health with automatic rollback on any failure.
+    verify exact byte size & cryptographic digest + run canary check, promote to /userconfig/,
+    and verify resident daemon health with automatic rollback on any failure.
     """
+    router_ip = _validate_router_ip(router_ip)
     if not bin_path.exists():
         print(f"  [-] Rust ARMv7 binary not found at {bin_path}")
         return False
 
-    expected_size = bin_path.stat().st_size
-    expected_sha = hashlib.sha256(bin_path.read_bytes()).hexdigest()[:16]
+    bin_bytes = bin_path.read_bytes()
+    expected_size = len(bin_bytes)
+    expected_sha = hashlib.sha256(bin_bytes).hexdigest()
+    expected_md5 = hashlib.md5(bin_bytes).hexdigest()
     local_ip = _get_local_ip_for_router(router_ip)
-    server, port = _start_ephemeral_file_server(bin_path.parent)
-    url = f"http://{local_ip}:{port}/{bin_path.name}"
+    allowed_peer_ip = _resolve_peer_ip(router_ip)
+    server, port, url_path = _start_ephemeral_file_server(local_ip, allowed_peer_ip, bin_path.name, bin_bytes)
+    host_part = f"[{local_ip}]" if ":" in local_ip else local_ip
+    url = f"http://{host_part}:{port}{url_path}"
     canary_path = "/var/tmp/homeshield-daemon.canary"
 
     try:
-        print(f"  -> Serving {bin_path.name} ({expected_size} bytes, sha256:{expected_sha}...) on {url}")
+        print(f"  -> Serving {bin_path.name} ({expected_size} bytes, sha256:{expected_sha[:16]}...) on {url}")
         dl_out = run_cmd(
             f"rm -f /var/tmp/hosts.new {canary_path}; "
             f"(trap '' TERM; exec /bin/curl -sf --connect-timeout 5 --max-time 30 '{url}' -o {canary_path}); echo DL_RC=$?"
         )
-        if "DL_RC=0" not in dl_out:
+        if not re.search(r"(?m)^\s*DL_RC=0\s*$", dl_out):
             print(f"  [-] Router HTTP pull failed:\n{dl_out}")
+            run_cmd(f"rm -f {canary_path}")
             return False
 
         size_out = run_cmd(f"ls -l {canary_path} | awk '{{print \"SIZE=\" $5}}'")
-        if f"SIZE={expected_size}" not in size_out:
+        if not re.search(rf"(?m)^\s*SIZE={expected_size}\s*$", size_out):
             print(f"  [-] Size mismatch (expected SIZE={expected_size}), got:\n{size_out}")
+            run_cmd(f"rm -f {canary_path}")
+            return False
+
+        digest_out = run_cmd(
+            f"if command -v sha256sum >/dev/null 2>&1; then sha256sum {canary_path} | awk '{{print \"SHA256=\" $1}}'; "
+            f"elif command -v md5sum >/dev/null 2>&1; then md5sum {canary_path} | awk '{{print \"MD5=\" $1}}'; "
+            f"else printf 'DIGEST_%s\\n' 'UNAVAILABLE'; fi"
+        )
+        sha_m = re.search(r"(?m)^\s*SHA256=([0-9a-fA-F]{64})\s*$", digest_out)
+        md5_m = re.search(r"(?m)^\s*MD5=([0-9a-fA-F]{32})\s*$", digest_out)
+        if sha_m:
+            if sha_m.group(1).lower() != expected_sha:
+                print(f"  [-] SHA-256 mismatch (expected {expected_sha}, got {sha_m.group(1)})")
+                run_cmd(f"rm -f {canary_path}")
+                return False
+        elif md5_m:
+            if md5_m.group(1).lower() != expected_md5:
+                print(f"  [-] MD5 mismatch (expected {expected_md5}, got {md5_m.group(1)})")
+                run_cmd(f"rm -f {canary_path}")
+                return False
+        elif re.search(r"(?m)^\s*DIGEST_UNAVAILABLE\s*$", digest_out):
+            print("  [!] Warning: sha256sum/md5sum unavailable on router; skipping digest verification.")
+        else:
+            print(f"  [-] Digest verification failed (unexpected output):\n{digest_out}")
             run_cmd(f"rm -f {canary_path}")
             return False
 
@@ -218,18 +353,24 @@ def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN)
         canary_out = run_cmd(
             f"chmod 755 {canary_path} && {canary_path} --version && {canary_path} status; echo CANARY_RC=$?"
         )
-        if "CANARY_RC=0" not in canary_out or "homeshield-daemon" not in canary_out:
+        if not re.search(r"(?m)^\s*CANARY_RC=0\s*$", canary_out) or not re.search(
+            r"(?m)^\s*homeshield-daemon\s+\S+", canary_out
+        ):
             print(f"  [-] RAM Canary failed (ABI or runtime error):\n{canary_out}")
             run_cmd(f"rm -f {canary_path}")
             return False
 
         print("  -> RAM Canary PASSED! Promoting to /userconfig/homeshield-daemon...")
-        run_cmd(
+        promote_out = run_cmd(
             f"cp {canary_path} /userconfig/homeshield-daemon.new && "
             f"chmod 755 /userconfig/homeshield-daemon.new && "
             f"mv /userconfig/homeshield-daemon.new /userconfig/homeshield-daemon && "
-            f"rm -f {canary_path}"
+            f"rm -f {canary_path}; printf 'PROMOTE_RC=%d\\n' $?"
         )
+        if not re.search(r"(?m)^\s*PROMOTE_RC=0\s*$", promote_out):
+            print(f"  [-] Flash promotion failed:\n{promote_out}")
+            run_cmd(f"rm -f /userconfig/homeshield-daemon.new {canary_path}")
+            return False
 
         print("  -> Switching supervisor from shell scripts to Rust Daemon...")
         _stop_all_supervisors(run_cmd)
@@ -241,7 +382,7 @@ def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN)
             "ps | grep 'homeshield-daemon daemon' | grep -v grep; "
             "/userconfig/homeshield-daemon status; echo VERIFY_RC=$?"
         )
-        if "VERIFY_RC=0" not in verify_out or "Rust Daemon PID" not in verify_out:
+        if not re.search(r"(?m)^\s*VERIFY_RC=0\s*$", verify_out) or "Rust Daemon PID" not in verify_out:
             print(f"  [-] Rust Daemon failed post-switch health check:\n{verify_out}")
             _rollback_to_shell(run_cmd)
             return False
@@ -255,6 +396,7 @@ def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN)
 
 
 def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
+    ip = _validate_router_ip(ip)
     print(f"[*] Deploying HomeShield Engine (mode={engine}) to {ip}...")
     if not SCRIPT_PATH.exists() or not WATCHDOG_PATH.exists():
         print("Error: Missing script templates in scripts/")
@@ -302,6 +444,7 @@ def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
 
         print("  -> Starting shell watchdog daemon...")
         _stop_all_supervisors(run_cmd)
+        run_cmd("rm -f /var/tmp/homeshield-daemon.canary /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new")
         run_cmd("/userconfig/watchdog.sh </dev/null >/dev/null 2>&1 &")
         run_cmd("/userconfig/adblock.sh start")
         time.sleep(2)
@@ -322,6 +465,7 @@ def _run_remote_engine_cmd(run_cmd, action: str) -> str:
 
 
 def run_action(action: str, ip: str = ROUTER_IP) -> str:
+    ip = _validate_router_ip(ip)
     sock, run_cmd = get_telnet_session(ip)
     try:
         return _run_remote_engine_cmd(run_cmd, action)
@@ -329,7 +473,9 @@ def run_action(action: str, ip: str = ROUTER_IP) -> str:
         sock.close()
 
 
-_VALID_DOMAIN_RE = re.compile(r"^[a-z0-9_](?:[-a-z0-9_.]*[a-z0-9])?\.[a-z0-9]*[a-z][a-z0-9]*$")
+_DOMAIN_LABEL_RE = r"[a-z0-9_](?:[-a-z0-9_]{0,61}[a-z0-9])?"
+_DOMAIN_TLD_RE = r"(?=[a-z0-9-]*[a-z])[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
+_VALID_DOMAIN_RE = re.compile(rf"^(?:{_DOMAIN_LABEL_RE}\.)+{_DOMAIN_TLD_RE}$")
 
 
 def _validate_whitelist_domain(domain: str) -> str:
@@ -340,6 +486,7 @@ def _validate_whitelist_domain(domain: str) -> str:
 
 
 def manage_whitelist(subaction: str, domain: str = "", ip: str = ROUTER_IP) -> None:
+    ip = _validate_router_ip(ip)
     clean_domain = _validate_whitelist_domain(domain) if subaction in ("add", "remove") else ""
     sock, run_cmd = get_telnet_session(ip)
     try:
@@ -350,7 +497,10 @@ def manage_whitelist(subaction: str, domain: str = "", ip: str = ROUTER_IP) -> N
         elif subaction == "add":
             print(f"Adding '{clean_domain}' to router whitelist...")
             run_cmd(
-                f"awk -v d='{clean_domain}' 'BEGIN{{found=0}} $1==d{{found=1}} END{{exit !found}}' "
+                f"awk -v d='{clean_domain}' 'BEGIN{{found=0}} "
+                f"{{line=$0; sub(/\\r$/,\"\",line); sub(/#.*/,\"\",line); sub(/^[ \\t]+/,\"\",line); "
+                f"split(line,a,/[ \\t]+/); if(tolower(a[1])==d) found=1}} "
+                f"END{{exit !found}}' "
                 f"/userconfig/whitelist.txt 2>/dev/null || echo '{clean_domain}' >> /userconfig/whitelist.txt"
             )
             _run_remote_engine_cmd(run_cmd, "update")
@@ -358,8 +508,13 @@ def manage_whitelist(subaction: str, domain: str = "", ip: str = ROUTER_IP) -> N
         elif subaction == "remove":
             print(f"Removing '{clean_domain}' from router whitelist...")
             run_cmd(
-                f"awk -v d='{clean_domain}' '$1 != d' /userconfig/whitelist.txt > /var/tmp/wl.tmp "
-                f"&& mv /var/tmp/wl.tmp /userconfig/whitelist.txt"
+                f"if [ -f /userconfig/whitelist.txt ]; then "
+                f"awk -v d='{clean_domain}' "
+                f"'{{line=$0; sub(/\\r$/,\"\",line); sub(/#.*/,\"\",line); sub(/^[ \\t]+/,\"\",line); "
+                f"split(line,a,/[ \\t]+/); if(tolower(a[1])!=d) print}}' "
+                f"/userconfig/whitelist.txt > /userconfig/whitelist.txt.tmp.$$ "
+                f"&& mv -f /userconfig/whitelist.txt.tmp.$$ /userconfig/whitelist.txt "
+                f"|| rm -f /userconfig/whitelist.txt.tmp.$$; fi"
             )
             _run_remote_engine_cmd(run_cmd, "update")
             print("Updated and reloaded dnsmasq.")
@@ -369,23 +524,62 @@ def manage_whitelist(subaction: str, domain: str = "", ip: str = ROUTER_IP) -> N
 
 def uninstall_homeshield(ip: str = ROUTER_IP) -> bool:
     """Level 3 Rollback: cleanly uninstall HomeShield, flush DNS rules, and restore factory state."""
+    ip = _validate_router_ip(ip)
     print(f"[*] Uninstalling HomeShield from {ip} (Level 3 Factory Revert)...")
     sock, run_cmd = get_telnet_session(ip)
     try:
-        _stop_all_supervisors(run_cmd)
-        run_cmd(
-            "iptables -t nat -D PREROUTING -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null; "
-            "iptables -t nat -D PREROUTING -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null; "
-            "iptables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null; "
-            "ip6tables -D FORWARD -i br0 -p udp --dport 53 -j REJECT 2>/dev/null; "
-            "ip6tables -D FORWARD -i br0 -p tcp --dport 53 -j REJECT 2>/dev/null; "
-            "ip6tables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset 2>/dev/null"
+        iface_out = run_cmd(
+            "if [ -f /userconfig/adblock.conf ]; then "
+            "awk -F= '/^[ \\t]*LAN_BRIDGE_IFACE=/{v=$2; sub(/#.*/,\"\",v); "
+            "gsub(/^[ \\t\\\"\\x27]+|[ \\t\\r\\\"\\x27]+$/,\"\",v); print \"LAN_IFACE=\" v; exit}' "
+            "/userconfig/adblock.conf; fi"
         )
-        run_cmd("echo '127.0.0.1 localhost' > /var/tmp/hosts && killall -HUP dnsmasq 2>/dev/null")
+        m_iface = re.search(r"(?m)^\s*LAN_IFACE=([^\r\n]+)\s*$", iface_out)
+        raw_iface = m_iface.group(1).strip() if m_iface else ""
+        if (
+            re.match(r"^[A-Za-z0-9_.:-]{1,15}$", raw_iface)
+            and ".." not in raw_iface
+            and not raw_iface.startswith("-")
+        ):
+            lan_ifaces = [raw_iface] if raw_iface == "br0" else [raw_iface, "br0"]
+        else:
+            lan_ifaces = ["br0"]
+
+        _stop_all_supervisors(run_cmd)
+        rules = []
+        for iface in lan_ifaces:
+            rules.extend([
+                f"iptables -t nat -D PREROUTING -i {iface} -p udp --dport 53 -j REDIRECT --to-ports 53",
+                f"iptables -t nat -D PREROUTING -i {iface} -p tcp --dport 53 -j REDIRECT --to-ports 53",
+                f"iptables -t nat -D POSTROUTING -o {iface} -s 192.168.1.0/24 -d 192.168.168.0/24 -j MASQUERADE",
+                f"iptables -t nat -D POSTROUTING -o {iface} -s 192.168.168.0/24 -d 192.168.1.0/24 -j MASQUERADE",
+                f"ip6tables -D FORWARD -i {iface} -p udp --dport 53 -j REJECT",
+                f"ip6tables -D FORWARD -i {iface} -p tcp --dport 53 -j REJECT",
+            ])
+        rules.extend([
+            "iptables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset",
+            "iptables -D FORWARD -p udp --dport 853 -j REJECT",
+            "ip6tables -D FORWARD -p tcp --dport 853 -j REJECT --reject-with tcp-reset",
+            "ip6tables -D FORWARD -p udp --dport 853 -j REJECT",
+        ])
+        run_cmd("; ".join(f"while {r} 2>/dev/null; do :; done" for r in rules))
         run_cmd(
-            "rm -rf /userconfig/homeshield-daemon /userconfig/router-guard-daemon "
-            "/userconfig/adblock.* /userconfig/watchdog.sh /userconfig/whitelist.txt "
-            "/var/tmp/adblock.* /var/tmp/homeshield-daemon.canary 2>/dev/null"
+            "if [ -s /var/tmp/hosts.base ]; then "
+            "cp /var/tmp/hosts.base /var/tmp/hosts.restored.$$ && mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts; "
+            "elif [ -f /var/tmp/hosts ]; then "
+            "awk '$1 != \"0.0.0.0\" && $1 != \"::\"' /var/tmp/hosts > /var/tmp/hosts.restored.$$ "
+            "&& ([ -s /var/tmp/hosts.restored.$$ ] || printf '127.0.0.1 localhost\\n' > /var/tmp/hosts.restored.$$) "
+            "&& mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts; "
+            "else printf '127.0.0.1 localhost\\n' > /var/tmp/hosts.restored.$$ "
+            "&& mv -f /var/tmp/hosts.restored.$$ /var/tmp/hosts; fi "
+            "&& rm -f /var/tmp/hosts.restored.$$ && killall -HUP dnsmasq 2>/dev/null"
+        )
+        run_cmd(
+            "rm -rf /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new "
+            "/userconfig/router-guard-daemon /userconfig/adblock.* /userconfig/watchdog.sh "
+            "/userconfig/whitelist.txt /userconfig/whitelist.txt.tmp.* /var/tmp/adblock.* /var/tmp/adblock_*.tmp "
+            "/var/tmp/homeshield-daemon.canary /var/tmp/hosts.base /var/tmp/hosts.new* "
+            "/var/tmp/hs_dl_rc /var/tmp/homeshield.lock 2>/dev/null"
         )
         print("[+] HomeShield successfully removed. Gateway restored to clean DNS state.")
         return True
@@ -393,35 +587,45 @@ def uninstall_homeshield(ip: str = ROUTER_IP) -> bool:
         sock.close()
 
 
+def _run_nslookup(cmd: list[str]) -> str:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+        return res.stdout
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return ""
+
+
 def test_sinkhole(ip: str = ROUTER_IP) -> None:
+    ip = _validate_router_ip(ip)
     print(f"[*] Testing HomeShield DNS Sinkhole on {ip}...")
     test_domains = ["doubleclick.net", "pagead2.googlesyndication.com", "adservice.google.com"]
     pass_domains = ["google.com", "kasikornbank.com", "apple.com"]
 
     print("\n--- Ad Domains (Must resolve to 0.0.0.0 & ::) ---")
     for d in test_domains:
-        r4 = subprocess.run(["nslookup", d, ip], capture_output=True, text=True)
-        v4 = [l.strip().split()[-1] for l in r4.stdout.splitlines() if "Address:" in l][-1] if "Address:" in r4.stdout else "ERR"
-        r6 = subprocess.run(["nslookup", "-type=AAAA", d, ip], capture_output=True, text=True)
-        v6 = [l.strip().split()[-1] for l in r6.stdout.splitlines() if "address" in l][-1] if "address" in r6.stdout else "ERR"
+        out4 = _run_nslookup(["nslookup", d, ip])
+        v4 = [l.strip().split()[-1] for l in out4.splitlines() if "Address:" in l][-1] if "Address:" in out4 else "ERR"
+        out6 = _run_nslookup(["nslookup", "-type=AAAA", d, ip])
+        v6 = [l.strip().split()[-1] for l in out6.splitlines() if "address" in l][-1] if "address" in out6 else "ERR"
         status = "PASSED (BLOCKED)" if v4 == "0.0.0.0" else "FAILED"
         print(f"  {d:<30} -> IPv4: {v4:<10} | IPv6: {v6:<6} [{status}]")
 
     print("\n--- Whitelisted & Normal Domains (Must resolve to Real IP) ---")
     for d in pass_domains:
-        res = subprocess.run(["nslookup", d, ip], capture_output=True, text=True)
-        val = [l.strip().split()[-1] for l in res.stdout.splitlines() if "Address:" in l][-1] if "Address:" in res.stdout else "ERR"
+        out = _run_nslookup(["nslookup", d, ip])
+        val = [l.strip().split()[-1] for l in out.splitlines() if "Address:" in l][-1] if "Address:" in out else "ERR"
         status = "PASSED" if val not in ("0.0.0.0", "ERR") else "BLOCKED_ERROR"
         print(f"  {d:<30} -> Real IP: {val} [{status}]")
 
 
 def handle_tv_command(args) -> int:
+    args.ip = _validate_router_ip(args.ip)
     from core.tv_manager import TVManager
     mgr = TVManager()
 
     if args.tv_action == "discover":
         print(f"[*] Discovering Smart TVs on LAN via Router ({args.ip})...")
-        devices = mgr.discover_tvs_from_router(args.ip)
+        devices = mgr.discover_tvs_from_router(args.ip, session_factory=get_telnet_session)
         if not devices:
             print("[-] No candidate Smart TVs or ADB-enabled devices found in router DHCP/ARP table.")
             print("    Make sure 'Network Debugging' (ADB) is enabled on your TV.")
@@ -535,6 +739,7 @@ def unlock_config_file(
     key: str = "",
     iv: str = "",
     inspect_only: bool = False,
+    allow_remote_admin: bool = False,
 ) -> int:
     """Inspect, decrypt, patch Telnet/SuperAdmin unlock flags, and re-encode a ZTE config.bin."""
     if ZteCrypto is None:
@@ -542,6 +747,9 @@ def unlock_config_file(
         return 1
     if not config_path or not os.path.exists(config_path):
         print(f"[-] Error: --config file not found: {config_path!r}")
+        return 1
+    if iv and not key:
+        print("[-] Error: --iv requires --key to be specified.")
         return 1
 
     try:
@@ -572,7 +780,7 @@ def unlock_config_file(
             for acc in accounts:
                 print(f"  {acc['view']:<10} user={acc['user']!r:<14} level={acc['level']} enable={acc['enable']}")
 
-        patched_xml, patches = ZteCrypto.apply_base_unlock_patches(xml)
+        patched_xml, patches = ZteCrypto.apply_base_unlock_patches(xml, allow_remote_admin=allow_remote_admin)
         for p in patches:
             print(f"  [+] {p}")
 
@@ -626,6 +834,7 @@ def main() -> int:
     parser.add_argument("--key", default="", help="Custom config.bin decryption key (or hex:<hex>)")
     parser.add_argument("--iv", default="", help="Custom config.bin decryption IV (or hex:<16-byte-hex>)")
     parser.add_argument("--inspect-only", action="store_true", help="Only inspect config.bin header without decrypting")
+    parser.add_argument("--allow-remote-admin", action="store_true", help="Opt-in: enable SuperAdmin RemoteAccess WAN ACL in unlock-config")
     args = parser.parse_args()
 
     _ACTIVE_AUTH_OPTS["telnet_user"] = args.telnet_user.strip() if args.telnet_user else None
@@ -643,6 +852,7 @@ def main() -> int:
             key=args.key,
             iv=args.iv,
             inspect_only=args.inspect_only,
+            allow_remote_admin=args.allow_remote_admin,
         )
     elif args.action == "deploy":
         return 0 if deploy_homeshield(args.ip, engine=args.engine) else 1

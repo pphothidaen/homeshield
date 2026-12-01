@@ -2,8 +2,9 @@ mod commands;
 mod server;
 mod telnet;
 
-use anyhow::Result;
+use anyhow::{bail, Result};
 use clap::{Parser, Subcommand, ValueEnum};
+use std::net::IpAddr;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -37,6 +38,52 @@ pub enum EngineMode {
     Auto,
     Rust,
     Shell,
+}
+
+fn is_valid_rfc1123_hostname(host: &str) -> bool {
+    if host.is_empty() || host.len() > 253 {
+        return false;
+    }
+    host.split('.').all(|label| {
+        let bytes = label.as_bytes();
+        !bytes.is_empty()
+            && bytes.len() <= 63
+            && bytes[0].is_ascii_alphanumeric()
+            && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+            && bytes
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || *b == b'-')
+    })
+}
+
+/// Validate and normalize a target router IPv4/IPv6 address or RFC-1123 hostname.
+pub fn validate_router_ip(ip: &str) -> Result<String> {
+    if ip.chars().any(|c| c.is_control()) {
+        bail!("Invalid router address: {ip:?}");
+    }
+    let trimmed = ip.trim();
+    if trimmed.is_empty() || trimmed.starts_with('-') || trimmed.len() > 253 {
+        bail!("Invalid router address: {ip:?}");
+    }
+    if trimmed.chars().any(|c| {
+        c.is_whitespace() || matches!(c, ';' | '&' | '|' | '$' | '`' | '\'' | '"' | '\\' | '/')
+    }) {
+        bail!("Invalid router address: {ip:?}");
+    }
+    let candidate = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if let Ok(parsed) = candidate.parse::<IpAddr>() {
+        if parsed.is_unspecified() {
+            bail!("Unspecified router IP address is not allowed: {ip:?}");
+        }
+        return Ok(parsed.to_string());
+    }
+    if is_valid_rfc1123_hostname(trimmed) {
+        return Ok(trimmed.to_string());
+    }
+    bail!("Invalid router address: {ip:?}")
 }
 
 /// Resolve target router IP: CLI `--ip` > `HOMESHIELD_IP` > `ROUTERGUARD_IP` > `192.168.1.1`.
@@ -88,6 +135,26 @@ enum Commands {
         #[arg(long)]
         ip: Option<String>,
     },
+    /// Enable HomeShield sinkhole and load hosts into RAM (`start` or `resume`)
+    #[command(visible_alias = "resume")]
+    Start {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long)]
+        ip: Option<String>,
+    },
+    /// Pause HomeShield sinkhole and restore clean hosts (`stop` or `pause`)
+    #[command(visible_alias = "pause")]
+    Stop {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long)]
+        ip: Option<String>,
+    },
+    /// Verify NTP time, interval expiry, and RAM cache on the router
+    Check {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long)]
+        ip: Option<String>,
+    },
     /// Query current HomeShield status on the router
     Status {
         /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
@@ -100,6 +167,14 @@ enum Commands {
         #[arg(long)]
         ip: Option<String>,
     },
+    /// Manage the router domain whitelist (`list`, `add`, `remove`)
+    Whitelist {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long, global = true)]
+        ip: Option<String>,
+        #[command(subcommand)]
+        action: WhitelistCommands,
+    },
     /// Cleanly uninstall HomeShield from the router and restore /var/tmp/hosts
     Uninstall {
         /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
@@ -111,6 +186,22 @@ enum Commands {
     Tv {
         #[command(subcommand)]
         action: TvCommands,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum WhitelistCommands {
+    /// List all whitelisted domains on the router
+    List,
+    /// Add a domain to the router whitelist and reload
+    Add {
+        /// Domain name to whitelist
+        domain: String,
+    },
+    /// Remove a domain from the router whitelist and reload
+    Remove {
+        /// Domain name to remove from whitelist
+        domain: String,
     },
 }
 
@@ -164,29 +255,45 @@ async fn main() -> Result<()> {
             commands::compile::run(&out_dir, &whitelist, &conf, min_domains).await?;
         }
         Commands::Deploy { ip, engine } => {
-            let ip = resolve_router_ip(ip);
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
             commands::deploy::run(&ip, engine).await?;
         }
         Commands::Update { ip } => {
-            let ip = resolve_router_ip(ip);
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
             commands::router::run_action(&ip, "update").await?;
         }
+        Commands::Start { ip } => {
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::router::run_action(&ip, "start").await?;
+        }
+        Commands::Stop { ip } => {
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::router::run_action(&ip, "stop").await?;
+        }
+        Commands::Check { ip } => {
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::router::run_action(&ip, "check").await?;
+        }
         Commands::Status { ip } => {
-            let ip = resolve_router_ip(ip);
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
             commands::router::run_action(&ip, "status").await?;
         }
         Commands::Toggle { ip } => {
-            let ip = resolve_router_ip(ip);
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
             commands::router::run_action(&ip, "toggle").await?;
         }
+        Commands::Whitelist { ip, action } => {
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::router::manage_whitelist(&ip, &action).await?;
+        }
         Commands::Uninstall { ip } => {
-            let ip = resolve_router_ip(ip);
+            let ip = validate_router_ip(&resolve_router_ip(ip))?;
             commands::router::uninstall(&ip).await?;
         }
         Commands::Tv { action } => {
             let action = match action {
                 TvCommands::Discover { ip } => TvCommands::Discover {
-                    ip: Some(resolve_router_ip(ip)),
+                    ip: Some(validate_router_ip(&resolve_router_ip(ip))?),
                 },
                 other => other,
             };
@@ -204,5 +311,53 @@ mod tests {
     #[test]
     fn test_resolve_router_ip_prefers_cli_over_env() {
         assert_eq!(resolve_router_ip(Some("10.0.0.1".to_string())), "10.0.0.1");
+    }
+
+    #[test]
+    fn test_validate_router_ip() {
+        assert_eq!(validate_router_ip(" 192.168.1.1 ").unwrap(), "192.168.1.1");
+        assert_eq!(validate_router_ip("[fe80::1]").unwrap(), "fe80::1");
+        assert_eq!(validate_router_ip("router.local").unwrap(), "router.local");
+        assert_eq!(
+            validate_router_ip("zte-gateway-01.home.arpa").unwrap(),
+            "zte-gateway-01.home.arpa"
+        );
+        assert!(validate_router_ip("0.0.0.0").is_err());
+        assert!(validate_router_ip("192.168.1.1;id").is_err());
+        assert!(validate_router_ip("").is_err());
+        assert!(validate_router_ip("-router.local").is_err());
+        assert!(validate_router_ip("router..local").is_err());
+        assert!(validate_router_ip("router-.local").is_err());
+        assert!(validate_router_ip("router .local").is_err());
+        assert!(validate_router_ip("router.local\n").is_err());
+        assert!(validate_router_ip("router.local/admin").is_err());
+    }
+
+    #[test]
+    fn test_cli_parses_parity_subcommands() {
+        assert!(Cli::try_parse_from(["homeshield", "start"]).is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "resume"]).is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "stop"]).is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "pause"]).is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "check"]).is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "whitelist", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "homeshield",
+            "whitelist",
+            "add",
+            "example.com",
+            "--ip",
+            "192.168.1.1"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "homeshield",
+            "whitelist",
+            "--ip",
+            "192.168.1.1",
+            "remove",
+            "example.com"
+        ])
+        .is_ok());
     }
 }

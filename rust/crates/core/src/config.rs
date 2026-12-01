@@ -51,6 +51,10 @@ pub struct HomeShieldConfig {
     pub block_canary_doh: bool,
     pub block_apple_private_relay: bool,
     pub min_valid_lines: usize,
+    pub lan_bridge_iface: String,
+    pub enable_tty_display_hook: bool,
+    pub enable_legacy_subnet_bridge: bool,
+    pub tls_verify: String,
 }
 
 impl Default for HomeShieldConfig {
@@ -74,6 +78,10 @@ impl Default for HomeShieldConfig {
             block_canary_doh: true,
             block_apple_private_relay: true,
             min_valid_lines: 1000,
+            lan_bridge_iface: "br0".to_string(),
+            enable_tty_display_hook: false,
+            enable_legacy_subnet_bridge: false,
+            tls_verify: "auto".to_string(),
         }
     }
 }
@@ -181,6 +189,25 @@ impl HomeShieldConfig {
                     cfg.block_apple_private_relay =
                         parse_bool_flag(&val, cfg.block_apple_private_relay);
                 }
+                "LAN_BRIDGE_IFACE" => {
+                    if is_valid_iface_name(&val) {
+                        cfg.lan_bridge_iface = val;
+                    }
+                }
+                "ENABLE_TTY_DISPLAY_HOOK" => {
+                    cfg.enable_tty_display_hook =
+                        parse_bool_flag(&val, cfg.enable_tty_display_hook);
+                }
+                "ENABLE_LEGACY_SUBNET_BRIDGE" => {
+                    cfg.enable_legacy_subnet_bridge =
+                        parse_bool_flag(&val, cfg.enable_legacy_subnet_bridge);
+                }
+                "TLS_VERIFY" => {
+                    let normalized = val.trim().to_ascii_lowercase();
+                    if matches!(normalized.as_str(), "auto" | "1" | "0") {
+                        cfg.tls_verify = normalized;
+                    }
+                }
                 _ => {}
             }
         }
@@ -195,17 +222,33 @@ impl HomeShieldConfig {
     }
 }
 
+fn is_valid_iface_name(val: &str) -> bool {
+    (1..=15).contains(&val.len())
+        && !val.starts_with('-')
+        && val != "."
+        && !val.contains("..")
+        && !val.contains('/')
+        && val
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
+}
+
 fn unquote_shell_value(raw: &str) -> String {
-    if raw.len() >= 2
-        && ((raw.starts_with('"') && raw.ends_with('"'))
-            || (raw.starts_with('\'') && raw.ends_with('\'')))
-    {
-        return raw[1..raw.len() - 1].trim().to_string();
+    let raw = raw.trim();
+    if let Some(quote) = raw.chars().next().filter(|&c| c == '"' || c == '\'') {
+        if let Some(end_rel) = raw[1..].find(quote) {
+            let inner = &raw[1..1 + end_rel];
+            let trailing = raw[1 + end_rel + 1..].trim_start();
+            if trailing.is_empty() || trailing.starts_with('#') {
+                return inner.trim().to_string();
+            }
+        }
     }
     // Strip trailing inline comment if unquoted
-    match raw.find(" #") {
+    let comment_idx = raw.find(" #").into_iter().chain(raw.find("\t#")).min();
+    match comment_idx {
         Some(idx) => raw[..idx].trim().to_string(),
-        None => raw.trim().to_string(),
+        None => raw.to_string(),
     }
 }
 
@@ -305,5 +348,80 @@ BLOCK_APPLE_PRIVATE_RELAY=1
         );
         let regular = "https://example.com/hosts.txt";
         assert_eq!(normalize_feed_url(regular), regular);
+    }
+
+    #[test]
+    fn test_hardening_config_keys_and_defaults() {
+        let defaults = HomeShieldConfig::default();
+        assert_eq!(defaults.lan_bridge_iface, "br0");
+        assert!(!defaults.enable_tty_display_hook);
+        assert!(!defaults.enable_legacy_subnet_bridge);
+        assert_eq!(defaults.tls_verify, "auto");
+
+        let conf = r#"
+LAN_BRIDGE_IFACE=br-lan
+ENABLE_TTY_DISPLAY_HOOK=1
+ENABLE_LEGACY_SUBNET_BRIDGE=true
+TLS_VERIFY=1
+"#;
+        let cfg = HomeShieldConfig::from_conf_str(conf);
+        assert_eq!(cfg.lan_bridge_iface, "br-lan");
+        assert!(cfg.enable_tty_display_hook);
+        assert!(cfg.enable_legacy_subnet_bridge);
+        assert_eq!(cfg.tls_verify, "1");
+
+        let cfg_zero = HomeShieldConfig::from_conf_str("TLS_VERIFY=0\n");
+        assert_eq!(cfg_zero.tls_verify, "0");
+
+        let cfg_invalid =
+            HomeShieldConfig::from_conf_str("TLS_VERIFY=bogus\nLAN_BRIDGE_IFACE=-bad\n");
+        assert_eq!(cfg_invalid.tls_verify, "auto");
+        assert_eq!(cfg_invalid.lan_bridge_iface, "br0");
+    }
+
+    #[test]
+    fn test_unquote_shell_value_inline_comments_and_iface_validation() {
+        let conf = concat!(
+            "TLS_VERIFY=\"1\" # strict\n",
+            "LAN_BRIDGE_IFACE='eth0.10'\t# vlan\n",
+            "BLOCKLIST_URL=\"https://example.com/#frag\" # inline comment\n",
+            "BLOCK_DOT=0\t# tab comment\n",
+        );
+        let cfg = HomeShieldConfig::from_conf_str(conf);
+        assert_eq!(cfg.tls_verify, "1");
+        assert_eq!(cfg.lan_bridge_iface, "eth0.10");
+        assert_eq!(cfg.blocklist_urls, vec!["https://example.com/#frag"]);
+        assert!(!cfg.block_dot);
+
+        for valid in [
+            "br0",
+            "br-lan",
+            "eth0.10",
+            "eth0:1",
+            "br_lan",
+            "a12345678901234",
+        ] {
+            let c = HomeShieldConfig::from_conf_str(&format!("LAN_BRIDGE_IFACE={valid}\n"));
+            assert_eq!(c.lan_bridge_iface, valid, "expected {valid} to be valid");
+        }
+
+        for invalid in [
+            "",
+            ".",
+            "..",
+            "a..b",
+            "br0/eth0",
+            "../etc",
+            "-bad",
+            "br 0",
+            "too_long_iface_1",
+            "br0$x",
+        ] {
+            let c = HomeShieldConfig::from_conf_str(&format!("LAN_BRIDGE_IFACE={invalid}\n"));
+            assert_eq!(
+                c.lan_bridge_iface, "br0",
+                "expected {invalid:?} to be rejected"
+            );
+        }
     }
 }

@@ -117,10 +117,32 @@ pub async fn run(
     Ok(meta)
 }
 
+const MAX_FEED_BYTES: usize = 32 * 1024 * 1024;
+
 async fn fetch_feed(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
-    let resp = client.get(url).send().await?.error_for_status()?;
-    let bytes = resp.bytes().await?;
-    Ok(bytes.to_vec())
+    if !url.starts_with("https://") && !url.starts_with("http://") {
+        bail!("Unsupported blocklist feed URL scheme: {url}");
+    }
+    let mut resp = client.get(url).send().await?.error_for_status()?;
+    if !matches!(resp.url().scheme(), "http" | "https") {
+        bail!(
+            "Unsupported redirected feed URL scheme: {}",
+            resp.url().scheme()
+        );
+    }
+    if let Some(len) = resp.content_length() {
+        if len > MAX_FEED_BYTES as u64 {
+            bail!("Blocklist feed {url} exceeds {MAX_FEED_BYTES} byte limit ({len} bytes)");
+        }
+    }
+    let mut out = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        if out.len().saturating_add(chunk.len()) > MAX_FEED_BYTES {
+            bail!("Blocklist feed {url} exceeded {MAX_FEED_BYTES} byte limit");
+        }
+        out.extend_from_slice(&chunk);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -136,5 +158,14 @@ mod tests {
             .unwrap();
         compiler.inject_anti_bypass(true, true);
         assert_eq!(compiler.unique_domains_count(), 7);
+    }
+
+    #[tokio::test]
+    async fn test_fetch_feed_rejects_non_http_scheme() {
+        let client = reqwest::Client::new();
+        assert!(fetch_feed(&client, "file:///etc/passwd").await.is_err());
+        assert!(fetch_feed(&client, "ftp://example.com/list.txt")
+            .await
+            .is_err());
     }
 }

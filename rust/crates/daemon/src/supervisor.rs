@@ -12,7 +12,8 @@ pub const DEFAULT_FIREWALL_TICK_STRIDE: u64 = 6;
 
 pub struct Supervisor<S: SystemOps> {
     pub engine: AdblockEngine<S>,
-    pub last_check_epoch: u64,
+    pub secs_since_last_check: u64,
+    pub checked_once: bool,
     pub check_interval_secs: u64,
     pub sleep_secs: u64,
     pub tick_count: u64,
@@ -23,7 +24,8 @@ impl<S: SystemOps> Supervisor<S> {
     pub fn new(engine: AdblockEngine<S>) -> Self {
         Self {
             engine,
-            last_check_epoch: 0,
+            secs_since_last_check: 0,
+            checked_once: false,
             check_interval_secs: DEFAULT_CHECK_INTERVAL_SECS,
             sleep_secs: DEFAULT_WATCHDOG_SLEEP_SECS,
             tick_count: 0,
@@ -74,64 +76,99 @@ impl<S: SystemOps> Supervisor<S> {
         self.ensure_firewall_rule("iptables", table, chain, rule_args);
     }
 
-    /// Enforce Layer 4 Anti-Bypass and Layer 3/7 Transparent DNS Interception rules (IPv4 & IPv6).
-    pub fn ensure_firewall_and_routing(&self) {
-        // 1. Optional USB serial display hook (if attached)
-        self.handle_display_hook();
+    /// Remove an iptables or ip6tables rule while present (bounded against infinite loops).
+    pub fn remove_firewall_rule(
+        &self,
+        program: &str,
+        table: Option<&str>,
+        chain: &str,
+        rule_args: &[&str],
+    ) {
+        let mut del_args: Vec<&str> = Vec::with_capacity(rule_args.len() + 4);
+        if let Some(t) = table {
+            del_args.push("-t");
+            del_args.push(t);
+        }
+        del_args.push("-D");
+        del_args.push(chain);
+        del_args.extend_from_slice(rule_args);
 
-        // 2. Network routing / bridge hairpin hook (when br0/wlan0 exist)
-        self.ensure_bridge_routing();
+        for _ in 0..8 {
+            let deleted = self
+                .engine
+                .sys
+                .run_command(program, &del_args)
+                .map(|o| o.status_code == 0)
+                .unwrap_or(false);
+            if !deleted {
+                break;
+            }
+        }
+    }
+
+    /// Enforce Layer 4 Anti-Bypass and Layer 3/7 Transparent DNS Interception rules (IPv4 & IPv6).
+    /// Fails open on port-53 interception if `dnsmasq` is not alive so LAN clients do not lose internet.
+    pub fn ensure_firewall_and_routing(&self) {
+        let iface = self.engine.config.lan_bridge_iface.as_str();
+
+        // 1. Optional USB serial display hook (if enabled and attached)
+        if self.engine.config.enable_tty_display_hook {
+            self.handle_display_hook();
+        }
+
+        // 2. Optional legacy subnet bridge routing / hairpin hook (explicit opt-in)
+        if self.engine.config.enable_legacy_subnet_bridge {
+            self.ensure_bridge_routing();
+        }
+
+        let udp53_redir = [
+            "-i",
+            iface,
+            "-p",
+            "udp",
+            "--dport",
+            "53",
+            "-j",
+            "REDIRECT",
+            "--to-ports",
+            "53",
+        ];
+        let tcp53_redir = [
+            "-i",
+            iface,
+            "-p",
+            "tcp",
+            "--dport",
+            "53",
+            "-j",
+            "REDIRECT",
+            "--to-ports",
+            "53",
+        ];
+        let ipv6_udp53 = ["-i", iface, "-p", "udp", "--dport", "53", "-j", "REJECT"];
+        let ipv6_tcp53 = ["-i", iface, "-p", "tcp", "--dport", "53", "-j", "REJECT"];
+
+        if !self.engine.sys.is_dnsmasq_alive() {
+            eprintln!(
+                "[warn] dnsmasq process not detected; failing open by removing port-53 interception rules"
+            );
+            self.remove_firewall_rule("iptables", Some("nat"), "PREROUTING", &udp53_redir);
+            self.remove_firewall_rule("iptables", Some("nat"), "PREROUTING", &tcp53_redir);
+            self.remove_firewall_rule("ip6tables", None, "FORWARD", &ipv6_udp53);
+            self.remove_firewall_rule("ip6tables", None, "FORWARD", &ipv6_tcp53);
+            return;
+        }
 
         // 3. Transparent DNS Interception (LAN IPv4 port 53 -> local dnsmasq)
-        self.ensure_iptables_rule(
-            Some("nat"),
-            "PREROUTING",
-            &[
-                "-i",
-                "br0",
-                "-p",
-                "udp",
-                "--dport",
-                "53",
-                "-j",
-                "REDIRECT",
-                "--to-ports",
-                "53",
-            ],
-        );
-        self.ensure_iptables_rule(
-            Some("nat"),
-            "PREROUTING",
-            &[
-                "-i",
-                "br0",
-                "-p",
-                "tcp",
-                "--dport",
-                "53",
-                "-j",
-                "REDIRECT",
-                "--to-ports",
-                "53",
-            ],
-        );
+        self.ensure_iptables_rule(Some("nat"), "PREROUTING", &udp53_redir);
+        self.ensure_iptables_rule(Some("nat"), "PREROUTING", &tcp53_redir);
 
         // 4. IPv6 DNS Anti-Bypass: reject external LAN IPv6 DNS (ISP RDNSS/8.8.8.8v6) so clients
         // fall back instantaneously to local router dnsmasq (192.168.1.1 / [fe80::1]).
-        self.ensure_firewall_rule(
-            "ip6tables",
-            None,
-            "FORWARD",
-            &["-i", "br0", "-p", "udp", "--dport", "53", "-j", "REJECT"],
-        );
-        self.ensure_firewall_rule(
-            "ip6tables",
-            None,
-            "FORWARD",
-            &["-i", "br0", "-p", "tcp", "--dport", "53", "-j", "REJECT"],
-        );
+        self.ensure_firewall_rule("ip6tables", None, "FORWARD", &ipv6_udp53);
+        self.ensure_firewall_rule("ip6tables", None, "FORWARD", &ipv6_tcp53);
 
-        // 5. Layer 4 Anti-Bypass: Reject DNS-over-TLS (port 853, IPv4 + IPv6) with tcp-reset
+        // 5. Layer 4 Anti-Bypass: Reject DNS-over-TLS (TCP 853, tcp-reset) and DNS-over-QUIC (UDP 853)
         if self.engine.config.block_dot {
             self.ensure_iptables_rule(
                 None,
@@ -162,10 +199,24 @@ impl<S: SystemOps> Supervisor<S> {
                     "tcp-reset",
                 ],
             );
+            self.ensure_iptables_rule(
+                None,
+                "FORWARD",
+                &["-p", "udp", "--dport", "853", "-j", "REJECT"],
+            );
+            self.ensure_firewall_rule(
+                "ip6tables",
+                None,
+                "FORWARD",
+                &["-p", "udp", "--dport", "853", "-j", "REJECT"],
+            );
         }
     }
 
     fn handle_display_hook(&self) {
+        if !self.engine.config.enable_tty_display_hook {
+            return;
+        }
         let tty_path = Path::new("/dev/ttyACM0");
         if !tty_path.exists() {
             return;
@@ -184,16 +235,20 @@ impl<S: SystemOps> Supervisor<S> {
     }
 
     fn ensure_bridge_routing(&self) {
+        if !self.engine.config.enable_legacy_subnet_bridge {
+            return;
+        }
+        let iface = self.engine.config.lan_bridge_iface.as_str();
         if let Ok(out) = self
             .engine
             .sys
-            .run_command("ip", &["addr", "show", "dev", "br0"])
+            .run_command("ip", &["addr", "show", "dev", iface])
         {
             if out.status_code == 0 && !out.stdout.contains("192.168.168.1") {
                 let _ = self
                     .engine
                     .sys
-                    .run_command("ip", &["addr", "add", "192.168.168.1/24", "dev", "br0"]);
+                    .run_command("ip", &["addr", "add", "192.168.168.1/24", "dev", iface]);
             }
         }
         if let Ok(out) = self
@@ -209,7 +264,7 @@ impl<S: SystemOps> Supervisor<S> {
                         "add",
                         "192.168.168.0/24",
                         "dev",
-                        "br0",
+                        iface,
                         "table",
                         "250",
                     ],
@@ -218,14 +273,15 @@ impl<S: SystemOps> Supervisor<S> {
         }
 
         ensure_sysfs_one(Path::new("/proc/sys/net/ipv4/ip_forward"));
-        ensure_sysfs_one(Path::new("/sys/class/net/br0/brif/wlan0/hairpin_mode"));
+        let hairpin_path = format!("/sys/class/net/{iface}/brif/wlan0/hairpin_mode");
+        ensure_sysfs_one(Path::new(&hairpin_path));
 
         self.ensure_iptables_rule(
             Some("nat"),
             "POSTROUTING",
             &[
                 "-o",
-                "br0",
+                iface,
                 "-s",
                 "192.168.1.0/24",
                 "-d",
@@ -239,7 +295,7 @@ impl<S: SystemOps> Supervisor<S> {
             "POSTROUTING",
             &[
                 "-o",
-                "br0",
+                iface,
                 "-s",
                 "192.168.168.0/24",
                 "-d",
@@ -256,7 +312,7 @@ impl<S: SystemOps> Supervisor<S> {
         // MSRV 1.83 compatibility in cross-compile container
         if self.firewall_tick_stride <= 1 || self.tick_count % self.firewall_tick_stride == 0 {
             self.ensure_firewall_and_routing();
-        } else {
+        } else if self.engine.config.enable_tty_display_hook {
             self.handle_display_hook();
         }
         self.tick_count = self.tick_count.wrapping_add(1);
@@ -276,18 +332,21 @@ impl<S: SystemOps> Supervisor<S> {
                 let sys_len = file_len(&cfg.system_hosts_file);
                 let min_applied_len = min_applied_hosts_len(&cfg.base_hosts_file, src);
                 if sys_len < min_applied_len {
-                    let _ = self.engine.do_start();
+                    if let Err(err) = self.engine.do_start() {
+                        eprintln!("[warn] Self-healing do_start failed: {err}");
+                    }
                 }
             }
         }
 
-        let now = self.engine.sys.now_epoch();
-        if self.last_check_epoch == 0
-            || now.saturating_sub(self.last_check_epoch) >= self.check_interval_secs
-        {
-            let _ = self.engine.do_check();
-            self.last_check_epoch = now;
+        if !self.checked_once || self.secs_since_last_check >= self.check_interval_secs {
+            if let Err(err) = self.engine.do_check() {
+                eprintln!("[warn] Periodic do_check failed: {err}");
+            }
+            self.checked_once = true;
+            self.secs_since_last_check = 0;
         }
+        self.secs_since_last_check = self.secs_since_last_check.saturating_add(self.sleep_secs);
     }
 
     /// Run indefinitely as the single resident HomeShield daemon.

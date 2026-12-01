@@ -1,10 +1,15 @@
 """Tests for backward- and forward-compatible ZTE F6107A PON_2.0 / PON_6.0 / PON_7.0+ support."""
 
+import hashlib
+import os
+import stat
 import struct
 import sys
+import tempfile
 import unittest
+import zlib
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
@@ -12,7 +17,8 @@ if str(PROJECT_ROOT) not in sys.path:
 
 import homeshield  # noqa: E402
 from core.factory_mode import FactoryModeClient  # noqa: E402
-from core.zte_crypto import ZteCrypto, ZTE_MAGIC  # noqa: E402
+from core.telnet_client import TelnetClient, _has_shell_prompt, _recv_until, _strip_iac  # noqa: E402
+from core.zte_crypto import MAX_CONFIG_BIN_SIZE, ZteCrypto, ZTE_MAGIC  # noqa: E402
 
 
 def _make_synthetic_outer_prefix(sig: bytes = b"F6107A\x00", payload_type: int = 4) -> bytearray:
@@ -66,7 +72,9 @@ class TestMultiTierRouterConnection(unittest.TestCase):
              patch.object(homeshield.FactoryModeClient, "negotiate") as mock_fac:
             res = homeshield.get_telnet_session("192.168.1.1", telnet_user="u1", telnet_pass="p1", skip_factory=True)
         self.assertEqual(res, fake_session)
-        mock_create.assert_called_once_with("192.168.1.1", "u1", "p1", max_retries=3)
+        mock_create.assert_called_once_with(
+            "192.168.1.1", "u1", "p1", max_retries=3, allow_default_fallbacks=False
+        )
         mock_fac.assert_not_called()
 
     def test_fallback_to_direct_telnet_when_factory_mode_fails_and_port23_open(self):
@@ -107,13 +115,17 @@ class TestMultiTierRouterConnection(unittest.TestCase):
         with patch.object(homeshield.TelnetClient, "create_session", return_value=fake_session) as mock_create:
             res = homeshield.get_telnet_session("192.168.1.1", telnet_user="root", telnet_pass="", skip_factory=True)
         self.assertEqual(res, fake_session)
-        mock_create.assert_called_once_with("192.168.1.1", "root", "", max_retries=3)
+        mock_create.assert_called_once_with(
+            "192.168.1.1", "root", "", max_retries=3, allow_default_fallbacks=False
+        )
 
         with patch.dict("os.environ", {"HOMESHIELD_TELNET_USER": "root", "HOMESHIELD_TELNET_PASS": "", "HOMESHIELD_NO_FACTORY": "1"}), \
              patch.object(homeshield.TelnetClient, "create_session", return_value=fake_session) as mock_create2:
             res2 = homeshield.get_telnet_session("192.168.1.1")
         self.assertEqual(res2, fake_session)
-        mock_create2.assert_called_once_with("192.168.1.1", "root", "", max_retries=3)
+        mock_create2.assert_called_once_with(
+            "192.168.1.1", "root", "", max_retries=3, allow_default_fallbacks=False
+        )
 
 
 class TestZteCryptoCompat(unittest.TestCase):
@@ -287,6 +299,242 @@ class TestZteCryptoCompat(unittest.TestCase):
             f.seek(0)
             with self.assertRaises(ValueError):
                 ZteCrypto.read_header(f, little_endian=False)
+
+    def test_apply_base_unlock_patches_default_lan_only_and_opt_in_remote_admin(self):
+        xml = (
+            '<DB>'
+            '<Tbl name="PortControl">'
+            '<Row No="0"><DM name="ServiceName" val="TELNET"/>'
+            '<DM name="PortEnable" val="0"/><DM name="PortLANEnable" val="0"/>'
+            '<DM val="1" name="PortWANEnable"/></Row>'
+            '</Tbl>'
+            '<Tbl name="SuperAdminACL">'
+            '<Row No="0"><DM name="SuperAdminSecurity" val="1"/>'
+            '<DM name="RemoteAccess" val="1"/>'
+            '<DM name="RemoteAccessWhitelist" val="0.0.0.0/0"/></Row>'
+            '</Tbl>'
+            '</DB>'
+        )
+        lan_only, _ = ZteCrypto.apply_base_unlock_patches(xml)
+        self.assertIn('<DM name="RemoteAccess" val="0"/>', lan_only)
+        self.assertIn('<DM name="RemoteAccessWhitelist" val="192.168.0.0/16,10.0.0.0/8,172.16.0.0/12"/>', lan_only)
+        self.assertNotIn("0.0.0.0/0", lan_only)
+        self.assertIn('<DM val="0" name="PortWANEnable"/>', lan_only)
+        self.assertIn('<DM name="PortLANEnable" val="1"/>', lan_only)
+
+        opt_in, _ = ZteCrypto.apply_base_unlock_patches(xml, allow_remote_admin=True)
+        self.assertIn('<DM name="RemoteAccess" val="1"/>', opt_in)
+        self.assertIn("0.0.0.0/0", opt_in)
+
+    def test_encode_xml_0600_permissions_and_decode_bin_bounds_and_crc(self):
+        from Crypto.Cipher import AES
+
+        key_str = "H6107AV10Key20102021"
+        iv_bytes = ZteCrypto.KNOWN_REAL_IVS[key_str]
+        prefix = _make_synthetic_outer_prefix(sig=b"F6107A_SEC\x00", payload_type=4)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_path = Path(tmp) / "out.bin"
+            ZteCrypto.encode_xml(SAMPLE_ZTE_XML, key_str, iv_bytes, prefix, str(bin_path))
+            mode = stat.S_IMODE(os.stat(bin_path).st_mode)
+            self.assertEqual(mode, 0o600)
+
+            # Corrupt inner data CRC (dec[20:24]) with valid key/IV and verify ValueError
+            raw = bytearray(bin_path.read_bytes())
+            hdr_end = len(prefix) + 12
+            key_bytes = ZteCrypto.resolve_key_bytes(key_str)
+            dec = bytearray(AES.new(key_bytes, AES.MODE_CBC, iv_bytes).decrypt(bytes(raw[hdr_end:])))
+            dec[20] ^= 0xFF
+            re_enc = AES.new(key_bytes, AES.MODE_CBC, iv_bytes).encrypt(bytes(dec))
+            bad_crc_bin = Path(tmp) / "bad_crc.bin"
+            bad_crc_bin.write_bytes(bytes(raw[:hdr_end]) + re_enc)
+            with self.assertRaises(ValueError):
+                ZteCrypto.decode_bin(str(bad_crc_bin))
+
+            # Oversized file (> 16MB) is rejected before reading
+            big_bin = Path(tmp) / "big.bin"
+            with open(big_bin, "wb") as f:
+                f.truncate(MAX_CONFIG_BIN_SIZE + 1)
+            with self.assertRaises(ValueError):
+                ZteCrypto.decode_bin(str(big_bin))
+
+            # Zip bomb (> 32MB decompressed) is rejected cleanly
+            with patch("core.zte_crypto.MAX_DECOMPRESSED_XML_SIZE", 1024):
+                bomb_bin = Path(tmp) / "bomb.bin"
+                ZteCrypto.encode_xml("<DB>" + ("A" * 4096) + "</DB>", key_str, iv_bytes, prefix, str(bomb_bin))
+                with self.assertRaises(ValueError) as ctx:
+                    ZteCrypto.decode_bin(str(bomb_bin))
+                self.assertIn("safety limit", str(ctx.exception))
+
+    def test_telnet_client_hardening_and_factory_mode_encoding(self):
+        for bad_u, bad_p in [("root\nid", "admin"), ("root", "pass\r\n"), ("root\x00", "admin")]:
+            with self.assertRaises(ValueError):
+                TelnetClient.create_session("192.168.1.1", bad_u, bad_p)
+
+        iac_buf = b"\xff\xfd\x18\xff\xfa\x18\x00VT100\xff\xf0\xff\xf9root@ZTE:~# "
+        self.assertEqual(_strip_iac(iac_buf), b"root@ZTE:~# ")
+
+        # Factory mode rejects injection hosts and URL-encodes credentials
+        with self.assertRaises(ValueError):
+            FactoryModeClient.negotiate("192.168.1.1@evil.com")
+        with self.assertRaises(ValueError):
+            FactoryModeClient.negotiate("192.168.1.1/bad")
+
+        captured_payloads = []
+        with patch("core.factory_mode.requests.Session") as mock_sess_cls:
+            sess = MagicMock()
+            mock_sess_cls.return_value.__enter__.return_value = sess
+            r_sq = MagicMock(status_code=200, text="rand=0")
+            r_auth = MagicMock(status_code=200, content=b"")
+
+            def fake_post(url, data=None, timeout=None):
+                if isinstance(data, str) and data.startswith("SendSq.gch?"):
+                    return r_sq
+                if isinstance(data, bytes):
+                    captured_payloads.append((url, data))
+                return r_auth
+
+            sess.post.side_effect = fake_post
+            with patch("core.factory_mode.safe_decrypt", return_value=b"denied"), \
+                 patch("core.factory_mode.Random") as mock_rng:
+                mock_rng.return_value.randint.return_value = 0
+                with self.assertRaises(ValueError):
+                    FactoryModeClient.negotiate("::1", max_retries=1, extra_credentials=[("u&x=1", "p@ss!#")])
+                with self.assertRaises(RuntimeError):
+                    FactoryModeClient.negotiate("::1", max_retries=1, extra_credentials=[("awnfibre", "fibre@dm!n")])
+            self.assertTrue(any(url.startswith("http://[::1]:80/") for url, _ in captured_payloads))
+            from Crypto.Cipher import AES
+            key = bytes((x ^ 0xA5) & 0xFF for x in FactoryModeClient.AES_KEY_POOL_V1[0:24])
+            plain = AES.new(key, AES.MODE_ECB).decrypt(captured_payloads[0][1]).rstrip(b"\x00")
+            self.assertEqual(plain, b"CheckLoginAuth.gch?version50&user=awnfibre&pass=fibre@dm!n")
+
+    def test_strip_iac_unescapes_and_has_shell_prompt_ignores_trailing_newlines(self):
+        # Single-pass RFC 854 state machine: IAC IAC -> 0xFF, SB..IAC IAC..IAC SE skipped
+        raw = b"\xff\xfd\x01\xff\xfa\x18\x00\xff\xffVT\xff\xf0hello\xff\xffworld\xff\xf9"
+        self.assertEqual(_strip_iac(raw), b"hello\xffworld")
+
+        self.assertTrue(_has_shell_prompt(b"BusyBox\r\nroot@F6107A:~# \t"))
+        self.assertTrue(_has_shell_prompt(b"BusyBox\r\n/ # "))
+        self.assertFalse(_has_shell_prompt(b"line with #\r\n"))
+        self.assertFalse(_has_shell_prompt(b"line with #\r\nmore output"))
+        self.assertFalse(_has_shell_prompt(b"Login incorrect\r\nroot@F6107A:~# "))
+        self.assertFalse(_has_shell_prompt(b"F6107A login: "))
+
+        # _recv_until raises RuntimeError if max_bytes exceeded
+        mock_sock = MagicMock()
+        mock_sock.recv.return_value = b"A" * 32
+        with self.assertRaises(RuntimeError):
+            _recv_until(mock_sock, lambda b: False, timeout=1.0, max_bytes=16)
+
+    def test_telnet_client_ipv6_bracket_stripping_and_retry_sleep_guard(self):
+        mock_sock = MagicMock()
+        with patch("core.telnet_client.socket.create_connection", return_value=mock_sock) as mock_conn:
+            self.assertTrue(TelnetClient.probe_port("[fe80::1]", 23, timeout=0.5))
+            mock_conn.assert_called_once_with(("fe80::1", 23), timeout=0.5)
+            mock_sock.close.assert_called_once()
+
+        # create_session strips brackets, retries without trailing sleep on last attempt
+        with patch("core.telnet_client.socket.create_connection", side_effect=TimeoutError("timed out")) as mock_conn, \
+             patch("core.telnet_client.time.sleep") as mock_sleep:
+            with self.assertRaises(RuntimeError):
+                TelnetClient.create_session("[::1]", "root", "admin", max_retries=2, allow_default_fallbacks=False)
+        self.assertEqual(mock_conn.call_count, 2)
+        self.assertEqual(mock_conn.call_args_list[0].args[0], ("::1", 23))
+        mock_sleep.assert_called_once_with(1.0)
+
+    def test_factory_mode_retries_transient_errors_but_aborts_on_auth_rejection(self):
+        with patch("core.factory_mode.requests.Session") as mock_sess_cls, \
+             patch("core.factory_mode.time.sleep") as mock_sleep, \
+             patch("core.factory_mode.Random") as mock_rng:
+            mock_rng.return_value.randint.return_value = 0
+            sess = MagicMock()
+            mock_sess_cls.return_value.__enter__.return_value = sess
+
+            r_sq = MagicMock(status_code=200, text="rand=0")
+            r_503 = MagicMock(status_code=503, content=b"")
+
+            def post_transient(url, data=None, timeout=None):
+                if isinstance(data, str) and data.startswith("SendSq.gch?"):
+                    return r_sq
+                return r_503
+
+            sess.post.side_effect = post_transient
+            with self.assertRaises(RuntimeError) as ctx:
+                FactoryModeClient.negotiate("192.168.1.1", max_retries=2, extra_credentials=[("u", "p")])
+            self.assertIn("after 2 attempts", str(ctx.exception))
+            # Sleep called once between attempt 1 and 2 (plus 0.4s per attempt)
+            self.assertEqual([c.args[0] for c in mock_sleep.call_args_list], [0.4, 1.0, 0.4])
+
+            # 401/403 is deterministic auth rejection -> no retry sleep (1.0s)
+            mock_sleep.reset_mock()
+            r_403 = MagicMock(status_code=403, content=b"")
+
+            def post_403(url, data=None, timeout=None):
+                if isinstance(data, str) and data.startswith("SendSq.gch?"):
+                    return r_sq
+                return r_403
+
+            sess.post.side_effect = post_403
+            with self.assertRaises(RuntimeError) as ctx2:
+                FactoryModeClient.negotiate("192.168.1.1", max_retries=3, extra_credentials=[("u", "p")])
+            self.assertIn("Authentication rejected", str(ctx2.exception))
+            self.assertEqual([c.args[0] for c in mock_sleep.call_args_list], [0.4])
+
+    def test_get_telnet_session_no_factory_module_and_unlock_iv_requires_key(self):
+        with patch.object(homeshield, "FactoryModeClient", None), \
+             patch.object(homeshield.TelnetClient, "create_session", side_effect=RuntimeError("bad auth")), \
+             patch.object(homeshield.TelnetClient, "probe_telnet", return_value=True) as mock_probe:
+            with self.assertRaises(RuntimeError):
+                homeshield.get_telnet_session("192.168.1.1", telnet_user="u", telnet_pass="p")
+        mock_probe.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "dummy.bin"
+            cfg.write_bytes(b"\x00" * 16)
+            rc = homeshield.unlock_config_file(str(cfg), iv="ZTE%FN$GponNJ025")
+            self.assertEqual(rc, 1)
+
+    def test_multichunk_dynamic_iv_recovery_and_attr_order_agnostic_xml_patching(self):
+        from Crypto.Cipher import AES
+
+        key_str = "H6107AV10Key20102021"
+        real_iv = b"\x01\x23\x45\x67\x89\xab\xcd\xef\xfe\xdc\xba\x98\x76\x54\x32\x10"
+        prefix = _make_synthetic_outer_prefix(sig=b"F6107A_MC\x00", payload_type=4)
+        # > 65536 bytes of incompressible-ish/large XML so multiple chunks are created
+        rows = "".join(
+            f'<Row No="{i}"><DM val="{i:05d}_abcdefghij" name="Item{i}"/></Row>'
+            for i in range(1800)
+        )
+        big_xml = (
+            '<DB><Tbl name="TelnetCfg"><Row No="0">'
+            '<DM val="0" name="TS_Enable"/><DM val="0" name="Lan_Enable"/>'
+            '<DM val="1" name="Lan_EnableAfterOlt"/><DM val="1" name="Wan_Enable"/>'
+            '</Row></Tbl>'
+            '<Tbl name="PortControl"><Row No="0"><DM name="ServiceName" val="OTHER"/><DM name="Note" val="x"/><!-- val="TELNET" --><DM name="PortEnable" val="0"/></Row></Tbl>'
+            '<Tbl name="MultiAP"><Row No="0"><DM val="0" name="ShowWorkMode"/><DM val="0" name="SetRoleEnable"/></Row></Tbl>'
+            f'<Tbl name="Big">{rows}</Tbl></DB>'
+        )
+        self.assertGreater(len(big_xml.encode("utf-8")), ZteCrypto.CHUNK_SIZE)
+
+        patched, _ = ZteCrypto.apply_base_unlock_patches(big_xml)
+        self.assertIn('<DM val="1" name="TS_Enable"/>', patched)
+        self.assertIn('<DM val="1" name="Lan_Enable"/>', patched)
+        self.assertIn('<DM val="0" name="Lan_EnableAfterOlt"/>', patched)
+        self.assertIn('<DM val="0" name="Wan_Enable"/>', patched)
+        self.assertIn('<DM val="1" name="ShowWorkMode"/>', patched)
+        self.assertIn('<DM val="1" name="SetRoleEnable"/>', patched)
+        # Comment containing val="TELNET" must not trigger PortControl patch
+        self.assertIn('<DM name="PortEnable" val="0"/>', patched)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            bin_path = Path(tmp) / "multichunk.bin"
+            ZteCrypto.encode_xml(big_xml, key_str, real_iv, prefix, str(bin_path))
+            # Verify dynamic IV recovery when KNOWN_REAL_IVS does not have the custom IV
+            with patch.dict(ZteCrypto.KNOWN_REAL_IVS, {}, clear=True):
+                xml_dec, _, matched_key, recovered_iv, *_ = ZteCrypto.decode_bin(str(bin_path))
+            self.assertEqual(matched_key, key_str)
+            self.assertEqual(recovered_iv, real_iv)
+            self.assertEqual(len(xml_dec), len(big_xml))
 
 
 if __name__ == "__main__":

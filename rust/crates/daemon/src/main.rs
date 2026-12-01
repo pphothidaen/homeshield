@@ -77,10 +77,17 @@ fn main() -> ExitCode {
     let engine = AdblockEngine::new(config, RealSystem);
 
     match cmd.as_str() {
-        "start" | "resume" | "restart" => match engine.do_start() {
+        "start" | "resume" => match engine.do_start() {
             Ok(_) => ExitCode::SUCCESS,
             Err(e) => {
                 eprintln!("Error starting HomeShield: {e}");
+                ExitCode::from(1)
+            }
+        },
+        "restart" => match engine.do_restart() {
+            Ok(_) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("Error restarting HomeShield: {e}");
                 ExitCode::from(1)
             }
         },

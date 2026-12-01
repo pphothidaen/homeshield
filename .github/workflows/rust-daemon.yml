@@ -65,9 +65,40 @@ jobs:
           cargo build --release --target armv7-unknown-linux-musleabi -p homeshield-daemon
           ls -lh target/armv7-unknown-linux-musleabi/release/homeshield-daemon
           file target/armv7-unknown-linux-musleabi/release/homeshield-daemon
+          (cd target/armv7-unknown-linux-musleabi/release && sha256sum homeshield-daemon > homeshield-daemon.sha256)
+          cat target/armv7-unknown-linux-musleabi/release/homeshield-daemon.sha256
 
       - name: Upload ARMv7 Daemon Artifact
         uses: actions/upload-artifact@v4
         with:
           name: homeshield-daemon-armv7
-          path: rust/target/armv7-unknown-linux-musleabi/release/homeshield-daemon
+          path: |
+            rust/target/armv7-unknown-linux-musleabi/release/homeshield-daemon
+            rust/target/armv7-unknown-linux-musleabi/release/homeshield-daemon.sha256
+
+  python-and-shell-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ShellCheck
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+
+      - name: Check POSIX shell syntax and lint
+        run: |
+          sh -n scripts/adblock.sh
+          sh -n scripts/watchdog.sh
+          shellcheck -s sh scripts/adblock.sh scripts/watchdog.sh
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python test dependencies
+        run: python3 -m pip install --upgrade pip && pip install pytest pycryptodome requests
+
+      - name: Run Python test suite
+        run: python3 -m pytest tests/ --ignore=tests/test_rust_daemon.py -v

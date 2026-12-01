@@ -1,24 +1,310 @@
 #!/bin/sh
 # HomeShield Engine (dnsmasq sinkhole) for Embedded Linux & Broadband Routers
 # Operates fully autonomously on the router with secondary support from MacBook
-CONF="/userconfig/adblock.conf"
-[ -f "$CONF" ] && . "$CONF"
+
+load_conf() {
+    conf_file="$1"
+    [ -f "$conf_file" ] || return 0
+    cr=$(printf '\r')
+    tab=$(printf '\t')
+    sp_hash=" #"
+    tab_hash="${tab}#"
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%"$cr"}"
+        while :; do
+            case "$line" in
+                " "*|"$tab"*) line="${line#?}" ;;
+                *) break ;;
+            esac
+        done
+        while :; do
+            case "$line" in
+                *" "|*"$tab") line="${line%?}" ;;
+                *) break ;;
+            esac
+        done
+        case "$line" in
+            ""|\#*) continue ;;
+            *=*) ;;
+            *) continue ;;
+        esac
+        key="${line%%=*}"
+        val="${line#*=}"
+        while :; do
+            case "$key" in
+                *" "|*"$tab") key="${key%?}" ;;
+                *) break ;;
+            esac
+        done
+        tval="$val"
+        while :; do
+            case "$tval" in
+                " "*|"$tab"*) tval="${tval#?}" ;;
+                *) break ;;
+            esac
+        done
+        case "$tval" in
+            \"*)
+                rest="${tval#\"}"
+                case "$rest" in
+                    *\"*)
+                        after="${rest#*\"}"
+                        while :; do
+                            case "$after" in
+                                " "*|"$tab"*) after="${after#?}" ;;
+                                *) break ;;
+                            esac
+                        done
+                        case "$after" in
+                            ""|\#*) val="${rest%%\"*}" ;;
+                            *) val="$tval" ;;
+                        esac
+                        ;;
+                    *) val="$tval" ;;
+                esac
+                ;;
+            \'*)
+                rest="${tval#\'}"
+                case "$rest" in
+                    *\'*)
+                        after="${rest#*\'}"
+                        while :; do
+                            case "$after" in
+                                " "*|"$tab"*) after="${after#?}" ;;
+                                *) break ;;
+                            esac
+                        done
+                        case "$after" in
+                            ""|\#*) val="${rest%%\'*}" ;;
+                            *) val="$tval" ;;
+                        esac
+                        ;;
+                    *) val="$tval" ;;
+                esac
+                ;;
+            *)
+                while :; do
+                    case "$val" in
+                        *"$sp_hash"*) val="${val%%"$sp_hash"*}" ;;
+                        *"$tab_hash"*) val="${val%%"$tab_hash"*}" ;;
+                        *) break ;;
+                    esac
+                done
+                while :; do
+                    case "$val" in
+                        " "*|"$tab"*) val="${val#?}" ;;
+                        *) break ;;
+                    esac
+                done
+                while :; do
+                    case "$val" in
+                        *" "|*"$tab") val="${val%?}" ;;
+                        *) break ;;
+                    esac
+                done
+                ;;
+        esac
+        # Allowlist all documented adblock.conf keys (some are consumed by watchdog.sh)
+        # shellcheck disable=SC2034
+        case "$key" in
+            PRIMARY_CDN_URL) PRIMARY_CDN_URL="$val" ;;
+            BLOCKLIST_URLS) BLOCKLIST_URLS="$val" ;;
+            BLOCKLIST_URL) BLOCKLIST_URL="$val" ;;
+            UPDATE_INTERVAL_SECONDS) UPDATE_INTERVAL_SECONDS="$val" ;;
+            WHITELIST_FILE) WHITELIST_FILE="$val" ;;
+            BACKUP_FILE) BACKUP_FILE="$val" ;;
+            LAST_UPDATE_FILE) LAST_UPDATE_FILE="$val" ;;
+            LAST_EPOCH_FILE) LAST_EPOCH_FILE="$val" ;;
+            PAUSED_FILE) PAUSED_FILE="$val" ;;
+            BLOCK_DOT) BLOCK_DOT="$val" ;;
+            BLOCK_CANARY_DOH) BLOCK_CANARY_DOH="$val" ;;
+            BLOCK_APPLE_PRIVATE_RELAY) BLOCK_APPLE_PRIVATE_RELAY="$val" ;;
+            LAN_BRIDGE_IFACE) LAN_BRIDGE_IFACE="$val" ;;
+            TLS_VERIFY) TLS_VERIFY="$val" ;;
+            ENABLE_TTY_DISPLAY_HOOK) ENABLE_TTY_DISPLAY_HOOK="$val" ;;
+            ENABLE_LEGACY_SUBNET_BRIDGE) ENABLE_LEGACY_SUBNET_BRIDGE="$val" ;;
+        esac
+    done < "$conf_file"
+}
+
+CONF="${CONF:-/userconfig/adblock.conf}"
+load_conf "$CONF"
 
 [ -z "$BLOCKLIST_URLS" ] && BLOCKLIST_URLS="${BLOCKLIST_URL:-https://raw.githubusercontent.com/hagezi/dns-blocklists/main/adblock/multi.txt https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/fakenews-gambling/hosts https://raw.githubusercontent.com/froggeric/DNS-blocklists/main/NoYouTubeAdsDNS https://raw.githubusercontent.com/Turtlecute33/adblocktest/master/src/d3host.txt https://raw.githubusercontent.com/Turtlecute33/adblocktest/master/src/d3host.adblock}"
 [ -z "$UPDATE_INTERVAL_SECONDS" ] && UPDATE_INTERVAL_SECONDS=86400
+case "$UPDATE_INTERVAL_SECONDS" in
+    ''|*[!0-9]*) UPDATE_INTERVAL_SECONDS=86400 ;;
+esac
 [ -z "$WHITELIST_FILE" ] && WHITELIST_FILE="/userconfig/whitelist.txt"
 [ -z "$BACKUP_FILE" ] && BACKUP_FILE="/userconfig/adblock.hosts"
 [ -z "$LAST_UPDATE_FILE" ] && LAST_UPDATE_FILE="/userconfig/adblock.last_update"
 [ -z "$LAST_EPOCH_FILE" ] && LAST_EPOCH_FILE="/userconfig/adblock.last_update_epoch"
 [ -z "$PAUSED_FILE" ] && PAUSED_FILE="/var/tmp/adblock.paused"
+[ -z "$TLS_VERIFY" ] && TLS_VERIFY="auto"
+[ -z "$BLOCK_CANARY_DOH" ] && BLOCK_CANARY_DOH=1
+[ -z "$BLOCK_APPLE_PRIVATE_RELAY" ] && BLOCK_APPLE_PRIVATE_RELAY=1
+
+SYSTEM_HOSTS_FILE="${SYSTEM_HOSTS_FILE:-/var/tmp/hosts}"
+BASE_HOSTS_FILE="${BASE_HOSTS_FILE:-/var/tmp/hosts.base}"
+RAM_HOSTS_FILE="${RAM_HOSTS_FILE:-/var/tmp/adblock.hosts}"
+TMP_DIR="${RAM_HOSTS_FILE%/*}"
+[ "$TMP_DIR" = "$RAM_HOSTS_FILE" ] && TMP_DIR="."
+LAST_CHECK_EPOCH_FILE="${TMP_DIR}/adblock.last_check_epoch"
+
+LOCK_DIR=""
+LOCK_HELD=0
+
+release_lock() {
+    rm -f "${TMP_DIR}/adblock_merged.$$.tmp" \
+          "${TMP_DIR}/adblock_cdn.$$.tmp" \
+          "${TMP_DIR}/adblock_dl.$$.tmp" \
+          "${RAM_HOSTS_FILE}.new.$$" \
+          "${SYSTEM_HOSTS_FILE}.new.$$" \
+          "${BACKUP_FILE}.new.$$" \
+          "${LAST_CHECK_EPOCH_FILE}.new.$$" 2>/dev/null
+    if [ "$LOCK_HELD" -eq 1 ] && [ -n "$LOCK_DIR" ]; then
+        lock_pid=$(cat "${LOCK_DIR}/pid" 2>/dev/null)
+        if [ -z "$lock_pid" ] || [ "$lock_pid" = "$$" ]; then
+            rm -rf "$LOCK_DIR" 2>/dev/null
+        fi
+        LOCK_HELD=0
+    fi
+}
+
+acquire_lock() {
+    [ "$LOCK_HELD" -eq 1 ] && return 0
+    lock_parent="${PAUSED_FILE%/*}"
+    [ "$lock_parent" = "$PAUSED_FILE" ] && lock_parent="."
+    mkdir -p "$lock_parent" 2>/dev/null || return 1
+    LOCK_DIR="${lock_parent}/homeshield.lock"
+    tries=0
+    stale_breaks=0
+    while ! mkdir "$LOCK_DIR" 2>/dev/null; do
+        [ ! -e "$LOCK_DIR" ] && return 1
+        pid=$(cat "${LOCK_DIR}/pid" 2>/dev/null)
+        case "$pid" in
+            ''|*[!0-9]*)
+                if [ "$tries" -ge 5 ] && [ "$stale_breaks" -lt 3 ]; then
+                    stale_breaks=$((stale_breaks + 1))
+                    rm -rf "$LOCK_DIR" 2>/dev/null
+                    tries=$((tries + 1))
+                    [ "$tries" -ge 30 ] && return 1
+                    [ ! -e "$LOCK_DIR" ] && continue
+                    sleep 1
+                    continue
+                fi
+                ;;
+            *)
+                if ! kill -0 "$pid" 2>/dev/null && [ "$stale_breaks" -lt 3 ]; then
+                    stale_breaks=$((stale_breaks + 1))
+                    rm -rf "$LOCK_DIR" 2>/dev/null
+                    tries=$((tries + 1))
+                    [ "$tries" -ge 30 ] && return 1
+                    [ ! -e "$LOCK_DIR" ] && continue
+                    sleep 1
+                    continue
+                fi
+                ;;
+        esac
+        tries=$((tries + 1))
+        if [ "$tries" -ge 30 ]; then
+            return 1
+        fi
+        sleep 1
+    done
+    printf '%s\n' "$$" > "${LOCK_DIR}/pid" 2>/dev/null
+    LOCK_HELD=1
+    trap 'release_lock' EXIT
+    trap 'release_lock; exit 129' HUP
+    trap 'release_lock; exit 130' INT
+    trap 'release_lock; exit 143' TERM
+    return 0
+}
+
+fetch_url() {
+    target_url="$1"
+    out_file="$2"
+    max_time="$3"
+    case "$target_url" in
+        https://*|http://*) ;;
+        *) return 1 ;;
+    esac
+
+    tls_opt=""
+    tls_arg=""
+    case "${TLS_VERIFY:-auto}" in
+        1) ;;
+        0) tls_opt="-k" ;;
+        *)
+            if [ -s /etc/ssl/certs/ca-certificates.crt ]; then
+                tls_opt="--cacert"
+                tls_arg="/etc/ssl/certs/ca-certificates.crt"
+            elif [ -s /etc/ssl/cert.pem ]; then
+                tls_opt="--cacert"
+                tls_arg="/etc/ssl/cert.pem"
+            else
+                tls_opt="-k"
+            fi
+            ;;
+    esac
+
+    set -- -sfL
+    if [ -n "$tls_opt" ]; then
+        set -- "$@" "$tls_opt"
+        [ -n "$tls_arg" ] && set -- "$@" "$tls_arg"
+    fi
+
+    (trap '' TERM; exec curl "$@" --proto =https,http --proto-redir =https,http --max-filesize 33554432 --connect-timeout 10 --max-time "$max_time" -- "$target_url") > "$out_file" 2>/dev/null
+    rc=$?
+    if [ "$rc" -eq 2 ]; then
+        rm -f "$out_file"
+        (trap '' TERM; exec curl "$@" --connect-timeout 10 --max-time "$max_time" -- "$target_url") > "$out_file" 2>/dev/null
+        rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+        rm -f "$out_file"
+        return "$rc"
+    fi
+
+    bytes=$(wc -c < "$out_file" 2>/dev/null | tr -d ' \t\r\n')
+    case "$bytes" in
+        ''|*[!0-9]*)
+            rm -f "$out_file"
+            return 1
+            ;;
+    esac
+    if [ "$bytes" -gt 33554432 ]; then
+        rm -f "$out_file"
+        return 1
+    fi
+    return 0
+}
+
+is_whitelisted() {
+    target_dom="$1"
+    [ -n "$wl_arg" ] || return 1
+    awk -v target="$target_dom" '
+        BEGIN { target = tolower(target); found = 0 }
+        {
+            sub(/\r$/, "");
+            sub(/#.*$/, "");
+            sub(/^[ \t]+/, "");
+            sub(/[ \t]+$/, "");
+            if ($0 == "") next;
+            split($0, a, /[ \t]+/);
+            if (tolower(a[1]) == target) { found = 1; exit 0 }
+        }
+        END { exit (found ? 0 : 1) }
+    ' "$wl_arg" 2>/dev/null
+}
 
 ensure_base_hosts() {
-    if [ ! -f /var/tmp/hosts.base ]; then
-        if [ -f /var/tmp/hosts ]; then
-            awk '!/^(0\.0\.0\.0|::)[[:space:]]/' /var/tmp/hosts > /var/tmp/hosts.base 2>/dev/null
+    if [ ! -f "$BASE_HOSTS_FILE" ]; then
+        if [ -f "$SYSTEM_HOSTS_FILE" ]; then
+            awk '!/^(0\.0\.0\.0|::)[[:space:]]/' "$SYSTEM_HOSTS_FILE" > "$BASE_HOSTS_FILE" 2>/dev/null
         fi
-        if [ ! -s /var/tmp/hosts.base ]; then
-            echo "127.0.0.1 localhost.localdomain localhost" > /var/tmp/hosts.base
+        if [ ! -s "$BASE_HOSTS_FILE" ]; then
+            echo "127.0.0.1 localhost.localdomain localhost" > "$BASE_HOSTS_FILE"
         fi
     fi
 }
@@ -26,27 +312,28 @@ ensure_base_hosts() {
 apply_hosts() {
     ensure_base_hosts
     if [ -f "$PAUSED_FILE" ]; then
-        cp /var/tmp/hosts.base /var/tmp/hosts
+        cp "$BASE_HOSTS_FILE" "$SYSTEM_HOSTS_FILE"
         killall -HUP dnsmasq 2>/dev/null
         return 0
     fi
 
     src=""
-    if [ -s /var/tmp/adblock.hosts ]; then
-        src="/var/tmp/adblock.hosts"
+    if [ -s "$RAM_HOSTS_FILE" ]; then
+        src="$RAM_HOSTS_FILE"
     elif [ -s "$BACKUP_FILE" ]; then
-        cp "$BACKUP_FILE" /var/tmp/adblock.hosts
-        src="/var/tmp/adblock.hosts"
+        cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
+        src="$RAM_HOSTS_FILE"
     fi
 
     if [ -n "$src" ]; then
-        if awk 'NR==FNR { print; next } /^0\.0\.0\.0 / { print; sub(/^0\.0\.0\.0/, "::"); print }' /var/tmp/hosts.base "$src" > /var/tmp/hosts.new 2>/dev/null \
-            && [ -s /var/tmp/hosts.new ] \
-            && mv /var/tmp/hosts.new /var/tmp/hosts; then
+        hosts_new="${SYSTEM_HOSTS_FILE}.new.$$"
+        if awk 'NR==FNR { print; next } /^0\.0\.0\.0 / { print; sub(/^0\.0\.0\.0/, "::"); print }' "$BASE_HOSTS_FILE" "$src" > "$hosts_new" 2>/dev/null \
+            && [ -s "$hosts_new" ] \
+            && mv "$hosts_new" "$SYSTEM_HOSTS_FILE"; then
             killall -HUP dnsmasq 2>/dev/null
             return 0
         fi
-        rm -f /var/tmp/hosts.new
+        rm -f "$hosts_new"
         return 1
     fi
     return 1
@@ -54,40 +341,44 @@ apply_hosts() {
 
 do_update() {
     ensure_base_hosts
-    tmp_merged="/var/tmp/adblock_merged.tmp"
+    tmp_merged="${TMP_DIR}/adblock_merged.$$.tmp"
     rm -f "$tmp_merged"
     : > "$tmp_merged"
 
     # 1. Tier 0 CDN Primary (if configured) with automatic fallback to multi-source feeds
     cdn_ok=0
     if [ -n "$PRIMARY_CDN_URL" ]; then
-        tmp_cdn="/var/tmp/adblock_cdn.tmp"
+        tmp_cdn="${TMP_DIR}/adblock_cdn.$$.tmp"
         rm -f "$tmp_cdn"
-        (trap '' TERM; exec curl -skfL --connect-timeout 10 --max-time 45 "$PRIMARY_CDN_URL") > "$tmp_cdn" 2>/dev/null
-        cdn_cnt=$(awk 'END {print NR}' "$tmp_cdn" 2>/dev/null || echo 0)
-        [ -z "$cdn_cnt" ] && cdn_cnt=0
-        if [ "$cdn_cnt" -gt 1000 ]; then
-            mv -f "$tmp_cdn" "$tmp_merged"
-            cdn_ok=1
+        if fetch_url "$PRIMARY_CDN_URL" "$tmp_cdn" 45; then
+            cdn_cnt=$(awk 'END {print NR}' "$tmp_cdn" 2>/dev/null || echo 0)
+            [ -z "$cdn_cnt" ] && cdn_cnt=0
+            if [ "$cdn_cnt" -gt 1000 ]; then
+                mv -f "$tmp_cdn" "$tmp_merged"
+                cdn_ok=1
+            fi
         fi
         rm -f "$tmp_cdn"
     fi
 
     if [ "$cdn_ok" -eq 0 ]; then
+        set -f
         for url in $BLOCKLIST_URLS; do
-            tmp_one="/var/tmp/adblock_dl.tmp"
+            tmp_one="${TMP_DIR}/adblock_dl.$$.tmp"
             rm -f "$tmp_one"
-            (trap '' TERM; exec curl -skfL --connect-timeout 10 --max-time 90 "$url") > "$tmp_one" 2>/dev/null
-            cnt=$(awk 'END {print NR}' "$tmp_one" 2>/dev/null || echo 0)
-            [ -z "$cnt" ] && cnt=0
-            if [ "$cnt" -gt 50 ]; then
-                cat "$tmp_one" >> "$tmp_merged"
+            if fetch_url "$url" "$tmp_one" 90; then
+                cnt=$(awk 'END {print NR}' "$tmp_one" 2>/dev/null || echo 0)
+                [ -z "$cnt" ] && cnt=0
+                if [ "$cnt" -gt 50 ]; then
+                    cat "$tmp_one" >> "$tmp_merged"
+                fi
             fi
             rm -f "$tmp_one"
         done
+        set +f
     fi
 
-    tmp_parsed="/var/tmp/adblock.hosts.new"
+    tmp_parsed="${RAM_HOSTS_FILE}.new.$$"
     rm -f "$tmp_parsed"
     wl_arg=""
     [ -s "$WHITELIST_FILE" ] && wl_arg="$WHITELIST_FILE"
@@ -102,8 +393,9 @@ do_update() {
         }
         has_wl && NR==FNR {
             sub(/\r$/, "");
+            sub(/#.*$/, "");
             sub(/^[ \t]+/, ""); sub(/[ \t]+$/, "");
-            if ($0 ~ /^#/ || $0 == "") next;
+            if ($0 == "") next;
             split($0, a, /[ \t]+/);
             if (a[1] != "") wl[tolower(a[1])] = 1;
             next;
@@ -120,9 +412,9 @@ do_update() {
                 d = f[2];
             } else if ($0 ~ /^\|\|/) {
                 rest = substr($0, 3);
-                if (rest ~ /^[^^$]*\//) next;
+                if (rest ~ /^[^$]*\//) next;
                 lo = tolower(rest);
-                if (lo ~ /\$(.*)(badfilter|domain=|removeparam|csp|redirect|header|rewrite)/) next;
+                if (lo ~ /\$(.*)(badfilter|domain=|removeparam|csp|redirect|header|rewrite|denyallow|dnsrewrite)/ || lo ~ /(\$|,)app(=|,|$)/) next;
                 sub(/[\^$\/# \t].*$/, "", rest);
                 if (index(rest, "*") > 0) next;
                 d = rest;
@@ -132,9 +424,19 @@ do_update() {
                 if ($0 !~ /[ \t]/) d = $0;
             }
             d = tolower(d);
-            if (d == "" || (d in res) || (d in wl)) next;
-            if (d ~ /^[a-z0-9_][-a-z0-9_.]*\.[a-z0-9-]*[a-z][a-z0-9-]*$/ && d !~ /\.\./ && !seen[d]++) {
-                print "0.0.0.0", d;
+            if (d == "" || length(d) > 253 || (d in res) || (d in wl)) next;
+            if (d ~ /^[a-z0-9_][-a-z0-9_.]*\.[a-z0-9-]*[a-z][a-z0-9-]*$/ && d !~ /\.\./ && d !~ /(^-|-$|\.-|-\.)/) {
+                n_lbl = split(d, lbls, ".");
+                bad_lbl = 0;
+                for (i = 1; i <= n_lbl; i++) {
+                    if (length(lbls[i]) < 1 || length(lbls[i]) > 63) {
+                        bad_lbl = 1;
+                        break;
+                    }
+                }
+                if (!bad_lbl && !seen[d]++) {
+                    print "0.0.0.0", d;
+                }
             }
         }' ${wl_arg:+"$wl_arg"} "$tmp_merged" > "$tmp_parsed" 2>/dev/null
     rm -f "$tmp_merged"
@@ -145,15 +447,12 @@ do_update() {
     # 3. Strict fail-closed validation on parsed domains (> 1000) before replacing RAM/Flash
     if [ "$parsed_lines" -gt 1000 ]; then
         # 4. Anti-Bypass: Append Canary Domains if enabled (respecting whitelist & avoiding duplicates)
-        [ -z "$BLOCK_CANARY_DOH" ] && BLOCK_CANARY_DOH=1
-        [ -z "$BLOCK_APPLE_PRIVATE_RELAY" ] && BLOCK_APPLE_PRIVATE_RELAY=1
-
         add_canary() {
             cdom="$1"
-            if [ -n "$wl_arg" ] && grep -qi "^${cdom}$" "$wl_arg" 2>/dev/null; then
+            if is_whitelisted "$cdom"; then
                 return 0
             fi
-            if ! grep -q "^0\.0\.0\.0 ${cdom}$" "$tmp_parsed" 2>/dev/null; then
+            if ! grep -Fqx "0.0.0.0 ${cdom}" "$tmp_parsed" 2>/dev/null; then
                 echo "0.0.0.0 ${cdom}" >> "$tmp_parsed"
             fi
         }
@@ -167,15 +466,40 @@ do_update() {
             add_canary "mask-api.fe.apple-dns.net"
         fi
 
-        mv -f "$tmp_parsed" /var/tmp/adblock.hosts
+        mv -f "$tmp_parsed" "$RAM_HOSTS_FILE"
 
-        # 5. Save persistent flash backup only if changed (zero Flash wear)
-        if [ ! -f "$BACKUP_FILE" ] || ! cmp -s /var/tmp/adblock.hosts "$BACKUP_FILE" 2>/dev/null; then
-            cp /var/tmp/adblock.hosts "$BACKUP_FILE" 2>/dev/null
+        # 5. Save persistent flash backup atomically only if changed (zero Flash wear)
+        flash_changed=0
+        if [ ! -f "$BACKUP_FILE" ] || ! cmp -s "$RAM_HOSTS_FILE" "$BACKUP_FILE" 2>/dev/null; then
+            backup_tmp="${BACKUP_FILE}.new.$$"
+            if cp "$RAM_HOSTS_FILE" "$backup_tmp" 2>/dev/null && mv -f "$backup_tmp" "$BACKUP_FILE" 2>/dev/null; then
+                flash_changed=1
+            else
+                rm -f "$backup_tmp"
+            fi
         fi
-        date +"%Y-%m-%d %H:%M:%S" > "$LAST_UPDATE_FILE"
-        date +%s > "$LAST_EPOCH_FILE"
+        now_ep=$(date +%s 2>/dev/null || echo 0)
+        case "$now_ep" in ''|*[!0-9]*) now_ep=0;; esac
+        if [ "$now_ep" -gt 0 ]; then
+            check_tmp="${LAST_CHECK_EPOCH_FILE}.new.$$"
+            if printf '%s\n' "$now_ep" > "$check_tmp" 2>/dev/null && mv -f "$check_tmp" "$LAST_CHECK_EPOCH_FILE" 2>/dev/null; then
+                :
+            else
+                rm -f "$check_tmp"
+            fi
+        fi
+        if [ "$flash_changed" -eq 1 ] || [ ! -s "$LAST_UPDATE_FILE" ] || [ ! -s "$LAST_EPOCH_FILE" ]; then
+            date +"%Y-%m-%d %H:%M:%S" > "$LAST_UPDATE_FILE"
+            if [ "$now_ep" -gt 0 ]; then
+                printf '%s\n' "$now_ep" > "$LAST_EPOCH_FILE"
+            else
+                date +%s > "$LAST_EPOCH_FILE"
+            fi
+        fi
 
+        if [ "$flash_changed" -eq 0 ] && grep -q "^0\.0\.0\.0 " "$SYSTEM_HOSTS_FILE" 2>/dev/null; then
+            return 0
+        fi
         apply_hosts
         return $?
     fi
@@ -185,24 +509,35 @@ do_update() {
     return 1
 }
 
-do_check() {
-    [ -f "$PAUSED_FILE" ] && return 0
+get_effective_last_epoch() {
+    flash_ep=$(cat "$LAST_EPOCH_FILE" 2>/dev/null)
+    case "$flash_ep" in ''|*[!0-9]*) flash_ep=0;; esac
+    ram_ep=$(cat "$LAST_CHECK_EPOCH_FILE" 2>/dev/null)
+    case "$ram_ep" in ''|*[!0-9]*) ram_ep=0;; esac
+    if [ "$ram_ep" -gt "$flash_ep" ]; then
+        echo "$ram_ep"
+    else
+        echo "$flash_ep"
+    fi
+}
+
+do_check_inner() {
     ensure_base_hosts
 
     now=$(date +%s 2>/dev/null || echo 0)
+    case "$now" in ''|*[!0-9]*) now=0;; esac
     # Check if router NTP time has synchronized (valid epoch > 1700000000)
     if [ "$now" -lt 1700000000 ]; then
-        if [ ! -f /var/tmp/adblock.hosts ] || [ ! -s /var/tmp/adblock.hosts ]; then
+        if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
             if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-                cp "$BACKUP_FILE" /var/tmp/adblock.hosts
+                cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
                 apply_hosts
             fi
         fi
         return 0
     fi
 
-    last=$(cat "$LAST_EPOCH_FILE" 2>/dev/null)
-    case "$last" in ''|*[!0-9]*) last=0;; esac
+    last=$(get_effective_last_epoch)
     elapsed=$(awk -v n="$now" -v l="$last" 'BEGIN { print n - l }')
 
     # Trigger update if past interval (24h) or never updated
@@ -213,20 +548,30 @@ do_check() {
     fi
 
     # Restore from persistent flash on boot if RAM is empty
-    if [ ! -f /var/tmp/adblock.hosts ] || [ ! -s /var/tmp/adblock.hosts ]; then
+    if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
         if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-            cp "$BACKUP_FILE" /var/tmp/adblock.hosts
+            cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
             apply_hosts
         fi
     fi
     return 0
 }
 
+do_check() {
+    [ -f "$PAUSED_FILE" ] && return 0
+    acquire_lock || return 1
+    do_check_inner
+    rc=$?
+    release_lock
+    trap - EXIT HUP INT TERM
+    return "$rc"
+}
+
 do_start() {
     rm -f "$PAUSED_FILE"
-    if [ ! -f /var/tmp/adblock.hosts ] || [ ! -s /var/tmp/adblock.hosts ]; then
+    if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
         if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-            cp "$BACKUP_FILE" /var/tmp/adblock.hosts
+            cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
         else
             do_update
         fi
@@ -237,7 +582,7 @@ do_start() {
 do_stop() {
     echo "" > "$PAUSED_FILE"
     ensure_base_hosts
-    cp /var/tmp/hosts.base /var/tmp/hosts
+    cp "$BASE_HOSTS_FILE" "$SYSTEM_HOSTS_FILE"
     killall -HUP dnsmasq 2>/dev/null
 }
 
@@ -256,7 +601,7 @@ do_status() {
     else
         echo "STATUS: ACTIVE"
     fi
-    cnt=$(grep -c "^0\.0\.0\.0 " /var/tmp/hosts 2>/dev/null)
+    cnt=$(grep -c "^0\.0\.0\.0 " "$SYSTEM_HOSTS_FILE" 2>/dev/null)
     echo "BLOCKED_DOMAINS: ${cnt:-0}"
     if [ -f "$LAST_UPDATE_FILE" ]; then
         echo "LAST_UPDATE: $(cat "$LAST_UPDATE_FILE" 2>/dev/null)"
@@ -264,8 +609,7 @@ do_status() {
         echo "LAST_UPDATE: NEVER"
     fi
 
-    last_ep=$(cat "$LAST_EPOCH_FILE" 2>/dev/null || echo 0)
-    case "$last_ep" in ''|*[!0-9]*) last_ep=0;; esac
+    last_ep=$(get_effective_last_epoch)
     now_ep=$(date +%s 2>/dev/null || echo 0)
     case "$now_ep" in ''|*[!0-9]*) now_ep=0;; esac
     if [ "$last_ep" -gt 0 ] && [ "$now_ep" -ge "$last_ep" ]; then
@@ -285,7 +629,10 @@ do_status() {
         echo "NEXT_UPDATE: PENDING"
     fi
 
+    # BusyBox ash lacks pgrep on some embedded routers
+    # shellcheck disable=SC2009
     loop_pid=$(ps | grep "adblock.sh loop" | grep -v grep | awk '{print $1; exit}')
+    # shellcheck disable=SC2009
     w_pid=$(ps | grep "watchdog.sh" | grep -v grep | awk '{print $1; exit}')
     if [ -n "$loop_pid" ]; then
         echo "ROUTER_AUTONOMY: FULLY_AUTONOMOUS (Loop PID $loop_pid, Watchdog PID ${w_pid:-none})"
@@ -306,18 +653,23 @@ do_loop() {
 ACTION="$1"
 case "$ACTION" in
     start|resume)
+        acquire_lock || exit 1
         do_start
         ;;
     stop|pause)
+        acquire_lock || exit 1
         do_stop
         ;;
     toggle)
+        acquire_lock || exit 1
         do_toggle
         ;;
     restart)
+        acquire_lock || exit 1
         do_start
         ;;
     update)
+        acquire_lock || exit 1
         do_update
         ;;
     check)
@@ -334,4 +686,6 @@ case "$ACTION" in
         exit 1
         ;;
 esac
-exit $?
+rc=$?
+release_lock
+exit "$rc"

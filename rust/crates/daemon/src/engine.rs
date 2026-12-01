@@ -3,10 +3,13 @@ use homeshield_core::blocklist::{
     load_whitelist_from_file, write_dual_stack_hosts, BlocklistCompiler,
 };
 use homeshield_core::config::HomeShieldConfig;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 use std::sync::Arc;
+use std::thread;
+use std::time::Duration;
 
 /// Threshold below which router clock is considered unsynchronized (pre-NTP boot).
 pub const MIN_VALID_NTP_EPOCH: u64 = 1_700_000_000;
@@ -43,6 +46,139 @@ impl EngineStatus {
     }
 }
 
+pub struct LockGuard {
+    lock_dir: PathBuf,
+    pid: u32,
+}
+
+impl LockGuard {
+    pub fn acquire(paused_file: &Path) -> io::Result<Self> {
+        let lock_dir = paused_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
+            .join("homeshield.lock");
+        ensure_parent_dir(&lock_dir)?;
+        let self_pid = std::process::id();
+        const MAX_WAIT_ATTEMPTS: usize = 120;
+        const MAX_STALE_REMOVALS: usize = 16;
+        let mut wait_attempts = 0usize;
+        let mut stale_removals = 0usize;
+
+        loop {
+            match fs::create_dir(&lock_dir) {
+                Ok(()) => {
+                    let pid_file = lock_dir.join("pid");
+                    let write_res = create_exclusive_temp_file(&pid_file)
+                        .and_then(|mut f| writeln!(f, "{self_pid}"));
+                    if let Err(err) = write_res {
+                        let _ = fs::remove_file(&pid_file);
+                        let _ = fs::remove_dir(&lock_dir);
+                        return Err(err);
+                    }
+                    return Ok(Self {
+                        lock_dir,
+                        pid: self_pid,
+                    });
+                }
+                Err(err) if err.kind() == io::ErrorKind::AlreadyExists => {
+                    let pid_file = lock_dir.join("pid");
+                    if let Some(holder_pid) =
+                        read_u64_file(&pid_file).and_then(|v| u32::try_from(v).ok())
+                    {
+                        if holder_pid == self_pid {
+                            return Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                format!(
+                                    "lock {} already held by current PID {self_pid}",
+                                    lock_dir.display()
+                                ),
+                            ));
+                        }
+                        if !is_process_alive(holder_pid) {
+                            if stale_removals < MAX_STALE_REMOVALS {
+                                stale_removals += 1;
+                                let _ = fs::remove_dir_all(&lock_dir);
+                                continue;
+                            }
+                            return Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                format!("failed to recover stale lock {}", lock_dir.display()),
+                            ));
+                        }
+                        if wait_attempts >= MAX_WAIT_ATTEMPTS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                format!(
+                                    "lock {} held by active PID {holder_pid}",
+                                    lock_dir.display()
+                                ),
+                            ));
+                        }
+                    } else {
+                        let stale_by_age = fs::metadata(&lock_dir)
+                            .and_then(|m| m.modified())
+                            .ok()
+                            .and_then(|t| t.elapsed().ok())
+                            .map(|age| age >= Duration::from_secs(2))
+                            .unwrap_or(false);
+                        if stale_by_age {
+                            if stale_removals < MAX_STALE_REMOVALS {
+                                stale_removals += 1;
+                                let _ = fs::remove_dir_all(&lock_dir);
+                                continue;
+                            }
+                            return Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                format!("failed to recover stale lock {}", lock_dir.display()),
+                            ));
+                        }
+                        if wait_attempts >= MAX_WAIT_ATTEMPTS {
+                            return Err(io::Error::new(
+                                io::ErrorKind::WouldBlock,
+                                format!("lock {} held without PID file", lock_dir.display()),
+                            ));
+                        }
+                    }
+                    wait_attempts += 1;
+                    thread::sleep(Duration::from_millis(250));
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let pid_file = self.lock_dir.join("pid");
+        let holder = read_u64_file(&pid_file).and_then(|v| u32::try_from(v).ok());
+        if holder == Some(self.pid) {
+            let _ = fs::remove_file(&pid_file);
+            let _ = fs::remove_dir(&self.lock_dir);
+        }
+    }
+}
+
+fn is_process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    if pid == std::process::id() {
+        return true;
+    }
+    if Path::new("/proc").is_dir() {
+        return Path::new(&format!("/proc/{pid}")).exists();
+    }
+    Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false)
+}
+
 pub struct AdblockEngine<S: SystemOps> {
     pub config: HomeShieldConfig,
     pub sys: S,
@@ -51,6 +187,14 @@ pub struct AdblockEngine<S: SystemOps> {
 impl<S: SystemOps> AdblockEngine<S> {
     pub fn new(config: HomeShieldConfig, sys: S) -> Self {
         Self { config, sys }
+    }
+
+    fn acquire_lock(&self) -> io::Result<LockGuard> {
+        LockGuard::acquire(&self.config.paused_file)
+    }
+
+    fn ram_check_epoch_path(&self) -> PathBuf {
+        sibling_temp_path(&self.config.ram_hosts_file, "last_check_epoch")
     }
 
     pub fn ensure_base_hosts(&self) -> io::Result<()> {
@@ -117,9 +261,13 @@ impl<S: SystemOps> AdblockEngine<S> {
         let tmp_hosts = sibling_pid_temp_path(&self.config.system_hosts_file, "new");
         ensure_parent_dir(&tmp_hosts)?;
 
-        let write_dual_to = |source: &Path, dest: &Path| -> io::Result<()> {
+        let write_dual_to = |source: &Path, dest: &Path, exclusive_new: bool| -> io::Result<()> {
             let src_file = File::open(source)?;
-            let dest_file = File::create(dest)?;
+            let dest_file = if exclusive_new {
+                create_exclusive_temp_file(dest)?
+            } else {
+                File::create(dest)?
+            };
             write_dual_stack_hosts(
                 &base_content,
                 BufReader::with_capacity(128 * 1024, src_file),
@@ -128,7 +276,7 @@ impl<S: SystemOps> AdblockEngine<S> {
             Ok(())
         };
 
-        match write_dual_to(&src, &tmp_hosts) {
+        match write_dual_to(&src, &tmp_hosts, true) {
             Ok(()) => {
                 if let Err(err) = fs::rename(&tmp_hosts, &self.config.system_hosts_file) {
                     let _ = fs::remove_file(&tmp_hosts);
@@ -149,7 +297,13 @@ impl<S: SystemOps> AdblockEngine<S> {
                 }
                 // 3. Stream directly into system_hosts_file in-place (dnsmasq reloads on SIGHUP below).
                 ensure_parent_dir(&self.config.system_hosts_file)?;
-                write_dual_to(&src, &self.config.system_hosts_file)?;
+                if let Err(direct_err) = write_dual_to(&src, &self.config.system_hosts_file, false)
+                {
+                    if let Ok(base) = fs::read(&self.config.base_hosts_file) {
+                        let _ = fs::write(&self.config.system_hosts_file, &base);
+                    }
+                    return Err(direct_err);
+                }
             }
             Err(err) => {
                 let _ = fs::remove_file(&tmp_hosts);
@@ -162,11 +316,26 @@ impl<S: SystemOps> AdblockEngine<S> {
     }
 
     pub fn do_update(&self) -> io::Result<bool> {
+        let _lock = self.acquire_lock()?;
+        self.do_update_inner()
+    }
+
+    fn do_update_inner(&self) -> io::Result<bool> {
         self.ensure_base_hosts()?;
         // Flyweight Pattern: share immutable whitelist via Arc for zero-clone fallback rebuilds.
         let whitelist = Arc::new(load_whitelist_from_file(&self.config.whitelist_file)?);
 
         let had_ram_before = is_nonempty_file(&self.config.ram_hosts_file);
+        // On low-tmpfs routers, reclaim any large redundant RAM copy before staging a fresh download
+        // whenever Flash backup_file already exists intact.
+        const LOW_TMPFS_RECLAIM_THRESHOLD_BYTES: u64 = 1_048_576;
+        if self.config.ram_hosts_file != self.config.backup_file
+            && is_nonempty_file(&self.config.backup_file)
+            && file_len(&self.config.ram_hosts_file) >= LOW_TMPFS_RECLAIM_THRESHOLD_BYTES
+        {
+            let _ = fs::remove_file(&self.config.ram_hosts_file);
+        }
+
         let tmp_ram = sibling_pid_temp_path(&self.config.ram_hosts_file, "tmp");
         ensure_parent_dir(&tmp_ram)?;
 
@@ -175,12 +344,13 @@ impl<S: SystemOps> AdblockEngine<S> {
         let mut domain_count: Option<usize> = None;
         if let Some(ref cdn_url) = self.config.primary_cdn_url {
             let try_stream = |path: &Path| {
-                self.sys.stream_url_to_file(
+                self.sys.stream_url_to_file_with_tls(
                     cdn_url,
                     path,
                     &whitelist,
                     self.config.block_canary_doh,
                     self.config.block_apple_private_relay,
+                    &self.config.tls_verify,
                 )
             };
             let stream_res = match try_stream(&tmp_ram) {
@@ -219,7 +389,11 @@ impl<S: SystemOps> AdblockEngine<S> {
                 let mut compiler =
                     BlocklistCompiler::with_shared_whitelist(Arc::clone(&whitelist), capacity_hint);
                 for url in &self.config.blocklist_urls {
-                    if let Err(err) = self.sys.fetch_url_lines(url, &mut compiler) {
+                    if let Err(err) = self.sys.fetch_url_lines_with_tls(
+                        url,
+                        &mut compiler,
+                        &self.config.tls_verify,
+                    ) {
                         eprintln!("[warn] Failed to fetch {url}: {err}");
                     }
                 }
@@ -235,7 +409,7 @@ impl<S: SystemOps> AdblockEngine<S> {
                 );
 
                 let write_tmp_ram = |path: &Path| -> io::Result<()> {
-                    let f = File::create(path)?;
+                    let f = create_exclusive_temp_file(path)?;
                     if let Err(err) = compiler.write_hosts(f) {
                         let _ = fs::remove_file(path);
                         return Err(err);
@@ -254,19 +428,52 @@ impl<S: SystemOps> AdblockEngine<S> {
             }
         };
 
-        // Zero-wear Flash delta check: only copy 8MB+ payload to MTD Flash if content actually changed.
+        // Zero-wear Flash delta check: only persist 8MB+ payload to MTD Flash if content actually changed.
         let new_sig = file_len_and_fnv1a(&tmp_ram)?;
         let flash_sig = file_len_and_fnv1a(&self.config.backup_file).ok();
         let flash_changed = flash_sig != Some(new_sig);
 
         fs::rename(&tmp_ram, &self.config.ram_hosts_file)?;
 
+        let mut backup_ok = !flash_changed;
         if flash_changed {
-            if let Some(parent) = self.config.backup_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            if let Err(err) = fs::copy(&self.config.ram_hosts_file, &self.config.backup_file) {
-                eprintln!("[warn] Failed to persist backup_file to Flash: {err}");
+            if let Err(err) = ensure_parent_dir(&self.config.backup_file) {
+                eprintln!("[warn] Failed to prepare backup_file directory on Flash: {err}");
+            } else {
+                let tmp_backup = sibling_pid_temp_path(&self.config.backup_file, "new");
+                match copy_to_new_file(&self.config.ram_hosts_file, &tmp_backup) {
+                    Ok(()) => {
+                        if let Err(err) = fs::rename(&tmp_backup, &self.config.backup_file) {
+                            let _ = fs::remove_file(&tmp_backup);
+                            eprintln!("[warn] Failed to rename backup_file on Flash: {err}");
+                        } else {
+                            backup_ok = true;
+                        }
+                    }
+                    Err(err) => {
+                        let _ = fs::remove_file(&tmp_backup);
+                        if is_no_space(&err) {
+                            eprintln!(
+                                "[warn] Low Flash space staging backup_file ({err}); attempting direct copy"
+                            );
+                            match fs::copy(&self.config.ram_hosts_file, &self.config.backup_file) {
+                                Ok(_) => {
+                                    backup_ok = true;
+                                }
+                                Err(direct_err) => {
+                                    if is_no_space(&direct_err) {
+                                        let _ = fs::remove_file(&self.config.backup_file);
+                                    }
+                                    eprintln!(
+                                        "[warn] Failed to persist backup_file to Flash: {direct_err}"
+                                    );
+                                }
+                            }
+                        } else {
+                            eprintln!("[warn] Failed to stage backup_file on Flash: {err}");
+                        }
+                    }
+                }
             }
         }
 
@@ -292,10 +499,13 @@ impl<S: SystemOps> AdblockEngine<S> {
             self.apply_hosts()?;
         }
 
-        // On embedded routers with large blocklists (>= 4 MB), reclaim the redundant RAM copy
+        // On embedded routers with large blocklists (>= 1 MiB), reclaim the redundant RAM copy
         // once Flash backup and live system_hosts_file are both confirmed up to date.
-        const LARGE_PAYLOAD_RAM_RECLAIM_BYTES: u64 = 4 * 1024 * 1024;
-        if backup_len == new_sig.0
+        const LARGE_PAYLOAD_RAM_RECLAIM_BYTES: u64 = 1_048_576;
+        if backup_ok
+            && is_nonempty_file(&self.config.backup_file)
+            && self.config.ram_hosts_file != self.config.backup_file
+            && backup_len == new_sig.0
             && (new_sig.0 >= LARGE_PAYLOAD_RAM_RECLAIM_BYTES || (!had_ram_before && !flash_changed))
             && !self.config.paused_file.exists()
             && file_len(&self.config.system_hosts_file) >= min_applied_len
@@ -304,13 +514,26 @@ impl<S: SystemOps> AdblockEngine<S> {
         }
 
         let now = self.sys.now_epoch();
-        let ts = self.sys.format_timestamp(now);
-        let _ = write_atomic(&self.config.last_update_file, format!("{ts}\n").as_bytes());
-        let _ = write_atomic(&self.config.last_epoch_file, format!("{now}\n").as_bytes());
+        let _ = write_atomic(&self.ram_check_epoch_path(), format!("{now}\n").as_bytes());
+
+        if backup_ok
+            && (flash_changed
+                || !is_nonempty_file(&self.config.last_update_file)
+                || !is_nonempty_file(&self.config.last_epoch_file))
+        {
+            let ts = self.sys.format_timestamp(now);
+            let _ = write_atomic(&self.config.last_update_file, format!("{ts}\n").as_bytes());
+            let _ = write_atomic(&self.config.last_epoch_file, format!("{now}\n").as_bytes());
+        }
         Ok(true)
     }
 
     pub fn do_check(&self) -> io::Result<bool> {
+        let _lock = self.acquire_lock()?;
+        self.do_check_inner()
+    }
+
+    fn do_check_inner(&self) -> io::Result<bool> {
         if self.config.paused_file.exists() {
             return Ok(true);
         }
@@ -335,13 +558,27 @@ impl<S: SystemOps> AdblockEngine<S> {
             return Ok(true);
         }
 
-        let last_epoch = read_u64_file(&self.config.last_epoch_file).unwrap_or(0);
-        let elapsed = now.saturating_sub(last_epoch);
+        let flash_last_epoch = read_u64_file(&self.config.last_epoch_file).unwrap_or(0);
+        let ram_last_check_epoch = read_u64_file(&self.ram_check_epoch_path()).unwrap_or(0);
+        let effective_last_epoch = flash_last_epoch.max(ram_last_check_epoch);
+        let elapsed = now.saturating_sub(effective_last_epoch);
 
-        if (last_epoch == 0 || elapsed >= self.config.update_interval_seconds)
+        if (effective_last_epoch == 0 || elapsed >= self.config.update_interval_seconds)
             && self.sys.check_connectivity()
         {
-            return self.do_update();
+            match self.do_update_inner() {
+                Ok(true) => return Ok(true),
+                Ok(false) => {
+                    eprintln!(
+                        "[warn] Scheduled update failed validation; checking Flash backup restore"
+                    );
+                }
+                Err(err) => {
+                    eprintln!(
+                        "[warn] Scheduled update error ({err}); checking Flash backup restore"
+                    );
+                }
+            }
         }
 
         if needs_flash_restore {
@@ -358,12 +595,22 @@ impl<S: SystemOps> AdblockEngine<S> {
     }
 
     pub fn do_start(&self) -> io::Result<bool> {
+        let _lock = self.acquire_lock()?;
+        self.do_start_inner(false)
+    }
+
+    pub fn do_restart(&self) -> io::Result<bool> {
+        let _lock = self.acquire_lock()?;
+        self.do_start_inner(true)
+    }
+
+    fn do_start_inner(&self, force_reload: bool) -> io::Result<bool> {
         let was_paused = self.config.paused_file.exists();
         if was_paused {
             let _ = fs::remove_file(&self.config.paused_file);
         }
-        // Fast idempotent check: if not resuming from pause and system_hosts_file already has
-        // the active blocklist applied, avoid redundant 15+ MB Flash/tmpfs rewrites.
+        // Fast idempotent check: if not resuming from pause and not force-reloading, and
+        // system_hosts_file already has the active blocklist applied, avoid redundant rewrites.
         let active_src = if is_nonempty_file(&self.config.ram_hosts_file) {
             Some(&self.config.ram_hosts_file)
         } else if is_nonempty_file(&self.config.backup_file) {
@@ -371,7 +618,7 @@ impl<S: SystemOps> AdblockEngine<S> {
         } else {
             None
         };
-        if !was_paused {
+        if !force_reload && !was_paused {
             if let Some(src) = active_src {
                 let min_applied_len = min_applied_hosts_len(&self.config.base_hosts_file, src);
                 if file_len(&self.config.system_hosts_file) >= min_applied_len {
@@ -380,12 +627,26 @@ impl<S: SystemOps> AdblockEngine<S> {
             }
         }
         if active_src.is_none() {
-            let _ = self.do_update()?;
+            let _ = self.do_update_inner()?;
         }
-        self.apply_hosts()
+        let applied = self.apply_hosts()?;
+        const LOW_TMPFS_RECLAIM_THRESHOLD_BYTES: u64 = 1_048_576;
+        if applied
+            && self.config.ram_hosts_file != self.config.backup_file
+            && is_nonempty_file(&self.config.backup_file)
+            && file_len(&self.config.ram_hosts_file) >= LOW_TMPFS_RECLAIM_THRESHOLD_BYTES
+        {
+            let _ = fs::remove_file(&self.config.ram_hosts_file);
+        }
+        Ok(applied)
     }
 
     pub fn do_stop(&self) -> io::Result<()> {
+        let _lock = self.acquire_lock()?;
+        self.do_stop_inner()
+    }
+
+    fn do_stop_inner(&self) -> io::Result<()> {
         write_atomic(&self.config.paused_file, b"\n")?;
         self.ensure_base_hosts()?;
         let base = fs::read(&self.config.base_hosts_file)?;
@@ -396,10 +657,13 @@ impl<S: SystemOps> AdblockEngine<S> {
 
     /// Atomically flip between PAUSED and ACTIVE protection states.
     pub fn do_toggle(&self) -> io::Result<EngineStatus> {
-        if self.config.paused_file.exists() {
-            let _ = self.do_start()?;
-        } else {
-            self.do_stop()?;
+        {
+            let _lock = self.acquire_lock()?;
+            if self.config.paused_file.exists() {
+                let _ = self.do_start_inner(false)?;
+            } else {
+                self.do_stop_inner()?;
+            }
         }
         self.do_status()
     }
@@ -433,7 +697,9 @@ impl<S: SystemOps> AdblockEngine<S> {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "NEVER".to_string());
 
-        let last_ep = read_u64_file(&self.config.last_epoch_file).unwrap_or(0);
+        let flash_last_ep = read_u64_file(&self.config.last_epoch_file).unwrap_or(0);
+        let ram_last_ep = read_u64_file(&self.ram_check_epoch_path()).unwrap_or(0);
+        let last_ep = flash_last_ep.max(ram_last_ep);
         let now_ep = self.sys.now_epoch();
         let next_update = if last_ep > 0 && now_ep >= last_ep {
             let diff = now_ep - last_ep;
@@ -527,11 +793,23 @@ fn is_no_space(err: &io::Error) -> bool {
     err.raw_os_error() == Some(28)
 }
 
+fn create_exclusive_temp_file(path: &Path) -> io::Result<File> {
+    let _ = fs::remove_file(path);
+    OpenOptions::new().write(true).create_new(true).open(path)
+}
+
+fn copy_to_new_file(src: &Path, dst: &Path) -> io::Result<()> {
+    let mut src_file = File::open(src)?;
+    let mut dst_file = create_exclusive_temp_file(dst)?;
+    io::copy(&mut src_file, &mut dst_file)?;
+    dst_file.flush()
+}
+
 pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     ensure_parent_dir(path)?;
     let tmp = sibling_pid_temp_path(path, "tmp");
     let write_res = (|| -> io::Result<()> {
-        let mut f = File::create(&tmp)?;
+        let mut f = create_exclusive_temp_file(&tmp)?;
         f.write_all(data)?;
         f.flush()
     })();

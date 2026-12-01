@@ -89,9 +89,13 @@ flowchart LR
 | `PRIMARY_CDN_URL` | GitHub Pages URL | Tier 0 pre-compiled hosts.txt (fastest path) |
 | `BLOCKLIST_URLS` | 29 raw GitHub URLs | Fallback multi-source feeds (Ad/Scam/Thai-SEA/IoT/PC Telemetry) |
 | `UPDATE_INTERVAL_SECONDS` | `86400` (24h) | Autonomous sync cadence |
-| `BLOCK_DOT` | `1` | Block DNS-over-TLS (port 853) |
+| `BLOCK_DOT` | `1` | Block DNS-over-TLS (`TCP/853`) & DNS-over-QUIC (`UDP/853`) |
 | `BLOCK_CANARY_DOH` | `1` | Block Firefox DoH bypass domain |
 | `BLOCK_APPLE_PRIVATE_RELAY` | `1` | Block Apple iCloud Private Relay |
+| `LAN_BRIDGE_IFACE` | `"br0"` | LAN bridge interface for `iptables` / `ip6tables` rules |
+| `TLS_VERIFY` | `"auto"` | TLS verification mode for `curl` (`"auto"`, `"1"` strict, `"0"` insecure) |
+| `ENABLE_TTY_DISPLAY_HOOK` | `0` | Opt-in `/dev/ttyACM0` display power hook (`0` disabled by default) |
+| `ENABLE_LEGACY_SUBNET_BRIDGE` | `0` | Opt-in legacy `192.168.168.0/24` bridge & NAT rules (`0` disabled) |
 
 ---
 
@@ -137,19 +141,36 @@ flowchart LR
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| [`homeshield.py`](../homeshield.py) | 451 | Main CLI: deploy, update, status, toggle, uninstall |
+| [`homeshield.py`](../homeshield.py) | 880 | Main CLI: deploy, update, status, toggle, start, stop, check, whitelist, uninstall, unlock-config |
 | [`core/__init__.py`](../core/__init__.py) | — | Package init |
 | [`core/factory_mode.py`](../core/factory_mode.py) | — | ZTE factory mode credential negotiation |
 | [`core/telnet_client.py`](../core/telnet_client.py) | — | Telnet session management |
 | [`core/tv_manager.py`](../core/tv_manager.py) | — | CleanYourTV: ADB-based Android TV debloat |
 | [`core/zte_crypto.py`](../core/zte_crypto.py) | — | ZTE router crypto utilities |
 
+### Rust Management CLI (`rust/crates/cli`)
+
+Native Rust management CLI (`homeshield-cli`) providing workstation parity for `compile`, `deploy`, `update`, `start`/`resume`, `stop`/`pause`, `check`, `status`, `toggle`, `whitelist list|add|remove`, `uninstall`, and `tv`/`device`.
+
+| File | Purpose |
+|------|---------|
+| [`rust/crates/cli/src/main.rs`](../rust/crates/cli/src/main.rs) | CLI argument parsing (`clap`), router IP validation, subcommand dispatch |
+| [`rust/crates/cli/src/server.rs`](../rust/crates/cli/src/server.rs) | Single-use, peer-IP-restricted ephemeral HTTP staging server |
+| [`rust/crates/cli/src/commands/mod.rs`](../rust/crates/cli/src/commands/mod.rs) | Command module exports |
+| [`rust/crates/cli/src/commands/compile.rs`](../rust/crates/cli/src/commands/compile.rs) | Tier 0 blocklist compiler command (`compile`) |
+| [`rust/crates/cli/src/commands/deploy.rs`](../rust/crates/cli/src/commands/deploy.rs) | RAM canary staging, SHA-256 verification, Flash promotion & shell fallback |
+| [`rust/crates/cli/src/commands/router.rs`](../rust/crates/cli/src/commands/router.rs) | Router operations (`start`/`stop`/`check`/`status`/`toggle`/`update`/`whitelist`/`uninstall`) |
+| [`rust/crates/cli/src/commands/tv.rs`](../rust/crates/cli/src/commands/tv.rs) | Universal device & Smart TV ADB companion (`discover`/`analyze`/`clean`/`restore`) |
+| [`rust/crates/cli/src/telnet/mod.rs`](../rust/crates/cli/src/telnet/mod.rs) | Telnet module exports |
+| [`rust/crates/cli/src/telnet/client.rs`](../rust/crates/cli/src/telnet/client.rs) | Async Telnet client & shell prompt handling |
+| [`rust/crates/cli/src/telnet/factory_mode.rs`](../rust/crates/cli/src/telnet/factory_mode.rs) | ZTE Factory Mode negotiation (`PON_2.0` / `--factory-user` / `--factory-pass`) |
+
 ### Shell Engine (Runs on Router)
 
 | File | Lines | Purpose |
 |------|-------|---------|
-| [`scripts/adblock.sh`](../scripts/adblock.sh) | 295 | Blocklist engine: download, parse, apply, toggle |
-| [`scripts/watchdog.sh`](../scripts/watchdog.sh) | 71 | Supervisor: self-healing loop + iptables anti-bypass rules |
+| [`scripts/adblock.sh`](../scripts/adblock.sh) | 553 | Blocklist engine: download, parse, apply, toggle |
+| [`scripts/watchdog.sh`](../scripts/watchdog.sh) | 168 | Supervisor: self-healing loop + iptables/ip6tables anti-bypass rules |
 
 ### Rust Daemon (Embedded ARMv7 Binary)
 
@@ -182,7 +203,8 @@ flowchart LR
 | [`tests/test_rust_daemon.py`](../tests/test_rust_daemon.py) | Rust daemon binary health check |
 | [`tests/test_tier0_and_canary.py`](../tests/test_tier0_and_canary.py) | Tier 0 CDN + canary domain logic |
 | [`tests/test_tv_manager.py`](../tests/test_tv_manager.py) | CleanYourTV manager |
-| Rust unit tests (via `cargo test`) | Config parser, URL normalizer, blocklist parser, whitelist parity |
+| [`tests/test_firmware_compat.py`](../tests/test_firmware_compat.py) | ZTE F6107A `PON_2.0`/`PON_6.0`/`PON_7.0+`, `unlock-config` (`RemoteAccess=0`, `0600`), Factory Mode & Telnet compatibility |
+| Rust unit tests (via `cargo test`) | Config parser, URL normalizer, blocklist parser, whitelist parity, CLI subcommand & deploy/TV tests |
 
 ---
 

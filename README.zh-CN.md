@@ -18,7 +18,7 @@
   <b>全网拦截电信诈骗、虚假贷款诱导下载、恶意广告劫持、网络赌博陷阱及智能电视/IoT隐私回传 —— 直接运行在光猫与宽带路由器中，无需额外购置硬件。</b>
 </p>
 
-[为什么选择 HomeShield？](#-现代网络犯罪危机为什么浏览器插件无法防范) • [四大核心防护支柱](#-4-大核心安全支柱) • [对比方案](#-全面对比-homeshield-vs-其他方案) • [实测效果 (97%)](#-实测效果前后对比-97-拦截率) • [系统架构](#-系统架构) • [快速开始](#-快速开始) • [规则来源与更新机制](#-威胁情报源与自动更新机制) • [应急回滚手册](docs/PLAYBOOK.md) • [文档索引 (Appendix)](docs/APPENDIX.md)
+[为什么选择 HomeShield？](#-现代网络犯罪危机为什么浏览器插件无法防范) • [四大核心防护支柱](#-4-大核心安全支柱) • [对比方案](#-全面对比homeshield-vs-其他方案) • [实测效果 (97%)](#-实测效果前后对比-97-拦截率) • [系统架构](#-系统架构) • [快速开始](#-快速开始) • [规则来源与更新机制](#-威胁情报源与自动更新机制) • [应急回滚手册](docs/PLAYBOOK.md) • [文档索引 (Appendix)](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>语言 / Languages:</b> <a href="README.md">English</a> | <a href="README.th.md">ภาษาไทย</a> | 简体中文 (Chinese) | <a href="README.ar.md">العربية</a> | <a href="README.es.md">Spanish</a> | <a href="README.vi.md">Tiếng Việt</a> | <a href="README.ja.md">日本語</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt.md">Português</a> | <a href="README.nl.md">Nederlands</a> | <a href="README.de.md">Deutsch</a> | <a href="README.uk.md">Українська</a> | <a href="README.uz.md">Oʻzbekcha</a> | <a href="README.fr.md">Français</a> | <a href="README.el.md">Ελληνικά</a> | <a href="README.he.md">עברית</a>
@@ -190,7 +190,7 @@ graph TD
 
         subgraph IPTables["🔒 iptables & ip6tables 防绕过规则"]
             IP4["IPv4: NAT 重定向\nUDP/TCP 53 → 本地 dnsmasq"]
-            IP6["IPv6: 转发拒绝\n53 / 853 端口 (封堵 DoT/DoH)"]
+            IP6["IPv6: 转发拒绝\n53 端口 & TCP/UDP 853 (Anti-DoT/DoQ)"]
         end
 
         subgraph Dnsmasq["🛡️ dnsmasq 双栈 DNS 沉洞"]
@@ -270,7 +270,7 @@ graph TD
     subgraph L3_Manual["🚨 Level 3: Manual Emergency (Telnet)"]
         M1["1. killall homeshield-daemon\n    watchdog.sh adblock.sh"]
         M2["2. iptables/ip6tables -D\n    flush all DNS redirect rules"]
-        M3["3. echo '127.0.0.1 localhost'\n    > /var/tmp/hosts\n    killall -HUP dnsmasq"]
+        M3["3. Restore /var/tmp/hosts.base\n    (fallback: 127.0.0.1 localhost)\n    killall -HUP dnsmasq"]
         M4["4. rm -rf /userconfig/homeshield-*\n    /userconfig/adblock.*\n    /userconfig/watchdog.sh\n    /userconfig/whitelist.txt"]
     end
 
@@ -359,7 +359,7 @@ sequenceDiagram
     participant TV as Smart TV / Device
 
     User->>CLI: python3 homeshield.py toggle --ip 192.168.1.1
-    CLI->>Router: Atomic swap /var/tmp/hosts → empty
+    CLI->>Router: Atomic swap /var/tmp/hosts ← /var/tmp/hosts.base
     CLI->>Router: SIGHUP dnsmasq
     Router-->>User: PAUSED (< 100 ms)
 
@@ -448,16 +448,24 @@ ROUTER_AUTONOMY: FULLY_AUTONOMOUS (Rust Daemon PID 17660)
 cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- toggle --ip 192.168.1.1
 ```
 
-### 5. 白名单管理
+### 5. 白名单管理与启停控制 (`whitelist` / `start` / `stop` / `check`)
 ```bash
-# 查看当前生效的白名单
-python3 homeshield.py whitelist --whitelist-action list
+# 查看当前生效的白名单 (Rust CLI / Python CLI)
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist list --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action list
 
 # 添加放行域名
-python3 homeshield.py whitelist --whitelist-action add --domain custom-domain.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist add custom-domain.com --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action add --domain custom-domain.com
 
 # 移除放行域名
-python3 homeshield.py whitelist --whitelist-action remove --domain custom-domain.com
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- whitelist remove custom-domain.com --ip 192.168.1.1
+# python3 homeshield.py whitelist --whitelist-action remove --domain custom-domain.com
+
+# 通过 Rust CLI 执行启停与健康检查
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- stop --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- start --ip 192.168.1.1
+cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- check --ip 192.168.1.1
 ```
 
 ### 6. 全设备与智能电视遥测清理 (`device` / `tv`)
