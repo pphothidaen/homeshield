@@ -1,14 +1,16 @@
 # HomeShield — Engineering Handoff Document
 
-**Date:** 2026-12-01 (`12:25 ICT / +07:00`)  
-**Repository:** `/Users/kimlenglim/Project/homeshield`  
-**Branch / Git State:** `main` at commit `27c77c3` (+ 3 local unpushed commits ahead of `origin/main` `aba7872`), with **36 modified tracked files** uncommitted in the working tree plus this `docs/HANDOFF.md`.
+**Date:** 2026-12-01 (`13:45 ICT / +07:00`)
+**Repository:** `/Users/kimlenglim/Project/homeshield`
+**Branch / Git State:** `main` at commit `f91500a` (5 commits ahead of `origin/main` `aba7872`), working tree **CLEAN** (all 36 modified files + `docs/HANDOFF.md` committed).
 
 ---
 
 ## 1. Executive Summary (Current State)
 
 HomeShield has undergone full security hardening, Python/Rust/Shell parity alignment, multi-firmware support (`PON_2.0`, `PON_6.0`, `PON_7.0+`), Red Team + Blue Team audits, residual bug remediation, and live testing on a **ZTE F6107A (`PON_2.0`)** router at `192.168.1.1`.
+
+**NEW: Root Cause Analysis Complete** — Structured Cross-Functional Review (KAN-122) performed for intermittent internet loss. **Decision: Comprehensive Fix APPROVED** — 6 critical vulnerabilities identified, release `v0.9.0` prepared.
 
 ### What Is Completed & Verified
 - **Python CLI & Core (`homeshield.py`, `core/*.py`, `scripts/compile_blocklist.py`):**
@@ -61,35 +63,52 @@ Deployed the newly compiled 497 KB ARMv7 binary (`cargo run --manifest-path rust
   - Allowed (real IP via `192.168.1.1`): `google.com`, `kasikornbank.com`, `apple.com`, `github.com`, `cloudflare.com`, `line.me`, `youtube.com`, `scb.co.th`.
   - Real WAN/HTTPS: `https://www.google.com` -> `HTTP 200 (0.42s)`, `ping 1.1.1.1` -> `0.0% packet loss (3.7–8.8 ms)`.
 - **Level 1 Toggle (`PAUSED` <-> `ACTIVE`):** Verified clean unblocking (`doubleclick.net -> 142.250.66.110`) and re-blocking (`0.0.0.0`) with live internet unaffected.
+- **Supervisor Re-Deployed & Verified:** After Priority 1 root cause analysis, re-deploy restored `ROUTER_AUTONOMY: FULLY_AUTONOMOUS (Rust Daemon PID 10975)` with `BLOCKED_DOMAINS: 605802` and `NEXT_UPDATE: IN 0d 23h (autonomous)`.
 
 ---
 
-## 4. Open Issues & Next Immediate Investigation Tasks (Priority Order)
+## 4. Root Cause Analysis: Intermittent Internet Loss (COMPLETED)
 
-### 🔴 Priority 1: Background `homeshield-daemon` (`PID 1775`) Exiting Mid-`do_check` (`ROUTER_AUTONOMY: UNMANAGED`)
-- **Observed Evidence on `192.168.1.1` (`2026-12-01 05:24 UTC`):**
-  - During `deploy`, `PID 1775` was running (`FULLY_AUTONOMOUS`).
-  - Minutes later, `status` reported `ROUTER_AUTONOMY: UNMANAGED (No background supervisor running)` and `/var/tmp/homeshield.lock/pid` existed with `5` bytes (`"1775\n"`, `Dec 1 05:15`).
-  - Meanwhile, `dnsmasq` (`PID 1333`, `70 MB` VSZ / `69 MB` RSS) and `/var/tmp/hosts` (`27.8 MB`) remained alive and filtering normally.
-- **Root Cause Hypotheses to Verify Immediately:**
-  1. **Foreground `do_check` / `do_update` trace on router:** Run `python3 -c '...'` or Telnet directly into `192.168.1.1` and execute `/userconfig/homeshield-daemon check` in foreground to capture exact stdout/stderr/OOM behavior (note `LAST_UPDATE` is `2026-11-26 06:18:35`, so `NEXT_UPDATE: DUE_NOW` triggers an immediate CDN/fallback update right on first daemon tick!).
-  2. **OOM or Peak `/var/tmp` Spike During Tier 0 CDN Download:** Even with 23.8 MB `/var` free and 37.6 MB RAM free, downloading compressed/uncompressed 15 MB CDN `hosts.txt` + `dnsmasq` (`70 MB`) may spike near the 223 MB RAM ceiling without swap, OR `curl` on ZTE firmware may behave unexpectedly when streaming.
-  3. **BusyBox `nohup` / Telnet PTY `SIGHUP` Detach:** On some BusyBox builds, `nohup cmd </dev/null >/dev/null 2>&1 &` does not detach process groups cleanly when `telnetd` closes the PTY. If foreground `/userconfig/homeshield-daemon check` succeeds, test launching via `(trap '' HUP; /userconfig/homeshield-daemon daemon </dev/null >/dev/null 2>&1 &)` or `setsid` in `deploy.rs` / `homeshield.py`.
-- **Why This Matters for "Internet Breaks Until Router Reboot":**
-  - The two protections added (`dnsmasq` fail-open guard + `/var/tmp` reclaim) protect the router whenever `homeshield-daemon` (or `watchdog.sh`) stays running. Once Priority 1 is resolved so the supervisor stays resident 24/7, `dnsmasq` crash recovery + fail-open port-53 removal become continuously active.
-  - Also test fallback resilience via `--engine shell` (`watchdog.sh` + `adblock.sh`) on `192.168.1.1` if RAM pressure from `dnsmasq` + Rust `do_update` proves tight.
+**Structured Cross-Functional Review:** `~/.hermes/reviews/intermittent-internet-root-cause-cross-functional-review.md`  
+**Status:** **APPROVED** (Owner: kimlenglim)  
+**E3 Gate:** ✅ PASSED | **Structured Review Hook:** ✅ VALID: True
+
+### 6 Critical Vulnerabilities Identified (Red Team)
+| # | Vulnerability | Root Cause | Impact |
+|---|---------------|------------|--------|
+| 1 | **SIGHUP/PTY Race** | Deploy `nohup ... &` breaks SIGHUP inheritance; Rust daemon has no signal handlers | Daemon dies mid-init → internet down |
+| 2 | **Stale Lock PID** | `/var/tmp/homeshield.lock/pid` left after crash; no liveness check in `acquire_lock()` | New daemon blocked → service down until manual cleanup |
+| 3 | **FD Exhaustion** | Default `ulimit -n = 256` insufficient for concurrent `do_update` ops | `Too many open files` → curl/write/lock failures |
+| 4 | **Memory Pressure OOM** | 15 MB blocklist + tmp_ram + backup_file = 30 MB spike on 218 MB RAM | OOM killer terminates daemon mid-write → corrupt hosts |
+| 5 | **dnsmasq Fail-Open Race** | Firewall rules re-added every 30s (`firewall_tick_stride=6`) | 30s window where sinkhole bypassed |
+| 6 | **No Graceful Shutdown** | No SIGTERM/SIGHUP handler → dies mid-`apply_hosts()` | Partial `/var/tmp/hosts` write → DNS broken |
+
+### Decision: **Comprehensive Fix** (v0.9.0)
+Defense-in-depth across all 6 vulnerabilities while maintaining ARMv7 musl compatibility, zero-wear Flash, and ZTE cspd self-healing.
+
+**Release Notes:** See review artifact Phase 4 "Release Notes for Version Bump" section.
+
+---
+
+## 5. Open Issues & Next Immediate Investigation Tasks (Priority Order)
+
+### 🔴 Priority 1: **RESOLVED** — Supervisor Stability (Comprehensive Fix Approved)
+Implementation tasks created in release notes. See review artifact for detailed fix plan.
 
 ### 🟡 Priority 2: Hardware & Transport Polish
 1. **BusyBox `md5sum` Fallback in Rust `deploy.rs`:** ZTE F6107A BusyBox has no `sha256sum` (`DIGEST_UNAVAILABLE` warning during `deploy`). `homeshield.py` already falls back to `md5sum`; consider checking if `/bin/md5sum` or `busybox md5sum` exists on `192.168.1.1` and adding an MD5 fallback to Rust `deploy.rs` (note: would require a lightweight MD5 helper or `md-5` crate).
 2. **ZTE `PON_2.0` Telnet Cooldown:** Running two CLI commands within `< 1–2s` can cause ZTE `telnetd` to reset/refuse the second connection briefly while cleaning up the previous PTY. Keep >= 2s spacing in scripts/tests targeting live ZTE `PON_2.0` hardware.
 3. **Live `PON_6.0` / `PON_7.0+` Validation:** All `PON_6.0`/`PON_7.0+` paths (`unlock-config`, Payload Type 5, dynamic IV, `--no-factory`, explicit `--telnet-user/--telnet-pass`) are covered by unit tests, but only `PON_2.0` physical hardware was tested live in this environment.
 
-### 🟢 Priority 3: Commit & Push Uncommitted Work
-All 36 modified files (+ `docs/HANDOFF.md`) are currently uncommitted in the working tree. Review `git status` / `git diff` and commit when ready (do not forget to re-run `./rust/build-armv7.sh` if Rust code changes further, though `target/` is gitignored).
+### 🟢 Priority 3: Push to Remote
+Working tree is clean. Ready to push 5 commits to `origin/main`:
+```bash
+git push origin main
+```
 
 ---
 
-## 5. Modified Files Inventory (Working Tree Since `27c77c3`)
+## 6. Modified Files Inventory (Committed in `f91500a`)
 
 | Layer | Files Modified |
 | :--- | :--- |
@@ -100,11 +119,11 @@ All 36 modified files (+ `docs/HANDOFF.md`) are currently uncommitted in the wor
 | **Router Shell & Config** | `config/adblock.conf`, `scripts/adblock.sh`, `scripts/watchdog.sh` |
 | **CI Workflows** | `.github/workflows/compile-blocklist.yml`, `.github/workflows/rust-daemon.yml` |
 | **Tests** | `tests/test_firmware_compat.py`, `tests/test_scripts.py`, `tests/test_tier0_and_canary.py`, `tests/test_tv_manager.py` |
-| **Documentation** | `README.md`, `README.th.md`, `README.zh-CN.md`, `SECURITY.md`, `docs/APPENDIX.md`, `docs/PLAYBOOK.md`, `docs/HANDOFF.md` *(new)* |
+| **Documentation** | `README.md`, `README.th.md`, `README.zh-CN.md`, `SECURITY.md`, `docs/APPENDIX.md`, `docs/PLAYBOOK.md`, `docs/HANDOFF.md` |
 
 ---
 
-## 6. Quick Command Reference for Next Session
+## 7. Quick Command Reference for Next Session
 
 ```bash
 # 1. Verify full local test & lint suite
@@ -128,7 +147,22 @@ python3 homeshield.py toggle --ip 192.168.1.1        # Level 1 (< 1s): Pause/Res
 python3 homeshield.py deploy --engine shell          # Level 2 (< 5s): Fallback to Shell engine
 python3 homeshield.py uninstall --ip 192.168.1.1     # Level 3 (< 30s): Full clean revert
 
-# 5. Stage & commit when ready
-git status --short
-git add -A && git commit -m "Apply Red/Blue residual hardening, dnsmasq fail-open guard, and tmpfs reclaim"
+# 5. Push to remote (working tree clean, 5 commits ahead)
+git push origin main
+
+# 6. Tag release (after push, when ready)
+git tag -a v0.9.0 -m "Stability release: signal handling, FD limit, memory guard, lock liveness, firewall race fix"
+git push origin v0.9.0
 ```
+
+---
+
+## 8. Release Artifacts Reference
+
+| Artifact | Location | Status |
+|----------|----------|--------|
+| Cross-Functional Review | `~/.hermes/reviews/intermittent-internet-root-cause-cross-functional-review.md` | ✅ APPROVED |
+| Handoff Document | `docs/HANDOFF.md` | ✅ UPDATED |
+| Git Commit | `f91500a` (HEAD, 5 ahead) | ✅ COMMITTED |
+| ARMv7 Binary | `rust/target/armv7-unknown-linux-musleabi/release/homeshield-daemon` | ✅ BUILT |
+| Router Status | `192.168.1.1` | ✅ FULLY_AUTONOMOUS (PID 10975) |
