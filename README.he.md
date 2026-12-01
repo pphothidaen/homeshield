@@ -7,7 +7,7 @@ For official support, please use the English version or contribute translations.
 </div>
 
 # 🛡️ HomeShield
-### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
+### מגן סייבר אוטונומי בקצה וגשר אנטי-הונאה לרשתות ביתיות
 
 [![Release](https://img.shields.io/badge/version-v1.2.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
@@ -19,7 +19,7 @@ For official support, please use the English version or contribute translations.
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
-  <b>Network-wide protection against financial scammers, fake loan APKs, malvertising, gambling traps, and Smart TV spyware — running directly inside standard broadband routers without extra hardware.</b>
+  <b>הגנה על כל הרשת מפני נוכלים פיננסיים, APK מזויפים של הלוואות, פרסום זדוני, מלכודות הימורים ותוכנות ריגול של Smart TV — פועל ישירות בתוך נתבי פס רחב סטנדרטיים ללא חומרה נוספת.</b>
 </p>
 
 [Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)

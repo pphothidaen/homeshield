@@ -6,7 +6,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 </div>
 
 # 🛡️ HomeShield
-### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
+### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
 [![Release](https://img.shields.io/badge/version-v1.2.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)

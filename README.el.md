@@ -6,7 +6,7 @@ Greek translation of HomeShield README (machine-translated).
 </div>
 
 # 🛡️ HomeShield
-### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
+### Αυτόνομο Cyber-Shield στην ακμή & Πύλη Αντι-Scam για οικιακά δίκτυα
 
 [![Release](https://img.shields.io/badge/version-v1.2.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
@@ -18,7 +18,7 @@ Greek translation of HomeShield README (machine-translated).
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
-  <b>Προστασία όλου του σπιτιού από οικονομικούς επε ambitions, ψευδείς APK δανείζομαι, κακόβουλη διαφήμιση, παγίδια τυχερών παιχνιδιών και επι்பολεία Smart TV — τρέχει άμεσα σε帯bredband ρούτερ χωρίς επιπλέον υλικό.</b>
+  <b>Πλήρης προστασία ολόκληρης της οικίας από χρηματοοικονομικούς απάτες, ψευδείς APK δανείων, κακόβουλη διαφήμιση, παγίδες τυχερών παιχνιδιών και λογισμικό κατασκοπεύσης Smart TV — τρέχει άμεσα σε τυπικούς ρούτερ εύρους ζώνης χωρίς επιπλέον υλικό.</b>
 </p>
 
 [Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
