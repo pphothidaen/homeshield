@@ -57,7 +57,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
-| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.2.0) | Maintainers, contributors |
+| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.2.1) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [PRIVACY.md](../PRIVACY.md) | Data handling and privacy guarantees | End users |
 | [SECURITY.md](../SECURITY.md) | Vulnerability disclosure process | Security researchers |
@@ -229,7 +229,7 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.2.0)
+## ✅ Recent Engineering Improvements (v1.2.1)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
@@ -240,4 +240,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-11-25 | HomeShield v1.2.0*
+*Updated: 2026-12-01 | HomeShield v1.2.1*

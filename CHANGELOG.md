@@ -2,6 +2,23 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.2.1 (2026-12-01)
+
+### Stability & Reliability Patch (Production Hardening)
+- **Signal Handling:** Added `signal-hook` crate for graceful SIGTERM/SIGHUP/SIGINT handling in Rust daemon — prevents mid-operation termination during `do_update`/`apply_hosts`
+- **PID File Liveness Check:** `acquire_lock()` now verifies PID liveness via `kill -0` before blocking; atomic write (`.tmp` + rename) prevents stale lock corruption
+- **File Descriptor Limit:** Daemon sets `RLIMIT_NOFILE=65536` at startup via `nix::sys::resource` — eliminates "Too many open files" during concurrent `do_update` operations
+- **Memory Pressure Guard:** Pre-flight `/proc/meminfo` `MemAvailable` check before large allocation in `do_update` — aborts if < 20 MB free, prevents OOM kill mid-write
+- **Firewall Race Reduction:** Reduced `firewall_tick_stride` from 6→2 (30s→10s) in Supervisor; event-driven dnsmasq detection for faster iptables rule restoration
+- **Resource Hygiene:** All file opens use `O_CLOEXEC`; watchdog.sh adds `trap 'wait' CHLD` to reap zombie children
+- **Observability:** Graceful shutdown logging, lock acquisition telemetry, memory pressure check results logged
+
+### Testing Verified
+- Unit tests: 67/67 Rust + 65/65 Python passed
+- ARMv7 cross-compile: 527 KB static binary produced
+- Router deploy: `ROUTER_AUTONOMY: FULLY_AUTONOMOUS` verified on ZTE F6107A (192.168.1.1)
+- DNS/HTTPS/Ping: All functional
+
 ## 1.2.0 (2026-11-25)
 
 ### Performance Fine-Tuning (Design Patterns) & Universal IoT Telemetry Shield

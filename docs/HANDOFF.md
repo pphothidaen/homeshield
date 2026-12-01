@@ -10,7 +10,7 @@
 
 HomeShield has undergone full security hardening, Python/Rust/Shell parity alignment, multi-firmware support (`PON_2.0`, `PON_6.0`, `PON_7.0+`), Red Team + Blue Team audits, residual bug remediation, and live testing on a **ZTE F6107A (`PON_2.0`)** router at `192.168.1.1`.
 
-**NEW: Root Cause Analysis Complete** — Structured Cross-Functional Review (KAN-122) performed for intermittent internet loss. **Decision: Comprehensive Fix APPROVED** — 6 critical vulnerabilities identified, release `v0.9.0` prepared.
+**NEW: Root Cause Analysis Complete** — Structured Cross-Functional Review (KAN-122) performed for intermittent internet loss. **Decision: Comprehensive Fix APPROVED** — 6 critical vulnerabilities identified, release `v1.2.1` prepared.
 
 ### What Is Completed & Verified
 - **Python CLI & Core (`homeshield.py`, `core/*.py`, `scripts/compile_blocklist.py`):**
@@ -83,7 +83,7 @@ Deployed the newly compiled 497 KB ARMv7 binary (`cargo run --manifest-path rust
 | 5 | **dnsmasq Fail-Open Race** | Firewall rules re-added every 30s (`firewall_tick_stride=6`) | 30s window where sinkhole bypassed |
 | 6 | **No Graceful Shutdown** | No SIGTERM/SIGHUP handler → dies mid-`apply_hosts()` | Partial `/var/tmp/hosts` write → DNS broken |
 
-### Decision: **Comprehensive Fix** (v0.9.0)
+### Decision: **Comprehensive Fix** (v1.2.1)
 Defense-in-depth across all 6 vulnerabilities while maintaining ARMv7 musl compatibility, zero-wear Flash, and ZTE cspd self-healing.
 
 **Release Notes:** See review artifact Phase 4 "Release Notes for Version Bump" section.
@@ -151,8 +151,8 @@ python3 homeshield.py uninstall --ip 192.168.1.1     # Level 3 (< 30s): Full cle
 git push origin main
 
 # 6. Tag release (after push, when ready)
-git tag -a v0.9.0 -m "Stability release: signal handling, FD limit, memory guard, lock liveness, firewall race fix"
-git push origin v0.9.0
+git tag -a v1.2.1 -m "Patch: signal handling, FD limit, memory guard, lock liveness, firewall race fix"
+git push origin v1.2.1
 ```
 
 ---
