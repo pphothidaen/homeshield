@@ -1,10 +1,12 @@
 use crate::telnet::client::TelnetSession;
 use crate::telnet::factory_mode;
+use crate::telnet::client::is_connection_refused;
 use crate::WhitelistCommands;
 use anyhow::{bail, Result};
 use homeshield_core::blocklist::is_valid_domain;
 use std::sync::OnceLock;
 use std::time::Duration;
+use tokio::time::sleep;
 
 const DEFAULT_CMD_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -65,6 +67,32 @@ impl RouterAuthOptions {
 /// Connect via Factory Mode first (full ZTE root), with Direct Telnet override/fallback.
 pub async fn connect_router(ip: &str) -> Result<TelnetSession> {
     connect_router_with_options(ip, &RouterAuthOptions::active()).await
+}
+
+/// Connect to the router, retrying the whole Factory Mode negotiation + Telnet login cycle.
+///
+/// ZTE F6107A mints Factory Mode credentials on demand and they expire within seconds,
+/// so a negotiation that succeeds can still lose the race with the Telnet handshake.
+/// Re-running the full cycle mints a fresh credential instead of failing the operation.
+pub async fn connect_router_with_retry(ip: &str, attempts: usize) -> Result<TelnetSession> {
+    let attempts = attempts.max(1);
+    let mut last_err: Option<anyhow::Error> = None;
+    for attempt in 1..=attempts {
+        match connect_router(ip).await {
+            Ok(session) => return Ok(session),
+            Err(err) => {
+                let retryable = !crate::telnet::client::is_connection_refused(&err);
+                last_err = Some(err);
+                if !retryable || attempt == attempts {
+                    break;
+                }
+                // ZTE telnetd needs a moment to release the previous PTY before the next
+                // connection is accepted (see docs/HANDOFF.md: PON_2.0 telnet cooldown).
+                sleep(Duration::from_secs(2)).await;
+            }
+        }
+    }
+    Err(last_err.expect("connect_router_with_retry always records an error"))
 }
 
 /// Connect using explicit `RouterAuthOptions` (backward & forward compatible).

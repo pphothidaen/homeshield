@@ -1,4 +1,4 @@
-use crate::commands::router::{connect_router, stop_all_supervisors};
+use crate::commands::router::{connect_router_with_retry, stop_all_supervisors};
 use crate::server::{local_ip_for_router, EphemeralFileServer};
 use crate::telnet::client::TelnetSession;
 use crate::EngineMode;
@@ -320,6 +320,9 @@ pub async fn run(ip: &str, engine: EngineMode) -> Result<()> {
         bail!("Missing script templates in scripts/");
     }
 
+    // Factory Mode credentials on ZTE F6107A are short-lived: they are minted by the
+    // /webFac negotiation and expire within seconds. Read every local artifact FIRST so
+    // the negotiate -> Telnet handshake happens back-to-back with no I/O in between.
     let script_content = tokio::fs::read_to_string(script_path).await?;
     let watchdog_content = tokio::fs::read_to_string(watchdog_path).await?;
     let whitelist_content = if Path::new(WHITELIST_PATH).exists() {
@@ -337,7 +340,9 @@ pub async fn run(ip: &str, engine: EngineMode) -> Result<()> {
     let use_rust = matches!(engine, EngineMode::Rust)
         || (matches!(engine, EngineMode::Auto) && bin_path.exists());
 
-    let mut session = connect_router(ip).await?;
+    // The minted credential can expire between negotiation and the Telnet login, so
+    // retry the full negotiate+login cycle instead of failing the whole deploy.
+    let mut session = connect_router_with_retry(ip, 3).await?;
 
     if let Some(conf) = conf_content {
         println!("  -> Updating /userconfig/adblock.conf...");
