@@ -6,7 +6,7 @@ Japanese translation of HomeShield README (machine-translated).
 </div>
 
 # 🛡️ HomeShield
-### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
+### ホームネットワーク向け自動エッジサイバーシールド＆詐欺対策ゲートウェイ
 
 [![Release](https://img.shields.io/badge/version-v1.2.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
@@ -18,13 +18,13 @@ Japanese translation of HomeShield README (machine-translated).
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
-  <b>金融詐欺師、偽の融資 APK、マルウェア広告、ギャンブル罠、および Smart TV スパイウェアからのネットワーク全体保護 — 標準ブロードバンドルーター内で直接実行され、追加ハードウェアなし。</b>
+  <b>金融詐欺師、偽の融資 APK、マルウェア広告、ギャンブル罠、Smart TV スパイウェアから家庭内ネットワーク全体を保護 — 標準ブロードバンドルーター内で直接動作、追加ハードウェア不要。</b>
 </p>
 
 [Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
-  🌐 <b>Languages / 言語:</b> English | <a href="README.md">English</a> | 日本語 (Japanese) | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">アラビア語 (Arabic)</a>
+  🌐 <b>Languages / 言語:</b> <a href="README.md">English</a> | 日本語 (Japanese) | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">アラビア語 (Arabic)</a>
 </p>
 ---
 
