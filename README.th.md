@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.2.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.2.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)

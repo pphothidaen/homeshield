@@ -2,6 +2,13 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.2.2 (2026-12-01)
+
+### CI/CD Pipeline Fix (Production Release Hardening)
+- **Rust CI Formatting:** Fixed import ordering in `router.rs` — grouped `use crate::telnet::client::{is_connection_refused, TelnetSession};` alphabetically to satisfy `cargo fmt --check`
+- **All CI Green:** Rust Embedded Daemon CI (67/67 tests), Python/Shell tests (65/65), CodeQL, Tier 0 CDN Blocklist Pre-Compiler — all passing on `main`
+- **Branch Cleanup:** All feature branches merged and removed; clean `main` history ready for production tag
+
 ## 1.2.1 (2026-12-01)
 
 ### Stability & Reliability Patch (Production Hardening)
