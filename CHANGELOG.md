@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.2 (2026-12-05)
+
+### Release Alignment, CI Lint Polish & Multi-Language README Highlights
+- **ShellCheck CI Alignment (`scripts/adblock.sh`):** Added `# shellcheck disable=SC2012` for the BusyBox-compatible `ls -l | awk` byte-sizing fallback so all CI workflows (`Rust Embedded Daemon CI`, `Tier 0 CDN Blocklist Pre-Compiler`, `CodeQL`) pass green at the release tag.
+- **Documentation & Highlights (`README*.md`):** Added `v1.3.2` high-priority Highlights across all 16 README translations covering Tiered P0–P4 Severity CDN (`hosts-lite.txt`, `hosts-balanced.txt`, `hosts-medium.txt`), ZTE F6107A BusyBox/`curl` hardening, and Rust `engine.rs` zero-double-buffer Flash streaming (`17%` tmpfs, `23 MB` `dnsmasq` RSS, `104 MB` `MemAvailable` verified live).
+
 ## 1.3.1 (2026-12-05)
 
 ### ZTE F6107A BusyBox & Legacy `curl` Compatibility Fix

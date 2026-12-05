@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.3.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.3.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -25,6 +25,14 @@
 </p>
 
 </div>
+
+---
+
+> [!TIP]
+> ### ✨ 最新版本亮点 `v1.3.2` ([CHANGELOG](CHANGELOG.md))
+> * **P0–P4 威胁优先级分级 CDN：** GitHub Actions 每日预编译 [`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) (`100k`)、[`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) (`175k`) 与 [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt) (`250k`)，严格优先保留 `P0` 恶意软件/钓鱼 → `P1` DoH/旁路 → `P2` 区域广告/赌博 → `P3` Smart TV/IoT 遥测，并仅在 `P4` 内部启用多源共识排序。
+> * **低内存路由器与 ZTE F6107A 深度优化（实测通过）：** 消除 `/var/tmp` 双重缓存，兼容无 `wc` 的 BusyBox 与 `curl RC=143` 回退；`hosts-balanced.txt` (`175k`) 实测仅占 **`17%` tmpfs**、**`23.1 MB` `dnsmasq` RSS**，可用内存 **`104.1 MB`**。
+> * **自主防护安全机制：** `DRY_RUN=1` 观察模式、Memory Guard 迟滞保护（`12 MB` / `20 MB`）、tmpfs 容量保护（`>85%` / `>95%`）及零闪存损耗日志。
 
 ---
 

@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-05 (`12:35 ICT / +07:00`)
 **Repository:** `/Users/kimlenglim/Project/HomeShield`
-**Branch / Git State:** `main` preparing `v1.3.1` release.
+**Branch / Git State:** `main` releasing `v1.3.2` (with live ZTE F6107A `hosts-balanced.txt` verified at `17%` tmpfs, `23.1 MB` `dnsmasq` RSS, `104.1 MB` `MemAvailable`).
 
 ---
 

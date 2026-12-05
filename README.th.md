@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.3.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.3.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -25,6 +25,14 @@
 </p>
 
 </div>
+
+---
+
+> [!TIP]
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.3.2` ([CHANGELOG](CHANGELOG.md))
+> * **Tiered CDN จัดลำดับความเสี่ยง P0–P4 จาก GitHub Actions:** ให้บริการ [`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) (`100k`), [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) (`175k`) และ [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt) (`250k`) โดยรักษาโดเมนเสี่ยงสูง `P0` มัลแวร์/ฟิชชิง → `P1` DoH/Bypass → `P2` ไทย/SEA/พนัน → `P3` Smart TV/IoT ไว้ครบก่อน และใช้ Multi-Feed Consensus เฉพาะใน `P4`
+> * **ปรับแต่งสำหรับ ZTE F6107A & เราเตอร์ RAM น้อย (วัดผลจริงแล้ว):** ตัด double-buffer บน `/var/tmp`, รองรับ BusyBox ที่ไม่มี `wc` และ `curl RC=143` บนเฟิร์มแวร์ ZTE — ใช้ `hosts-balanced.txt` (`175k`) ได้จริงที่ **`tmpfs 17%`**, **`dnsmasq RSS 23.1 MB`** และ **`MemAvailable 104.1 MB`** (ลดลงจาก `tmpfs 89%` / `RSS 74.9 MB`)
+> * **ระบบความปลอดภัยอัตโนมัติครบชุด:** โหมดสังเกตการณ์ `DRY_RUN=1`, Memory Guard Hysteresis (`12 MB` / `20 MB`), tmpfs Guard (`>85%` / `>95%`), Forensic log ใน RAM และ Kill Switch `/userconfig/homeshield.disable`
 
 ---
 
