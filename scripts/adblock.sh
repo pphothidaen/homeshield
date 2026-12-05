@@ -235,6 +235,7 @@ _file_size_bytes() {
             return 0
         fi
     fi
+    # shellcheck disable=SC2012
     ls -l "$1" 2>/dev/null | awk 'NR==1 && $5 ~ /^[0-9]+$/ { print $5; found=1 } END { if (!found) print 0 }'
 }
 
