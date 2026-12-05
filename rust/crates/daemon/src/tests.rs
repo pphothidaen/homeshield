@@ -1,5 +1,5 @@
 use crate::engine::AdblockEngine;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{Supervisor, MAX_MEM_LOG_LINES};
 use crate::system::{format_utc_timestamp, CommandOutput, SystemOps};
 use homeshield_core::blocklist::BlocklistCompiler;
 use homeshield_core::config::HomeShieldConfig;
@@ -20,6 +20,11 @@ struct MockState {
     existing_iptables_rules: Vec<Vec<String>>,
     recorded_commands: Vec<(String, Vec<String>)>,
     daemon_pids: Vec<u32>,
+    wan_ip_route_stdout: String,
+    ping_ok: bool,
+    dns_probe_result: Option<Result<Option<String>, io::ErrorKind>>,
+    reboot_succeeds: bool,
+    df_stdout: String,
 }
 
 #[derive(Clone)]
@@ -56,6 +61,34 @@ impl SystemOps for MockSystem {
             .push((program.to_string(), arg_vec.clone()));
 
         if program == "iptables" || program == "ip6tables" {
+            if let Some(s_pos) = arg_vec.iter().position(|a| a == "-S") {
+                let table = if s_pos >= 2 && arg_vec[0] == "-t" {
+                    arg_vec[1].as_str()
+                } else {
+                    "filter"
+                };
+                let chain = arg_vec.get(s_pos + 1).map(String::as_str).unwrap_or("");
+                let mut lines = String::new();
+                for rule in &st.existing_iptables_rules {
+                    if rule.first().map(String::as_str) == Some(program)
+                        && rule.get(1).map(String::as_str) == Some(table)
+                        && rule.get(2).map(String::as_str) == Some(chain)
+                    {
+                        lines.push_str("-A ");
+                        lines.push_str(chain);
+                        for tok in &rule[3..] {
+                            lines.push(' ');
+                            lines.push_str(tok);
+                        }
+                        lines.push('\n');
+                    }
+                }
+                return Ok(CommandOutput {
+                    status_code: 0,
+                    stdout: lines,
+                    stderr: String::new(),
+                });
+            }
             // Simulate -C rule check vs -I rule insertion
             if let Some(c_pos) = arg_vec.iter().position(|a| a == "-C") {
                 let mut check_sig = vec![program.to_string()];
@@ -115,6 +148,39 @@ impl SystemOps for MockSystem {
             }
         }
 
+        if program == "df" {
+            return Ok(CommandOutput {
+                status_code: if st.df_stdout.is_empty() { 1 } else { 0 },
+                stdout: st.df_stdout.clone(),
+                stderr: String::new(),
+            });
+        }
+        if program == "ip" && arg_vec == ["route"] {
+            return Ok(CommandOutput {
+                status_code: if st.wan_ip_route_stdout.is_empty() {
+                    1
+                } else {
+                    0
+                },
+                stdout: st.wan_ip_route_stdout.clone(),
+                stderr: String::new(),
+            });
+        }
+        if program == "ping" {
+            return Ok(CommandOutput {
+                status_code: if st.ping_ok { 0 } else { 1 },
+                stdout: String::new(),
+                stderr: String::new(),
+            });
+        }
+        if program == "reboot" || program == "/sbin/reboot" {
+            return Ok(CommandOutput {
+                status_code: if st.reboot_succeeds { 0 } else { 1 },
+                stdout: String::new(),
+                stderr: String::new(),
+            });
+        }
+
         Ok(CommandOutput {
             status_code: 1,
             stdout: String::new(),
@@ -141,6 +207,14 @@ impl SystemOps for MockSystem {
 
     fn is_dnsmasq_alive(&self) -> bool {
         self.state.borrow().dnsmasq_alive
+    }
+
+    fn probe_local_dns_a(&self, _domain: &str) -> io::Result<Option<String>> {
+        match &self.state.borrow().dns_probe_result {
+            None => Ok(None),
+            Some(Ok(val)) => Ok(val.clone()),
+            Some(Err(kind)) => Err(io::Error::new(*kind, "mock dns probe error")),
+        }
     }
 
     fn check_connectivity(&self) -> bool {
@@ -1082,4 +1156,956 @@ fn test_large_ram_hosts_reclaimed_when_backup_valid_on_start() {
         fs::metadata(&cfg.system_hosts_file).unwrap().len() >= big_payload.len() as u64,
         "system_hosts_file must keep active dual-stack entries after ram reclaim"
     );
+}
+
+fn configure_test_supervisor(sup: &mut Supervisor<MockSystem>, ws: &TempWorkspace) {
+    sup.deceive_conf_path = ws.dir.join("deceive.conf");
+    sup.heal_log_path = ws.dir.join("homeshield-heal.log");
+    sup.last_autoreboot_path = ws.dir.join("homeshield.last_autoreboot");
+    sup.kill_switch_path = ws.dir.join("homeshield.disable");
+    sup.forensics_dir = ws.dir.join("hs-forensics");
+    sup.mem_log_path = ws.dir.join("hs-mem.log");
+    sup.meminfo_path = ws.dir.join("meminfo");
+    sup.check_interval_secs = 999_999;
+}
+
+#[test]
+fn test_deceive_heal_requires_two_hits_and_cleans_only_matching_rules() {
+    let ws = TempWorkspace::new("deceive_two_hits");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        // Stuck firmware DNAT rules (443, 80, 53) + HomeShield REDIRECT 53 + unrelated DNAT 8080 + INPUT ICMP DROP
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "443".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "80".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "udp".into(),
+            "--dport".into(),
+            "53".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "udp".into(),
+            "--dport".into(),
+            "53".into(),
+            "-j".into(),
+            "REDIRECT".into(),
+            "--to-ports".into(),
+            "53".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "8080".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.50".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "filter".into(),
+            "INPUT".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "icmp".into(),
+            "--icmp-type".into(),
+            "8".into(),
+            "-j".into(),
+            "DROP".into(),
+        ]);
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(
+        &sup.deceive_conf_path,
+        "Enable  1\nIPv4Addr 10.10.10.10\nIPv6Addr fe80::1\n",
+    )
+    .unwrap();
+
+    // 1st detection: records hit=1, does NOT heal yet
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 1);
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert!(fs::read_to_string(&sup.deceive_conf_path)
+        .unwrap()
+        .contains("Enable  1"));
+    assert!(!sup.heal_log_path.exists());
+
+    // 2nd consecutive detection: runs primary heal
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(sys.state.borrow().hup_count, 1);
+
+    let healed_conf = fs::read_to_string(&sup.deceive_conf_path).unwrap();
+    assert!(healed_conf.contains("Enable  0"));
+    assert!(!healed_conf.contains("Enable  1"));
+    assert!(healed_conf.contains("IPv4Addr 10.10.10.10"));
+    assert!(healed_conf.contains("IPv6Addr fe80::1"));
+
+    let st = sys.state.borrow();
+    // Matching captive DNAT + ICMP DROP rules deleted
+    assert!(!st
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"192.168.1.1".to_string())));
+    assert!(!st
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"icmp".to_string()) && r.contains(&"DROP".to_string())));
+    // HomeShield REDIRECT 53 and unrelated 8080 DNAT remain untouched
+    assert!(st
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"REDIRECT".to_string()) && r.contains(&"53".to_string())));
+    assert!(st
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"192.168.1.50".to_string()) && r.contains(&"8080".to_string())));
+    drop(st);
+
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("primary deceive heal"));
+}
+
+#[test]
+fn test_deceive_heal_wan_down_resets_and_never_reboots() {
+    let ws = TempWorkspace::new("deceive_wan_down");
+    let mut cfg = ws.config();
+    cfg.auto_reboot = true;
+    let sys = MockSystem::new(1_750_000_000, false);
+    sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.deceive_conf_path, "Enable 1\n").unwrap();
+    sup.deceive_consecutive_hits = 1;
+    sup.heal_fail_count = 3;
+
+    // Case 1: no default ppp0 route -> WAN down
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert!(
+        !sup.deceive_conf_path.exists()
+            || fs::read_to_string(&sup.deceive_conf_path)
+                .unwrap()
+                .contains("Enable 1")
+    );
+    assert!(!sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+
+    // Case 2: ppp0 default route present, but ping to 8.8.8.8 fails -> WAN down
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = false;
+    }
+    sup.deceive_consecutive_hits = 1;
+    sup.heal_fail_count = 5;
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert!(!sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+}
+
+#[test]
+fn test_g4_s4_only_does_not_heal_hup_or_reboot_and_s3_alone_heals() {
+    let ws = TempWorkspace::new("g4_s4_only");
+    let mut cfg = ws.config();
+    cfg.auto_reboot = true;
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    // S4 alone (10.10.10.10) without S1/S2/S3 must NOT heal, HUP, increment fail count, or reboot
+    for _ in 0..4 {
+        sup.heal_deceive_mode();
+    }
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert_eq!(sup.heal_fail_count, 0);
+    assert!(!sup.forensics_dir.exists());
+    assert!(!sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("[warn]"));
+    assert!(log.contains("10.10.10.10"));
+
+    // S4 alone returning Err(TimedOut) also logs warning only without HUP/fail_count/reboot
+    sys.state.borrow_mut().dns_probe_result = Some(Err(io::ErrorKind::TimedOut));
+    sup.heal_deceive_mode();
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert_eq!(sup.heal_fail_count, 0);
+
+    // S3 alone (INPUT icmp DROP) + WAN_UP + 2 consecutive hits DOES trigger heal
+    sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
+    sys.state.borrow_mut().existing_iptables_rules.push(vec![
+        "iptables".into(),
+        "filter".into(),
+        "INPUT".into(),
+        "-i".into(),
+        "br0".into(),
+        "-p".into(),
+        "icmp".into(),
+        "--icmp-type".into(),
+        "8".into(),
+        "-j".into(),
+        "DROP".into(),
+    ]);
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 1);
+    assert_eq!(sys.state.borrow().hup_count, 0);
+
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(sys.state.borrow().hup_count, 1);
+    assert_eq!(sup.heal_fail_count, 0);
+    assert!(!sys
+        .state
+        .borrow()
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"icmp".to_string()) && r.contains(&"DROP".to_string())));
+}
+
+#[test]
+fn test_g2_post_heal_dns_verification_updates_fail_count_and_logs() {
+    let ws = TempWorkspace::new("g2_post_heal_dns");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    // 1. Post-heal DNS returns 10.10.10.10 -> increments heal_fail_count and logs verification failure
+    sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(sup.heal_fail_count, 1);
+    let log1 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log1.contains("post-heal DNS verification failed"));
+    assert!(log1.contains("10.10.10.10"));
+
+    // 2. Post-heal DNS returns Err(TimedOut) -> increments heal_fail_count and logs failure
+    sys.state.borrow_mut().dns_probe_result = Some(Err(io::ErrorKind::TimedOut));
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(sup.heal_fail_count, 2);
+    let log2 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log2.contains("probe error"));
+
+    // 3. Post-heal DNS returns valid non-10.10.10.10 IP -> resets heal_fail_count = 0
+    sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(sup.heal_fail_count, 0);
+
+    // 4. Post-heal DNS returns Ok(None) (mock unimplemented) -> resets heal_fail_count = 0
+    sup.heal_fail_count = 2;
+    sys.state.borrow_mut().dns_probe_result = None;
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(sup.heal_fail_count, 0);
+}
+
+#[test]
+fn test_last_resort_autoreboot_respects_flag_threshold_and_6h_backoff() {
+    let ws = TempWorkspace::new("autoreboot_policy");
+    let mut cfg = ws.config();
+    cfg.auto_reboot = false;
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
+        st.reboot_succeeds = false; // also exercises /sbin/reboot fallback when enabled
+    }
+
+    // 1. auto_reboot == false: even after 4 failed G4+G2 cycles, never reboots
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    for _ in 0..4 {
+        fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+        sup.heal_deceive_mode();
+        sup.heal_deceive_mode();
+    }
+    assert_eq!(sup.heal_fail_count, 4);
+    assert!(!sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+
+    // 2. auto_reboot == true: cycles 1 & 2 do not reboot; cycle 3 triggers reboot + fallback /sbin/reboot
+    cfg.auto_reboot = true;
+    let sys2 = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys2.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
+        st.reboot_succeeds = false;
+    }
+    let mut sup2 = Supervisor::new(AdblockEngine::new(cfg, sys2.clone()));
+    configure_test_supervisor(&mut sup2, &ws);
+
+    for _ in 0..2 {
+        fs::write(&sup2.deceive_conf_path, "Enable  1\n").unwrap();
+        sup2.heal_deceive_mode();
+        sup2.heal_deceive_mode();
+    }
+    assert_eq!(sup2.heal_fail_count, 2);
+    assert!(!sys2
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+
+    fs::write(&sup2.deceive_conf_path, "Enable  1\n").unwrap();
+    sup2.heal_deceive_mode();
+    sup2.heal_deceive_mode();
+    assert_eq!(sup2.heal_fail_count, 0);
+    assert_eq!(
+        fs::read_to_string(&sup2.last_autoreboot_path).unwrap(),
+        "1750000000\n"
+    );
+    {
+        let st = sys2.state.borrow();
+        assert!(st.recorded_commands.iter().any(|(p, _)| p == "reboot"));
+        assert!(st
+            .recorded_commands
+            .iter()
+            .any(|(p, _)| p == "/sbin/reboot"));
+    }
+
+    // 3. Within 6h (21599s elapsed): even 3 more failed cycles must NOT reboot
+    sys2.state.borrow_mut().recorded_commands.clear();
+    sys2.state.borrow_mut().epoch = 1_750_000_000 + 21_599;
+    for _ in 0..3 {
+        fs::write(&sup2.deceive_conf_path, "Enable  1\n").unwrap();
+        sup2.heal_deceive_mode();
+        sup2.heal_deceive_mode();
+    }
+    assert_eq!(sup2.heal_fail_count, 3);
+    assert!(!sys2
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+
+    // 4. At 6h (21600s elapsed): next cycle with fail_count >= 3 DOES reboot
+    sys2.state.borrow_mut().epoch = 1_750_000_000 + 21_600;
+    sys2.state.borrow_mut().reboot_succeeds = true;
+    fs::write(&sup2.deceive_conf_path, "Enable  1\n").unwrap();
+    sup2.heal_deceive_mode();
+    sup2.heal_deceive_mode();
+    assert_eq!(
+        fs::read_to_string(&sup2.last_autoreboot_path).unwrap(),
+        "1750021600\n"
+    );
+    assert!(sys2
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot"));
+}
+
+#[test]
+fn test_kill_switch_skips_heal_enforcement_and_reboot() {
+    let ws = TempWorkspace::new("kill_switch");
+    let mut cfg = ws.config();
+    cfg.auto_reboot = true;
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "443".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1".into(),
+        ]);
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    fs::write(&sup.kill_switch_path, "disabled by operator\n").unwrap();
+    sup.deceive_consecutive_hits = 1;
+    sup.heal_fail_count = 3;
+
+    // Both direct heal_deceive_mode() and tick() must return cleanly without any changes
+    sup.heal_deceive_mode();
+    sup.tick();
+
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert!(sys.state.borrow().recorded_commands.is_empty());
+    assert!(fs::read_to_string(&sup.deceive_conf_path)
+        .unwrap()
+        .contains("Enable  1"));
+    assert!(!sup.forensics_dir.exists());
+    assert!(!sup.last_autoreboot_path.exists());
+    assert_eq!(sup.deceive_consecutive_hits, 1);
+
+    // Removing kill switch restores normal healing
+    fs::remove_file(&sup.kill_switch_path).unwrap();
+    sup.heal_deceive_mode();
+    assert_eq!(sys.state.borrow().hup_count, 1);
+    assert!(fs::read_to_string(&sup.deceive_conf_path)
+        .unwrap()
+        .contains("Enable  0"));
+}
+
+#[test]
+fn test_dry_run_writes_forensics_and_logs_without_mutating() {
+    let ws = TempWorkspace::new("dry_run_mode");
+    let mut cfg = ws.config();
+    cfg.dry_run = true;
+    cfg.auto_reboot = true;
+    fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.107.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "443".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1".into(),
+        ]);
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "filter".into(),
+            "INPUT".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "icmp".into(),
+            "--icmp-type".into(),
+            "8".into(),
+            "-j".into(),
+            "DROP".into(),
+        ]);
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.deceive_conf_path, "Enable  1\nIPv4Addr 10.10.10.10\n").unwrap();
+    sup.heal_fail_count = 3;
+
+    // Hit 1: no snapshot yet
+    sup.heal_deceive_mode();
+    assert!(!sup.forensics_dir.exists());
+
+    // Hit 2: triggers dry-run log + forensic snapshot, zero mutations
+    sup.heal_deceive_mode();
+
+    assert_eq!(sys.state.borrow().hup_count, 0);
+    assert!(fs::read_to_string(&sup.deceive_conf_path)
+        .unwrap()
+        .contains("Enable  1"));
+    assert!(!sup.last_autoreboot_path.exists());
+
+    let st = sys.state.borrow();
+    assert!(!st
+        .recorded_commands
+        .iter()
+        .any(|(p, args)| p == "iptables" && args.contains(&"-D".to_string())));
+    assert!(!st
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+    assert_eq!(st.existing_iptables_rules.len(), 2);
+    drop(st);
+
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("[DRY_RUN] would heal deceive mode"));
+    assert!(log.contains("[DRY_RUN] would trigger auto-reboot"));
+
+    let snap1 = fs::read_to_string(sup.forensics_dir.join("snap-1")).unwrap();
+    assert!(snap1.contains("Enable  1"));
+    assert!(snap1.contains("PREROUTING"));
+    assert!(snap1.contains("INPUT"));
+    assert!(snap1.contains("len="));
+}
+
+#[test]
+fn test_forensic_snapshot_rotation_max_three() {
+    let ws = TempWorkspace::new("forensics_rotation");
+    let mut cfg = ws.config();
+    cfg.dry_run = true;
+    fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
+
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default dev ppp0\n".to_string();
+        st.ping_ok = true;
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    for i in 1..=4u64 {
+        sys.state.borrow_mut().epoch = 1_750_000_000 + i * 100;
+        fs::write(&sup.deceive_conf_path, format!("Enable  1\n# snap {i}\n")).unwrap();
+        sup.heal_deceive_mode();
+        sup.heal_deceive_mode();
+    }
+
+    let entries: Vec<String> = fs::read_dir(&sup.forensics_dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    assert_eq!(entries.len(), 3, "must keep at most 3 rotated snapshots");
+    assert!(sup.forensics_dir.join("snap-1").exists());
+    assert!(sup.forensics_dir.join("snap-2").exists());
+    assert!(sup.forensics_dir.join("snap-3").exists());
+    assert!(!sup.forensics_dir.join("snap-4").exists());
+
+    assert!(fs::read_to_string(sup.forensics_dir.join("snap-1"))
+        .unwrap()
+        .contains("# snap 4"));
+    assert!(fs::read_to_string(sup.forensics_dir.join("snap-2"))
+        .unwrap()
+        .contains("# snap 3"));
+    assert!(fs::read_to_string(sup.forensics_dir.join("snap-3"))
+        .unwrap()
+        .contains("# snap 2"));
+}
+
+#[test]
+fn test_stale_blocklist_warning_and_rate_limit() {
+    let ws = TempWorkspace::new("stale_blocklist");
+    let cfg = ws.config();
+    fs::write(&cfg.backup_file, "0.0.0.0 ad.example.com\n").unwrap();
+
+    // 1. Pre-NTP clock (< MIN_VALID_NTP_EPOCH): must NOT warn
+    let sys = MockSystem::new(5000, false);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&cfg.last_epoch_file, "1750000000\n").unwrap();
+    sup.check_stale_blocklist();
+    assert!(!sup.heal_log_path.exists());
+
+    // 2. Invalid/pre-NTP last_epoch_file: must NOT warn
+    sys.state.borrow_mut().epoch = 1_750_500_000;
+    fs::write(&cfg.last_epoch_file, "1000\n").unwrap();
+    sup.check_stale_blocklist();
+    assert!(!sup.heal_log_path.exists());
+
+    // 3. Exactly 48h (172800s): not strictly > 48h, must NOT warn
+    fs::write(&cfg.last_epoch_file, "1750000000\n").unwrap();
+    sys.state.borrow_mut().epoch = 1_750_000_000 + 172_800;
+    sup.check_stale_blocklist();
+    assert!(!sup.heal_log_path.exists());
+
+    // 4. > 48h (172801s) via tick(): warns once
+    sys.state.borrow_mut().epoch = 1_750_000_000 + 172_801;
+    sup.tick();
+    let log1 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    let count1 = log1.matches("[warn] Stale blocklist detected").count();
+    assert_eq!(count1, 1);
+
+    // 5. Within 3600s rate-limit (3599s later): must NOT duplicate warning
+    sys.state.borrow_mut().epoch = 1_750_000_000 + 172_801 + 3_599;
+    sup.check_stale_blocklist();
+    let log2 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert_eq!(log2.matches("[warn] Stale blocklist detected").count(), 1);
+
+    // 6. After 3600s cooldown: warns again
+    sys.state.borrow_mut().epoch = 1_750_000_000 + 172_801 + 3_600;
+    sup.check_stale_blocklist();
+    let log3 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert_eq!(log3.matches("[warn] Stale blocklist detected").count(), 2);
+}
+
+#[test]
+fn test_log_mem_telemetry_format_cap_and_userconfig_skip() {
+    let ws = TempWorkspace::new("mem_telemetry");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    // 1. Append 295 lines and verify 288-line cap retains the latest 288 lines
+    for i in 0..295u64 {
+        sys.state.borrow_mut().epoch = 1_750_000_000 + i * 300;
+        fs::write(
+            &sup.meminfo_path,
+            format!(
+                "MemTotal:         120000 kB\nMemFree:          {} kB\nMemAvailable:     {} kB\n",
+                10_000 + i,
+                20_000 + i
+            ),
+        )
+        .unwrap();
+        sup.log_mem_telemetry();
+    }
+
+    let content = fs::read_to_string(&sup.mem_log_path).unwrap();
+    let lines: Vec<&str> = content.lines().collect();
+    assert_eq!(lines.len(), MAX_MEM_LOG_LINES);
+    assert_eq!(lines.len(), 288);
+    // First 7 lines (0..7) should be evicted; first remaining line is index 7
+    assert_eq!(
+        lines[0],
+        format!(
+            "{} MemFree={} MemAvailable={}",
+            1_750_000_000 + 7 * 300,
+            10_007,
+            20_007
+        )
+    );
+    assert_eq!(
+        lines[287],
+        format!(
+            "{} MemFree={} MemAvailable={}",
+            1_750_000_000 + 294 * 300,
+            10_294,
+            20_294
+        )
+    );
+
+    // 2. /userconfig paths must be skipped cleanly without panic or write
+    sup.mem_log_path = PathBuf::from("/userconfig/hs-mem.log");
+    sup.log_mem_telemetry();
+}
+
+#[test]
+fn test_mem_guard_hysteresis_tick_stride_and_self_heal_suppression() {
+    let ws = TempWorkspace::new("mem_guard_hysteresis");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 2;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+    cfg.mem_guard_low_kb = 12_000;
+    cfg.mem_guard_recover_kb = 20_000;
+
+    fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
+    fs::write(&cfg.last_epoch_file, "1750000000\n").unwrap();
+    let sys = MockSystem::new(1_750_000_100, true);
+    sys.state.borrow_mut().feeds.insert(
+        "https://mock.local/hosts".to_string(),
+        "0.0.0.0 ad-guard-one.com\n0.0.0.0 ad-guard-two.com\n".to_string(),
+    );
+
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_update().unwrap());
+    assert_eq!(engine.do_status().unwrap().blocked_domains, 2);
+    let initial_hup = sys.state.borrow().hup_count;
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    sup.mem_tick_stride = 4;
+
+    // 1. Healthy memory (>= low_kb): guard stays inactive
+    fs::write(
+        &sup.meminfo_path,
+        "MemFree: 14000 kB\nMemAvailable: 15000 kB\n",
+    )
+    .unwrap();
+    sup.check_mem_guard();
+    assert!(!sup.mem_guard_active);
+    assert!(engine.do_status().unwrap().active);
+
+    // 2. Drop below mem_guard_low_kb (11_999 < 12_000): activates guard, calls do_stop(), logs
+    fs::write(
+        &sup.meminfo_path,
+        "MemFree: 9000 kB\nMemAvailable: 11999 kB\n",
+    )
+    .unwrap();
+    sup.check_mem_guard();
+    assert!(sup.mem_guard_active);
+    assert!(!engine.do_status().unwrap().active);
+    assert!(cfg.paused_file.exists());
+    assert_eq!(sys.state.borrow().hup_count, initial_hup + 1);
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("mem_guard activated"));
+
+    // 3. Middle hysteresis band (12_000 <= 16_000 < 20_000): stays guarded, does NOT recover
+    fs::write(
+        &sup.meminfo_path,
+        "MemFree: 12000 kB\nMemAvailable: 16000 kB\n",
+    )
+    .unwrap();
+    sup.check_mem_guard();
+    assert!(sup.mem_guard_active);
+    assert!(!engine.do_status().unwrap().active);
+
+    // Even if paused_file is absent while mem_guard_active == true, tick() self-heal must NOT re-start sinkhole
+    let _ = fs::remove_file(&cfg.paused_file);
+    sup.tick_count = 1; // non-stride tick for mem_tick_stride=4
+    sup.tick();
+    assert!(sup.mem_guard_active);
+    assert!(
+        !fs::read_to_string(&cfg.system_hosts_file)
+            .unwrap()
+            .contains("ad-guard-one.com"),
+        "tick() self-heal must not re-start sinkhole while mem_guard_active is true"
+    );
+    // Intermediate tick (tick_count=1 before increment) must not log telemetry
+    assert!(!sup.mem_log_path.exists());
+
+    // 4. Memory recovers to >= mem_guard_recover_kb (20_000) on stride tick (tick_count == 4)
+    fs::write(
+        &sup.meminfo_path,
+        "MemFree: 15000 kB\nMemAvailable: 20000 kB\n",
+    )
+    .unwrap();
+    sup.tick_count = 4;
+    sup.tick();
+    assert!(!sup.mem_guard_active);
+    assert!(engine.do_status().unwrap().active);
+    assert!(!cfg.paused_file.exists());
+    assert!(fs::read_to_string(&cfg.system_hosts_file)
+        .unwrap()
+        .contains("0.0.0.0 ad-guard-one.com"));
+    assert!(sup.mem_log_path.exists());
+    let log_after = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log_after.contains("mem_guard recovered"));
+
+    // 5. Fallback to MemFree when MemAvailable is absent
+    fs::write(&sup.meminfo_path, "MemFree: 8000 kB\n").unwrap();
+    sup.check_mem_guard();
+    assert!(sup.mem_guard_active);
+    assert!(!engine.do_status().unwrap().active);
+}
+
+#[test]
+fn test_mem_guard_dry_run_and_kill_switch() {
+    let ws = TempWorkspace::new("mem_guard_dry_kill");
+    let mut cfg = ws.config();
+    cfg.min_valid_lines = 1;
+    cfg.block_canary_doh = false;
+    cfg.block_apple_private_relay = false;
+    cfg.dry_run = true;
+    cfg.mem_guard_low_kb = 12_000;
+    cfg.mem_guard_recover_kb = 20_000;
+
+    fs::write(&cfg.backup_file, "0.0.0.0 dry-guard.com\n").unwrap();
+    let sys = MockSystem::new(1_750_000_000, true);
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+    assert!(engine.do_start().unwrap());
+    let hup_before = sys.state.borrow().hup_count;
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    // 1. dry_run low memory logs [DRY_RUN] without calling do_stop() or mutating mem_guard_active
+    fs::write(&sup.meminfo_path, "MemAvailable: 5000 kB\n").unwrap();
+    sup.check_mem_guard();
+    assert!(!sup.mem_guard_active);
+    assert_eq!(sys.state.borrow().hup_count, hup_before);
+    assert!(!cfg.paused_file.exists());
+    let log1 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log1.contains("[DRY_RUN]"));
+
+    // 2. dry_run recovery when mem_guard_active is true logs [DRY_RUN] without calling do_start()
+    sup.mem_guard_active = true;
+    fs::write(&cfg.paused_file, "\n").unwrap();
+    fs::write(&sup.meminfo_path, "MemAvailable: 25000 kB\n").unwrap();
+    sup.check_mem_guard();
+    assert!(sup.mem_guard_active);
+    assert!(cfg.paused_file.exists());
+    assert_eq!(sys.state.borrow().hup_count, hup_before);
+    let log2 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert_eq!(log2.matches("[DRY_RUN]").count(), 2);
+
+    // 3. kill_switch_path skips check_mem_guard cleanly even with dry_run = false
+    sup.engine.config.dry_run = false;
+    sup.mem_guard_active = false;
+    let _ = fs::remove_file(&cfg.paused_file);
+    fs::write(&sup.kill_switch_path, "disabled\n").unwrap();
+    fs::write(&sup.meminfo_path, "MemAvailable: 1000 kB\n").unwrap();
+    sup.check_mem_guard();
+    assert!(!sup.mem_guard_active);
+    assert!(!cfg.paused_file.exists());
+    assert_eq!(sys.state.borrow().hup_count, hup_before);
+}
+
+#[test]
+fn test_tmpfs_capacity_guard_80_89_and_96_thresholds() {
+    let ws = TempWorkspace::new("tmpfs_guard");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+
+    fs::create_dir_all(&sup.forensics_dir).unwrap();
+    let snap1 = sup.forensics_dir.join("snap-1");
+    let snap2 = sup.forensics_dir.join("snap-2");
+    fs::write(&snap1, "snap1\n").unwrap();
+    fs::write(&snap2, "snap2\n").unwrap();
+
+    // 1. 80%: normal, keeps snapshots and returns true
+    sys.state.borrow_mut().df_stdout =
+        "Filesystem 1024-blocks Used Available Use% Mounted on\ntmpfs 51200 40960 10240 80% /var\n"
+            .to_string();
+    assert!(sup.check_tmpfs_guard());
+    assert!(snap1.exists() && snap2.exists());
+    assert!(!sup.heal_log_path.exists());
+
+    // 2. 89% (>85%): prunes snap-*, logs warning, returns true
+    sys.state.borrow_mut().df_stdout =
+        "Filesystem 1024-blocks Used Available Use% Mounted on\ntmpfs 51200 45416 5784 89% /var\n"
+            .to_string();
+    assert!(sup.check_tmpfs_guard());
+    assert!(!snap1.exists() && !snap2.exists());
+    let log1 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log1.contains("tmpfs usage at 89% (>85%)"));
+
+    // 3. 96% (>95%): prunes snap-* and returns false (pauses telemetry)
+    fs::write(&snap1, "snap1-new\n").unwrap();
+    sys.state.borrow_mut().df_stdout =
+        "Filesystem 1024-blocks Used Available Use% Mounted on\ntmpfs 51200 49152 2048 96% /var\n"
+            .to_string();
+    assert!(!sup.check_tmpfs_guard());
+    assert!(!snap1.exists());
+    let log2 = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log2.contains("tmpfs usage critical (96% >95%)"));
+}
+
+#[test]
+fn test_apply_hosts_streams_from_backup_without_recreating_ram_cache_and_aborts_on_low_tmpfs() {
+    let ws = TempWorkspace::new("apply_direct_flash");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    fs::write(&cfg.backup_file, "0.0.0.0 direct-flash.example.com\n").unwrap();
+    assert!(!cfg.ram_hosts_file.exists());
+
+    let engine = AdblockEngine::new(cfg.clone(), sys.clone());
+
+    // 1. With ample tmpfs space, apply_hosts() streams from backup_file without re-copying to ram_hosts_file
+    sys.state.borrow_mut().df_stdout =
+        "Filesystem 1024-blocks Used Available Use% Mounted on\ntmpfs 51200 10000 41200 20% /var\n"
+            .to_string();
+    assert!(engine.apply_hosts().unwrap());
+    assert!(
+        !cfg.ram_hosts_file.exists(),
+        "apply_hosts() must not re-copy backup_file into ram_hosts_file"
+    );
+    let sys_hosts = fs::read_to_string(&cfg.system_hosts_file).unwrap();
+    assert!(sys_hosts.contains("0.0.0.0 direct-flash.example.com"));
+    assert!(sys_hosts.contains(":: direct-flash.example.com"));
+
+    // 2. When df reports insufficient tmpfs space (< 2*src + 5120 KB), apply_hosts() aborts fail-safe
+    //    and preserves existing system_hosts_file intact (R-NEW4).
+    fs::write(&cfg.backup_file, "0.0.0.0 new-update.example.com\n").unwrap();
+    sys.state.borrow_mut().df_stdout =
+        "Filesystem 1024-blocks Used Available Use% Mounted on\ntmpfs 51200 49000 2200 96% /var\n"
+            .to_string();
+    assert!(!engine.apply_hosts().unwrap());
+    let preserved = fs::read_to_string(&cfg.system_hosts_file).unwrap();
+    assert!(preserved.contains("0.0.0.0 direct-flash.example.com"));
+    assert!(!preserved.contains("0.0.0.0 new-update.example.com"));
 }

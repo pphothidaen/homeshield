@@ -56,3 +56,7 @@ challenges.cloudflare.com
 
 # Adblock Verification & Diagnostic Tools
 adblock.turtlecute.org
+
+# HomeShield Tier 0 CDN
+pphothidaen.github.io
+github.io

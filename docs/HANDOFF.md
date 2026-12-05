@@ -1,8 +1,8 @@
 # HomeShield — Engineering Handoff Document
 
-**Date:** 2026-12-01 (`13:45 ICT / +07:00`)
-**Repository:** `/Users/kimlenglim/Project/homeshield`
-**Branch / Git State:** `main` at commit `f91500a` (5 commits ahead of `origin/main` `aba7872`), working tree **CLEAN** (all 36 modified files, including `docs/HANDOFF.md`, committed).
+**Date:** 2026-12-05 (`12:35 ICT / +07:00`)
+**Repository:** `/Users/kimlenglim/Project/HomeShield`
+**Branch / Git State:** `main` preparing `v1.3.0` release.
 
 ---
 
@@ -10,7 +10,7 @@
 
 HomeShield has undergone full security hardening, Python/Rust/Shell parity alignment, multi-firmware support (`PON_2.0`, `PON_6.0`, `PON_7.0+`), Red Team + Blue Team audits, residual bug remediation, and live testing on a **ZTE F6107A (`PON_2.0`)** router at `192.168.1.1`.
 
-**NEW: Root Cause Analysis Complete** — Structured Cross-Functional Review (KAN-122) performed for intermittent internet loss. **Decision: Comprehensive Fix APPROVED** — 6 critical vulnerabilities identified, release `v1.2.2` prepared.
+**NEW: Phase 1.5/2 Hardening & v1.3.0 Tiered CDN Release** — Completed live ZTE F6107A `DRY_RUN=1` observation, P0–P4 severity pre-compilation (`hosts-lite.txt`, `hosts-balanced.txt`, `hosts-medium.txt`), and Rust `engine.rs` zero-double-buffer Flash streaming (`v1.3.0`).
 
 ### What Is Completed & Verified
 - **Python CLI & Core (`homeshield.py`, `core/*.py`, `scripts/compile_blocklist.py`):**
@@ -83,7 +83,7 @@ Deployed the newly compiled 497 KB ARMv7 binary (`cargo run --manifest-path rust
 | 5 | **dnsmasq Fail-Open Race** | Firewall rules re-added every 30s (`firewall_tick_stride=6`) | 30s window where sinkhole bypassed |
 | 6 | **No Graceful Shutdown** | No SIGTERM/SIGHUP handler → dies mid-`apply_hosts()` | Partial `/var/tmp/hosts` write → DNS broken |
 
-### Decision: **Comprehensive Fix** (v1.2.2)
+### Decision: **Comprehensive Fix** (v1.2.2 → v1.3.0)
 Defense-in-depth across all 6 vulnerabilities while maintaining ARMv7 musl compatibility, zero-wear Flash, and ZTE cspd self-healing.
 
 **Release Notes:** See review artifact Phase 4 "Release Notes for Version Bump" section.

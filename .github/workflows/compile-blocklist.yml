@@ -10,6 +10,7 @@ on:
     paths:
       - 'config/whitelist.txt'
       - 'config/adblock.conf'
+      - 'scripts/compile_blocklist.py'
       - 'rust/crates/core/**'
       - 'rust/crates/cli/**'
       - '.github/workflows/compile-blocklist.yml'
@@ -40,6 +41,20 @@ jobs:
       - name: Compile pre-whitelisted hosts.txt (Rust CLI)
         run: |
           cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- compile --out-dir dist --whitelist config/whitelist.txt --conf config/adblock.conf
+
+      - name: Compile P0-P4 tiered CDN profiles (lite, balanced, medium)
+        run: |
+          for profile in lite balanced medium; do
+            mkdir -p "staging_${profile}"
+            python3 scripts/compile_blocklist.py \
+              --profile "${profile}" \
+              --out-dir "staging_${profile}" \
+              --whitelist config/whitelist.txt \
+              --conf config/adblock.conf
+            cp "staging_${profile}/hosts.txt" "dist/hosts-${profile}.txt"
+            cp "staging_${profile}/metadata.json" "dist/metadata-${profile}.json"
+            rm -rf "staging_${profile}"
+          done
           touch dist/.nojekyll
           cat << 'EOF' > dist/index.html
           <!doctype html>
@@ -49,17 +64,19 @@ jobs:
             <meta name="viewport" content="width=device-width, initial-scale=1" />
             <title>HomeShield — Tier 0 Edge Blocklist CDN</title>
             <style>
-              body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 680px; margin: 48px auto; padding: 0 20px; line-height: 1.6; color: #1f2328; }
+              body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; max-width: 720px; margin: 48px auto; padding: 0 20px; line-height: 1.6; color: #1f2328; }
               code { background: #f6f8fa; padding: 2px 6px; border-radius: 6px; }
               a { color: #0969da; }
             </style>
           </head>
           <body>
             <h1>HomeShield — Tier 0 Edge Blocklist CDN</h1>
-            <p>Pre-compiled, pre-whitelisted DNS sinkhole payload updated daily for embedded routers (ZTE, Huawei, ASUS, OpenWrt) and Smart TV/IoT home networks.</p>
+            <p>Pre-compiled, pre-whitelisted DNS sinkhole payloads updated daily for embedded routers (ZTE, Huawei, ASUS, OpenWrt) and Smart TV/IoT home networks, with P0–P4 severity prioritization.</p>
             <ul>
-              <li><a href="./hosts.txt"><code>hosts.txt</code></a> — Canonical IPv4/IPv6-ready blocklist payload</li>
-              <li><a href="./metadata.json"><code>metadata.json</code></a> — Feed health &amp; domain count metadata</li>
+              <li><a href="./hosts.txt"><code>hosts.txt</code></a> (<a href="./metadata.json"><code>metadata.json</code></a>) — Full uncapped payload (512 MB+ RAM routers)</li>
+              <li><a href="./hosts-medium.txt"><code>hosts-medium.txt</code></a> (<a href="./metadata-medium.json"><code>metadata-medium.json</code></a>) — Medium &le;250k P0–P4 prioritized (256–512 MB RAM)</li>
+              <li><a href="./hosts-balanced.txt"><code>hosts-balanced.txt</code></a> (<a href="./metadata-balanced.json"><code>metadata-balanced.json</code></a>) — Balanced &le;175k P0–P4 prioritized (218 MB ZTE F6107A max headroom)</li>
+              <li><a href="./hosts-lite.txt"><code>hosts-lite.txt</code></a> (<a href="./metadata-lite.json"><code>metadata-lite.json</code></a>) — Lite &le;100k P0–P4 prioritized (Ultra-safe 218 MB RAM / 51.2 MB tmpfs)</li>
               <li><a href="https://github.com/pphothidaen/homeshield">GitHub Repository</a> — Documentation, Rust daemon, CLI &amp; ADB TV Shield</li>
             </ul>
           </body>
@@ -96,6 +113,23 @@ jobs:
 
           if feeds_succeeded < feeds_total:
               print(f"::warning::Only {feeds_succeeded}/{feeds_total} upstream feeds succeeded; continuing publish.")
+
+          expected_caps = {"lite": 100000, "balanced": 175000, "medium": 250000}
+          for profile, cap in expected_caps.items():
+              p_meta_path = Path(f"dist/metadata-{profile}.json")
+              if not p_meta_path.is_file():
+                  print(f"ERROR: {p_meta_path} not found", file=sys.stderr)
+                  sys.exit(1)
+              p_meta = json.loads(p_meta_path.read_text(encoding="utf-8"))
+              p_count = int(p_meta.get("domain_count", 0))
+              if p_count < 10000 or p_count > cap:
+                  print(f"ERROR: {profile} domain_count={p_count} out of range [10000, {cap}]", file=sys.stderr)
+                  sys.exit(1)
+              p0_count = int(p_meta.get("tier_counts", {}).get("P0", 0))
+              if p0_count <= 0:
+                  print(f"ERROR: {profile} P0 tier_count is {p0_count}", file=sys.stderr)
+                  sys.exit(1)
+              print(f"Verified {profile}: domain_count={p_count}, tier_counts={p_meta.get('tier_counts')}")
           EOF
 
       - name: Setup GitHub Pages

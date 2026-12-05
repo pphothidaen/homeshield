@@ -2,6 +2,16 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.0 (2026-12-05)
+
+### Tiered P0–P4 Severity Pre-Compilation, CDN Offloading & Low-Tmpfs Hardening
+- **5-Tier Severity Prioritization (`scripts/compile_blocklist.py`):** Replaced alphabetical budget truncation with strict severity-tier admission (`P0` Malware/Phishing/TIF/Fake → `P1` DoH/VPN/Canary Bypass → `P2` Thai/SEA Regional & Gambling → `P3` Smart TV/IoT/OEM Telemetry → `P4` General Ads/Trackers), applying multi-feed consensus ranking strictly within `P4` (`(-feed_hits, domain)`).
+- **New `balanced` Profile (`<= 175,000` domains) & `--max-domains` Override:** Sized specifically for 218 MB RAM / 51.2 MB tmpfs gateways (ZTE F6107A) to maximize threat coverage within `< 20%` tmpfs, `< 30 MB` `dnsmasq` RSS, and `> 25 MB` `MemAvailable`.
+- **Adblock Parser Parity Fix:** Rejected Adblock `||` rules with non-`^` path/query suffixes before `$` (`||example.com^?ad=1`, `||example.com^ads.js`) to match `rust/crates/core/src/blocklist.rs`.
+- **GitHub Actions & Pages CDN Offloading (`.github/workflows/compile-blocklist.yml`):** Daily CI builds now publish pre-ranked `hosts-lite.txt`, `hosts-balanced.txt`, `hosts-medium.txt` and per-profile `metadata-*.json` (`tier_counts`) alongside full `hosts.txt`.
+- **Rust Daemon Direct-Flash Streaming & R-NEW4 Guard (`rust/crates/daemon/src/engine.rs`):** Eliminated redundant copying of `>= 1 MiB` `/userconfig/adblock.hosts` back into `/var/tmp/adblock.hosts` in `apply_hosts()` and `do_check_inner()`, added `df -k` `2x src + 5 MiB` atomic-swap space pre-check, and replaced non-atomic `ENOSPC` truncation with fail-safe abort preserving `/var/tmp/hosts`.
+- **Phase 1.5 & Phase 2 Hardening:** Completed `DRY_RUN=1` observation safety, Memory Guard hysteresis (`MEM_GUARD_LOW_KB=12000`, `MEM_GUARD_RECOVER_KB=20000`), tmpfs Capacity Guard (`>85%` / `>95%`), pure-UDP G2 DNS probe, and `homeshield-heal.log` / `/var/tmp/hs-forensics/` zero-Flash-wear observability.
+
 ## 1.2.2 (2026-12-01)
 
 ### CI/CD Pipeline Fix (Production Release Hardening)

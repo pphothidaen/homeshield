@@ -2,7 +2,7 @@ use homeshield_core::blocklist::{stream_precompiled_hosts, BlocklistCompiler};
 use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufReader, Read};
-use std::net::{SocketAddr, TcpStream};
+use std::net::{Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::thread;
@@ -83,6 +83,9 @@ pub trait SystemOps {
     }
     fn is_dnsmasq_alive(&self) -> bool {
         !self.find_any_process_pids(&["dnsmasq"]).is_empty()
+    }
+    fn probe_local_dns_a(&self, _domain: &str) -> io::Result<Option<String>> {
+        Ok(None)
     }
     fn check_connectivity(&self) -> bool;
     fn sleep_seconds(&self, secs: u64);
@@ -363,6 +366,11 @@ impl SystemOps for RealSystem {
         false
     }
 
+    fn probe_local_dns_a(&self, domain: &str) -> io::Result<Option<String>> {
+        let txid = ((self.now_epoch() as u16) ^ (std::process::id() as u16)).max(1);
+        probe_dns_a_udp(SocketAddr::from(([127, 0, 0, 1], 53)), domain, txid)
+    }
+
     fn sleep_seconds(&self, secs: u64) {
         thread::sleep(Duration::from_secs(secs));
     }
@@ -399,6 +407,157 @@ fn read_pipe_all<R: Read>(pipe: Option<R>) -> Vec<u8> {
         let _ = r.read_to_end(&mut buf);
     }
     buf
+}
+
+fn probe_dns_a_udp(server: SocketAddr, domain: &str, txid: u16) -> io::Result<Option<String>> {
+    let query = build_dns_a_query(txid, domain)?;
+    let socket = UdpSocket::bind("127.0.0.1:0")?;
+    let timeout = Duration::from_secs(2);
+    socket.set_read_timeout(Some(timeout))?;
+    socket.set_write_timeout(Some(timeout))?;
+    socket.connect(server)?;
+    socket.send(&query)?;
+    let mut buf = [0u8; 512];
+    let n = socket.recv(&mut buf)?;
+    parse_dns_a_response(txid, &buf[..n])
+}
+
+fn build_dns_a_query(txid: u16, domain: &str) -> io::Result<Vec<u8>> {
+    let trimmed = domain.trim().trim_end_matches('.');
+    if trimmed.is_empty() || trimmed.len() > 253 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "invalid DNS query domain",
+        ));
+    }
+
+    let mut pkt = Vec::with_capacity(12 + trimmed.len() + 6);
+    pkt.extend_from_slice(&txid.to_be_bytes());
+    pkt.extend_from_slice(&[0x01, 0x00]); // Standard query, RD=1
+    pkt.extend_from_slice(&[0x00, 0x01]); // QDCOUNT=1
+    pkt.extend_from_slice(&[0x00, 0x00]); // ANCOUNT=0
+    pkt.extend_from_slice(&[0x00, 0x00]); // NSCOUNT=0
+    pkt.extend_from_slice(&[0x00, 0x00]); // ARCOUNT=0
+
+    for label in trimmed.split('.') {
+        let bytes = label.as_bytes();
+        if bytes.is_empty() || bytes.len() > 63 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid DNS label length",
+            ));
+        }
+        pkt.push(bytes.len() as u8);
+        pkt.extend_from_slice(bytes);
+    }
+    pkt.push(0); // Root label
+    pkt.extend_from_slice(&[0x00, 0x01]); // QTYPE=A
+    pkt.extend_from_slice(&[0x00, 0x01]); // QCLASS=IN
+    Ok(pkt)
+}
+
+fn skip_dns_name(pkt: &[u8], mut offset: usize) -> Option<usize> {
+    for _ in 0..128 {
+        if offset >= pkt.len() {
+            return None;
+        }
+        let len = pkt[offset];
+        if len == 0 {
+            return Some(offset + 1);
+        }
+        if (len & 0xC0) == 0xC0 {
+            return if offset + 1 < pkt.len() {
+                Some(offset + 2)
+            } else {
+                None
+            };
+        }
+        if (len & 0xC0) != 0 {
+            return None;
+        }
+        offset = offset.checked_add(1 + len as usize)?;
+    }
+    None
+}
+
+fn parse_dns_a_response(expected_txid: u16, pkt: &[u8]) -> io::Result<Option<String>> {
+    if pkt.len() < 12 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "truncated DNS response header",
+        ));
+    }
+    let txid = u16::from_be_bytes([pkt[0], pkt[1]]);
+    if txid != expected_txid {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "DNS response transaction ID mismatch",
+        ));
+    }
+    if (pkt[2] & 0x80) == 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "DNS packet is not a response",
+        ));
+    }
+
+    let rcode = pkt[3] & 0x0F;
+    match rcode {
+        0 => {}
+        2 => return Err(io::Error::other("DNS SERVFAIL")),
+        3 => return Err(io::Error::other("DNS NXDOMAIN")),
+        other => return Err(io::Error::other(format!("DNS error rcode={other}"))),
+    }
+
+    let qdcount = u16::from_be_bytes([pkt[4], pkt[5]]);
+    let ancount = u16::from_be_bytes([pkt[6], pkt[7]]);
+    let mut offset = 12usize;
+
+    for _ in 0..qdcount {
+        offset = skip_dns_name(pkt, offset).ok_or_else(|| {
+            io::Error::new(io::ErrorKind::InvalidData, "invalid DNS question name")
+        })?;
+        if offset + 4 > pkt.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "truncated DNS question",
+            ));
+        }
+        offset += 4;
+    }
+
+    for _ in 0..ancount {
+        offset = skip_dns_name(pkt, offset)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "invalid DNS answer name"))?;
+        if offset + 10 > pkt.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "truncated DNS answer header",
+            ));
+        }
+        let rtype = u16::from_be_bytes([pkt[offset], pkt[offset + 1]]);
+        let rclass = u16::from_be_bytes([pkt[offset + 2], pkt[offset + 3]]);
+        let rdlength = u16::from_be_bytes([pkt[offset + 8], pkt[offset + 9]]) as usize;
+        offset += 10;
+        if offset + rdlength > pkt.len() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "truncated DNS answer rdata",
+            ));
+        }
+        if rtype == 1 && rclass == 1 && rdlength == 4 {
+            let ip = Ipv4Addr::new(
+                pkt[offset],
+                pkt[offset + 1],
+                pkt[offset + 2],
+                pkt[offset + 3],
+            );
+            return Ok(Some(ip.to_string()));
+        }
+        offset += rdlength;
+    }
+
+    Ok(None)
 }
 
 struct CappedReader<R> {
@@ -661,5 +820,69 @@ mod tests {
             "sh\n",
             &["adblock.sh loop"]
         ));
+    }
+
+    #[test]
+    fn test_dns_a_query_and_response_parser() {
+        let q = build_dns_a_query(0x1234, "google.com").unwrap();
+        assert_eq!(&q[0..2], &[0x12, 0x34]);
+        assert_eq!(&q[12..], b"\x06google\x03com\x00\x00\x01\x00\x01");
+        assert!(build_dns_a_query(1, "").is_err());
+
+        // Valid A response returning 10.10.10.10 with compressed name pointer 0xC00C
+        let mut resp = q.clone();
+        resp[2] = 0x81; // QR=1, RD=1
+        resp[3] = 0x80; // RA=1, RCODE=0
+        resp[7] = 1; // ANCOUNT=1
+        resp.extend_from_slice(&[
+            0xC0, 0x0C, // Name ptr -> offset 12
+            0x00, 0x01, // TYPE A
+            0x00, 0x01, // CLASS IN
+            0x00, 0x00, 0x00, 0x3C, // TTL 60
+            0x00, 0x04, // RDLENGTH 4
+            10, 10, 10, 10,
+        ]);
+        assert_eq!(
+            parse_dns_a_response(0x1234, &resp).unwrap(),
+            Some("10.10.10.10".to_string())
+        );
+
+        // NODATA (ANCOUNT=0, RCODE=0) -> Ok(None)
+        let mut nodata = q.clone();
+        nodata[2] = 0x81;
+        nodata[3] = 0x80;
+        assert_eq!(parse_dns_a_response(0x1234, &nodata).unwrap(), None);
+
+        // NXDOMAIN (RCODE=3) -> Err
+        let mut nxdomain = nodata.clone();
+        nxdomain[3] = 0x83;
+        assert!(parse_dns_a_response(0x1234, &nxdomain).is_err());
+
+        // SERVFAIL (RCODE=2) -> Err
+        let mut servfail = nodata;
+        servfail[3] = 0x82;
+        assert!(parse_dns_a_response(0x1234, &servfail).is_err());
+
+        // Real UDP loopback roundtrip against an ephemeral mock DNS responder
+        let server = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let addr = server.local_addr().unwrap();
+        let handle = thread::spawn(move || {
+            let mut req = [0u8; 512];
+            let (n, peer) = server.recv_from(&mut req).unwrap();
+            let mut reply = req[..n].to_vec();
+            reply[2] = 0x81;
+            reply[3] = 0x80;
+            reply[7] = 1;
+            reply.extend_from_slice(&[
+                0xC0, 0x0C, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x1E, 0x00, 0x04, 142, 250,
+                204, 238,
+            ]);
+            server.send_to(&reply, peer).unwrap();
+        });
+        assert_eq!(
+            probe_dns_a_udp(addr, "google.com", 0xABCD).unwrap(),
+            Some("142.250.204.238".to_string())
+        );
+        handle.join().unwrap();
     }
 }

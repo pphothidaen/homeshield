@@ -171,6 +171,10 @@ release_lock() {
     fi
 }
 
+_add() {
+    awk -v a="${1:-0}" -v b="${2:-0}" 'BEGIN{printf "%d\n", a + b}'
+}
+
 acquire_lock() {
     [ "$LOCK_HELD" -eq 1 ] && return 0
     lock_parent="${PAUSED_FILE%/*}"
@@ -185,9 +189,9 @@ acquire_lock() {
         case "$pid" in
             ''|*[!0-9]*)
                 if [ "$tries" -ge 5 ] && [ "$stale_breaks" -lt 3 ]; then
-                    stale_breaks=$((stale_breaks + 1))
+                    stale_breaks=$(_add "$stale_breaks" 1)
                     rm -rf "$LOCK_DIR" 2>/dev/null
-                    tries=$((tries + 1))
+                    tries=$(_add "$tries" 1)
                     [ "$tries" -ge 30 ] && return 1
                     [ ! -e "$LOCK_DIR" ] && continue
                     sleep 1
@@ -196,9 +200,9 @@ acquire_lock() {
                 ;;
             *)
                 if ! kill -0 "$pid" 2>/dev/null && [ "$stale_breaks" -lt 3 ]; then
-                    stale_breaks=$((stale_breaks + 1))
+                    stale_breaks=$(_add "$stale_breaks" 1)
                     rm -rf "$LOCK_DIR" 2>/dev/null
-                    tries=$((tries + 1))
+                    tries=$(_add "$tries" 1)
                     [ "$tries" -ge 30 ] && return 1
                     [ ! -e "$LOCK_DIR" ] && continue
                     sleep 1
@@ -206,7 +210,7 @@ acquire_lock() {
                 fi
                 ;;
         esac
-        tries=$((tries + 1))
+        tries=$(_add "$tries" 1)
         if [ "$tries" -ge 30 ]; then
             return 1
         fi
@@ -309,6 +313,33 @@ ensure_base_hosts() {
     fi
 }
 
+_get_avail_kb() {
+    _dir="$1"
+    df -k "$_dir" 2>/dev/null | awk '
+        NR == 1 {
+            for (i = 1; i <= NF; i++) {
+                if ($i ~ /^(Available|Avail)$/) acol = i
+            }
+            next
+        }
+        NR > 1 {
+            if (acol && acol <= NF && $acol ~ /^[0-9]+$/) {
+                print $acol
+                exit
+            }
+            if (NF >= 4 && $(NF-2) ~ /^[0-9]+$/) {
+                print $(NF-2)
+                exit
+            }
+        }
+    '
+}
+
+_file_size_kb() {
+    [ -f "$1" ] || { echo 0; return 0; }
+    wc -c < "$1" 2>/dev/null | awk '{ printf "%d\n", int(($1 + 1023) / 1024) }'
+}
+
 apply_hosts() {
     ensure_base_hosts
     if [ -f "$PAUSED_FILE" ]; then
@@ -317,26 +348,49 @@ apply_hosts() {
         return 0
     fi
 
+    # C1: Stream directly from persistent BACKUP_FILE when present (avoids duplicating 15.6 MiB into RAM_HOSTS_FILE)
     src=""
-    if [ -s "$RAM_HOSTS_FILE" ]; then
-        src="$RAM_HOSTS_FILE"
-    elif [ -s "$BACKUP_FILE" ]; then
-        cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
+    if [ -s "$BACKUP_FILE" ]; then
+        src="$BACKUP_FILE"
+    elif [ -s "$RAM_HOSTS_FILE" ]; then
         src="$RAM_HOSTS_FILE"
     fi
 
     if [ -n "$src" ]; then
-        hosts_new="${SYSTEM_HOSTS_FILE}.new.$$"
-        if awk 'NR==FNR { print; next } /^0\.0\.0\.0 / { print; sub(/^0\.0\.0\.0/, "::"); print }' "$BASE_HOSTS_FILE" "$src" > "$hosts_new" 2>/dev/null \
-            && [ -s "$hosts_new" ] \
-            && mv "$hosts_new" "$SYSTEM_HOSTS_FILE"; then
-            killall -HUP dnsmasq 2>/dev/null
-            return 0
+        sys_dir="${SYSTEM_HOSTS_FILE%/*}"
+        [ "$sys_dir" = "$SYSTEM_HOSTS_FILE" ] && sys_dir="."
+        avail_kb=$(_get_avail_kb "$sys_dir")
+        src_kb=$(_file_size_kb "$src")
+        cur_kb=$(_file_size_kb "$SYSTEM_HOSTS_FILE")
+        expected_kb=$(awk -v s="$src_kb" 'BEGIN { printf "%d\n", (s * 2) + 5120 }')
+
+        # R-NEW4 / C3: Pre-write space check (atomic rename only; abort if insufficient)
+        if [ -z "$avail_kb" ] || [ "$avail_kb" -ge "$expected_kb" ]; then
+            hosts_new="${SYSTEM_HOSTS_FILE}.new.$$"
+            if awk 'NR==FNR { print; next } /^0\.0\.0\.0 / { print; sub(/^0\.0\.0\.0/, "::"); print }' "$BASE_HOSTS_FILE" "$src" > "$hosts_new" 2>/dev/null \
+                && [ -s "$hosts_new" ] \
+                && mv "$hosts_new" "$SYSTEM_HOSTS_FILE"; then
+                killall -HUP dnsmasq 2>/dev/null
+                return 0
+            fi
+            rm -f "$hosts_new"
+            return 1
+        else
+            echo "[warn] Insufficient space in ${sys_dir} (avail=${avail_kb}KB, cur=${cur_kb}KB, need=${expected_kb}KB); keeping existing ${SYSTEM_HOSTS_FILE}" >&2
+            return 1
         fi
-        rm -f "$hosts_new"
-        return 1
     fi
     return 1
+}
+
+reclaim_ram_hosts() {
+    if [ -f "$RAM_HOSTS_FILE" ] && [ "$RAM_HOSTS_FILE" != "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
+        ram_bytes=$(wc -c < "$RAM_HOSTS_FILE" 2>/dev/null | tr -d ' \t\r\n')
+        case "$ram_bytes" in ''|*[!0-9]*) ram_bytes=0 ;; esac
+        if [ "$ram_bytes" -ge 1048576 ]; then
+            rm -f "$RAM_HOSTS_FILE" 2>/dev/null
+        fi
+    fi
 }
 
 do_update() {
@@ -498,10 +552,15 @@ do_update() {
         fi
 
         if [ "$flash_changed" -eq 0 ] && grep -q "^0\.0\.0\.0 " "$SYSTEM_HOSTS_FILE" 2>/dev/null; then
+            reclaim_ram_hosts
             return 0
         fi
         apply_hosts
-        return $?
+        rc_apply=$?
+        if [ "$rc_apply" -eq 0 ]; then
+            reclaim_ram_hosts
+        fi
+        return "$rc_apply"
     fi
 
     # Fail-closed: clean up corrupted temp files, keep existing blocklist intact
@@ -528,9 +587,8 @@ do_check_inner() {
     case "$now" in ''|*[!0-9]*) now=0;; esac
     # Check if router NTP time has synchronized (valid epoch > 1700000000)
     if [ "$now" -lt 1700000000 ]; then
-        if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
-            if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-                cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
+        if [ -s "$BACKUP_FILE" ] || [ -s "$RAM_HOSTS_FILE" ]; then
+            if ! grep -q "^0\.0\.0\.0 " "$SYSTEM_HOSTS_FILE" 2>/dev/null; then
                 apply_hosts
             fi
         fi
@@ -547,10 +605,9 @@ do_check_inner() {
         fi
     fi
 
-    # Restore from persistent flash on boot if RAM is empty
-    if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
-        if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-            cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
+    # Restore from persistent flash or RAM cache if system hosts lacks blocklist
+    if [ -s "$BACKUP_FILE" ] || [ -s "$RAM_HOSTS_FILE" ]; then
+        if ! grep -q "^0\.0\.0\.0 " "$SYSTEM_HOSTS_FILE" 2>/dev/null; then
             apply_hosts
         fi
     fi
@@ -569,12 +626,8 @@ do_check() {
 
 do_start() {
     rm -f "$PAUSED_FILE"
-    if [ ! -f "$RAM_HOSTS_FILE" ] || [ ! -s "$RAM_HOSTS_FILE" ]; then
-        if [ -f "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-            cp "$BACKUP_FILE" "$RAM_HOSTS_FILE"
-        else
-            do_update
-        fi
+    if [ ! -s "$BACKUP_FILE" ] && [ ! -s "$RAM_HOSTS_FILE" ]; then
+        do_update
     fi
     apply_hosts
 }

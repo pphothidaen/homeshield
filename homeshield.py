@@ -618,6 +618,53 @@ def test_sinkhole(ip: str = ROUTER_IP) -> None:
         print(f"  {d:<30} -> Real IP: {val} [{status}]")
 
 
+def reboot_router(ip: str = ROUTER_IP, assume_yes: bool = False) -> int:
+    """Safely reboot the router via Telnet and wait for Telnet port 23 to come back."""
+    ip = _validate_router_ip(ip)
+    if not assume_yes:
+        try:
+            answer = input(f"Reboot router at {ip}? Active connections will drop temporarily. [y/N]: ")
+        except (EOFError, KeyboardInterrupt):
+            print("\n[-] Reboot aborted.")
+            return 1
+        if answer.strip().lower() not in ("y", "yes"):
+            print("[-] Reboot aborted.")
+            return 1
+
+    sock, run_cmd = get_telnet_session(ip)
+    try:
+        print(f"[*] Sending reboot command to {ip}...")
+        try:
+            run_cmd("reboot || /sbin/reboot")
+        except (OSError, EOFError):
+            # Router closes the Telnet connection as it reboots.
+            pass
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
+
+    if TelnetClient is None:
+        raise RuntimeError("Core ZTE telnet module not found.")
+
+    print("[*] Waiting 15s for router to shut down...")
+    time.sleep(15)
+    print(f"[*] Polling Telnet ({ip}:23) every 5s (timeout: 300s)...")
+    deadline = time.monotonic() + 300
+    while True:
+        if TelnetClient.probe_telnet(ip, timeout=2.0):
+            print(f"[+] Router {ip} is back online (Telnet port 23 reachable).")
+            return 0
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(5, remaining))
+
+    print(f"[-] Timed out waiting for router {ip} (Telnet port 23) after 300s.")
+    return 1
+
+
 def handle_tv_command(args) -> int:
     args.ip = _validate_router_ip(args.ip)
     from core.tv_manager import TVManager
@@ -808,6 +855,7 @@ def main() -> int:
         choices=[
             "deploy", "uninstall", "status", "start", "stop", "pause", "resume",
             "toggle", "update", "check", "test", "whitelist", "tv", "device", "unlock-config",
+            "reboot",
         ],
         help="Action to execute",
     )
@@ -835,6 +883,7 @@ def main() -> int:
     parser.add_argument("--iv", default="", help="Custom config.bin decryption IV (or hex:<16-byte-hex>)")
     parser.add_argument("--inspect-only", action="store_true", help="Only inspect config.bin header without decrypting")
     parser.add_argument("--allow-remote-admin", action="store_true", help="Opt-in: enable SuperAdmin RemoteAccess WAN ACL in unlock-config")
+    parser.add_argument("--yes", action="store_true", help="Skip confirmation prompt for reboot")
     args = parser.parse_args()
 
     _ACTIVE_AUTH_OPTS["telnet_user"] = args.telnet_user.strip() if args.telnet_user else None
@@ -872,6 +921,8 @@ def main() -> int:
     elif args.action == "whitelist":
         manage_whitelist(args.whitelist_action, args.domain, args.ip)
         return 0
+    elif args.action == "reboot":
+        return reboot_router(args.ip, assume_yes=args.yes)
 
     return 0
 

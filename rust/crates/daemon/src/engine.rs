@@ -243,31 +243,46 @@ impl<S: SystemOps> AdblockEngine<S> {
             return Ok(true);
         }
 
-        let mut src = if is_nonempty_file(&self.config.ram_hosts_file) {
+        let src = if is_nonempty_file(&self.config.ram_hosts_file) {
             self.config.ram_hosts_file.clone()
         } else if is_nonempty_file(&self.config.backup_file) {
-            ensure_parent_dir(&self.config.ram_hosts_file)?;
-            if fs::copy(&self.config.backup_file, &self.config.ram_hosts_file).is_ok() {
-                self.config.ram_hosts_file.clone()
-            } else {
-                let _ = fs::remove_file(&self.config.ram_hosts_file);
-                self.config.backup_file.clone()
-            }
+            self.config.backup_file.clone()
         } else {
             return Ok(false);
         };
+
+        let sys_dir = self
+            .config
+            .system_hosts_file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("/var/tmp"));
+        if let Ok(df_out) = self
+            .sys
+            .run_command("df", &["-k", &sys_dir.to_string_lossy()])
+        {
+            if df_out.status_code == 0 {
+                if let Some(avail_kb) = parse_df_avail_kb(&df_out.stdout) {
+                    let src_kb = file_len(&src).div_ceil(1024);
+                    let expected_kb = (src_kb * 2) + 5120;
+                    if avail_kb < expected_kb {
+                        eprintln!(
+                            "[warn] Insufficient space in {} ({avail_kb} KB < {expected_kb} KB needed for atomic swap); aborting fail-safe",
+                            sys_dir.display()
+                        );
+                        return Ok(false);
+                    }
+                }
+            }
+        }
 
         let base_content = fs::read_to_string(&self.config.base_hosts_file).unwrap_or_default();
         let tmp_hosts = sibling_pid_temp_path(&self.config.system_hosts_file, "new");
         ensure_parent_dir(&tmp_hosts)?;
 
-        let write_dual_to = |source: &Path, dest: &Path, exclusive_new: bool| -> io::Result<()> {
+        let write_dual_to = |source: &Path, dest: &Path| -> io::Result<()> {
             let src_file = File::open(source)?;
-            let dest_file = if exclusive_new {
-                create_exclusive_temp_file(dest)?
-            } else {
-                File::create(dest)?
-            };
+            let dest_file = create_exclusive_temp_file(dest)?;
             write_dual_stack_hosts(
                 &base_content,
                 BufReader::with_capacity(128 * 1024, src_file),
@@ -276,7 +291,7 @@ impl<S: SystemOps> AdblockEngine<S> {
             Ok(())
         };
 
-        match write_dual_to(&src, &tmp_hosts, true) {
+        match write_dual_to(&src, &tmp_hosts) {
             Ok(()) => {
                 if let Err(err) = fs::rename(&tmp_hosts, &self.config.system_hosts_file) {
                     let _ = fs::remove_file(&tmp_hosts);
@@ -284,26 +299,19 @@ impl<S: SystemOps> AdblockEngine<S> {
                 }
             }
             Err(err) if is_no_space(&err) => {
-                // Low-tmpfs fallback (e.g., 50 MB /var tmpfs with 550k+ dual-stack entries):
-                // 1. Delete partial temp file immediately so /var is never left 100% full.
+                // Fail-safe R-NEW4 abort: delete partial temp file and preserve existing system_hosts_file.
                 let _ = fs::remove_file(&tmp_hosts);
-                // 2. If Flash backup matches RAM cache, drop redundant RAM copy to reclaim tmpfs/RAM.
                 if src == self.config.ram_hosts_file
                     && is_nonempty_file(&self.config.backup_file)
                     && file_len(&self.config.backup_file) == file_len(&self.config.ram_hosts_file)
                 {
                     let _ = fs::remove_file(&self.config.ram_hosts_file);
-                    src = self.config.backup_file.clone();
                 }
-                // 3. Stream directly into system_hosts_file in-place (dnsmasq reloads on SIGHUP below).
-                ensure_parent_dir(&self.config.system_hosts_file)?;
-                if let Err(direct_err) = write_dual_to(&src, &self.config.system_hosts_file, false)
-                {
-                    if let Ok(base) = fs::read(&self.config.base_hosts_file) {
-                        let _ = fs::write(&self.config.system_hosts_file, &base);
-                    }
-                    return Err(direct_err);
-                }
+                eprintln!(
+                    "[warn] ENOSPC during atomic hosts staging for {}; preserving existing system hosts",
+                    self.config.system_hosts_file.display()
+                );
+                return Ok(false);
             }
             Err(err) => {
                 let _ = fs::remove_file(&tmp_hosts);
@@ -545,9 +553,12 @@ impl<S: SystemOps> AdblockEngine<S> {
             && file_len(&self.config.system_hosts_file) < min_applied_len;
 
         let now = self.sys.now_epoch();
+        const LOW_TMPFS_RECLAIM_THRESHOLD_BYTES: u64 = 1_048_576;
         if now < MIN_VALID_NTP_EPOCH {
             if needs_flash_restore {
-                if !is_nonempty_file(&self.config.ram_hosts_file) {
+                if !is_nonempty_file(&self.config.ram_hosts_file)
+                    && file_len(&self.config.backup_file) < LOW_TMPFS_RECLAIM_THRESHOLD_BYTES
+                {
                     ensure_parent_dir(&self.config.ram_hosts_file)?;
                     if fs::copy(&self.config.backup_file, &self.config.ram_hosts_file).is_err() {
                         let _ = fs::remove_file(&self.config.ram_hosts_file);
@@ -582,7 +593,9 @@ impl<S: SystemOps> AdblockEngine<S> {
         }
 
         if needs_flash_restore {
-            if !is_nonempty_file(&self.config.ram_hosts_file) {
+            if !is_nonempty_file(&self.config.ram_hosts_file)
+                && file_len(&self.config.backup_file) < LOW_TMPFS_RECLAIM_THRESHOLD_BYTES
+            {
                 ensure_parent_dir(&self.config.ram_hosts_file)?;
                 if fs::copy(&self.config.backup_file, &self.config.ram_hosts_file).is_err() {
                     let _ = fs::remove_file(&self.config.ram_hosts_file);
@@ -822,6 +835,23 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
         return Err(err);
     }
     Ok(())
+}
+
+fn parse_df_avail_kb(stdout: &str) -> Option<u64> {
+    let mut last_avail: Option<u64> = None;
+    for line in stdout.lines() {
+        let trimmed = line.trim();
+        if trimmed.is_empty() || trimmed.starts_with("Filesystem") {
+            continue;
+        }
+        let cols: Vec<&str> = trimmed.split_whitespace().collect();
+        if cols.len() >= 4 {
+            if let Ok(avail) = cols[3].parse::<u64>() {
+                last_avail = Some(avail);
+            }
+        }
+    }
+    last_avail
 }
 
 fn read_u64_file(path: &Path) -> Option<u64> {

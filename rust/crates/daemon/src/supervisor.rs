@@ -1,14 +1,33 @@
-use crate::engine::{file_len, is_nonempty_file, min_applied_hosts_len, AdblockEngine};
+use crate::engine::{
+    file_len, is_nonempty_file, min_applied_hosts_len, write_atomic, AdblockEngine,
+    MIN_VALID_NTP_EPOCH,
+};
 use crate::system::SystemOps;
-use std::fs;
+use std::fs::{self, OpenOptions};
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::UNIX_EPOCH;
 
 pub const DEFAULT_CHECK_INTERVAL_SECS: u64 = 1800;
 pub const DEFAULT_WATCHDOG_SLEEP_SECS: u64 = 5;
 /// Re-verify iptables/routing every 6 ticks (6 * 5s = 30s) to slash fork/exec load by 6x
 /// while keeping zero-fork RAM hosts & display checks responsive every 5s.
 pub const DEFAULT_FIREWALL_TICK_STRIDE: u64 = 6;
+/// Check for stuck ZTE Deceive Mode / DNS poisoning every 12 ticks (12 * 5s = 60s).
+pub const DEFAULT_HEAL_TICK_STRIDE: u64 = 12;
+/// Log memory telemetry & check memory guard every 60 ticks (60 * 5s = 300s).
+pub const DEFAULT_MEM_TICK_STRIDE: u64 = 60;
+pub const DEFAULT_MEM_LOG_PATH: &str = "/var/tmp/hs-mem.log";
+pub const MAX_MEM_LOG_LINES: usize = 288;
+pub const DEFAULT_DECEIVE_CONF_PATH: &str = "/var/tmp/deceive.conf";
+pub const DEFAULT_HEAL_LOG_PATH: &str = "/var/tmp/homeshield-heal.log";
+pub const DEFAULT_LAST_AUTOREBOOT_PATH: &str = "/userconfig/homeshield.last_autoreboot";
+pub const DEFAULT_KILL_SWITCH_PATH: &str = "/userconfig/homeshield.disable";
+pub const DEFAULT_FORENSICS_DIR: &str = "/var/tmp/hs-forensics";
+pub const AUTO_REBOOT_COOLDOWN_SECS: u64 = 21_600;
+pub const STALE_BLOCKLIST_AGE_SECS: u64 = 172_800;
+pub const STALE_WARN_RATE_LIMIT_SECS: u64 = 3_600;
+const MAX_HEAL_LOG_BYTES: usize = 32 * 1024;
 
 pub struct Supervisor<S: SystemOps> {
     pub engine: AdblockEngine<S>,
@@ -18,6 +37,19 @@ pub struct Supervisor<S: SystemOps> {
     pub sleep_secs: u64,
     pub tick_count: u64,
     pub firewall_tick_stride: u64,
+    pub heal_tick_stride: u64,
+    pub mem_tick_stride: u64,
+    pub mem_log_path: PathBuf,
+    pub meminfo_path: PathBuf,
+    pub mem_guard_active: bool,
+    pub deceive_conf_path: PathBuf,
+    pub heal_log_path: PathBuf,
+    pub last_autoreboot_path: PathBuf,
+    pub kill_switch_path: PathBuf,
+    pub forensics_dir: PathBuf,
+    pub deceive_consecutive_hits: u8,
+    pub heal_fail_count: u8,
+    pub last_stale_warn_epoch: u64,
 }
 
 impl<S: SystemOps> Supervisor<S> {
@@ -30,6 +62,19 @@ impl<S: SystemOps> Supervisor<S> {
             sleep_secs: DEFAULT_WATCHDOG_SLEEP_SECS,
             tick_count: 0,
             firewall_tick_stride: DEFAULT_FIREWALL_TICK_STRIDE,
+            heal_tick_stride: DEFAULT_HEAL_TICK_STRIDE,
+            mem_tick_stride: DEFAULT_MEM_TICK_STRIDE,
+            mem_log_path: PathBuf::from(DEFAULT_MEM_LOG_PATH),
+            meminfo_path: PathBuf::from("/proc/meminfo"),
+            mem_guard_active: false,
+            deceive_conf_path: PathBuf::from(DEFAULT_DECEIVE_CONF_PATH),
+            heal_log_path: PathBuf::from(DEFAULT_HEAL_LOG_PATH),
+            last_autoreboot_path: PathBuf::from(DEFAULT_LAST_AUTOREBOOT_PATH),
+            kill_switch_path: PathBuf::from(DEFAULT_KILL_SWITCH_PATH),
+            forensics_dir: PathBuf::from(DEFAULT_FORENSICS_DIR),
+            deceive_consecutive_hits: 0,
+            heal_fail_count: 0,
+            last_stale_warn_epoch: 0,
         }
     }
 
@@ -306,8 +351,579 @@ impl<S: SystemOps> Supervisor<S> {
         );
     }
 
+    /// Detect and heal stuck ZTE Deceive Mode, captive DNAT rules, and ICMP DROP
+    /// while WAN (`ppp0` + `8.8.8.8` ICMP) is confirmed up.
+    ///
+    /// G4 Multi-Signal Decision Rule:
+    /// Requires `WAN_UP && (S1 || S2 || S3) && deceive_consecutive_hits >= 2`.
+    /// `S4` (UDP DNS probe `127.0.0.1:53` returning `10.10.10.10` or error) alone
+    /// without `(S1 || S2 || S3)` logs a warning only and never heals, HUPs, or reboots.
+    pub fn heal_deceive_mode(&mut self) {
+        if self.kill_switch_path.exists() {
+            return;
+        }
+
+        if !self.is_wan_up() {
+            self.deceive_consecutive_hits = 0;
+            self.heal_fail_count = 0;
+            return;
+        }
+
+        let conf_raw = fs::read_to_string(&self.deceive_conf_path).ok();
+        let conf_enabled = conf_raw
+            .as_deref()
+            .map(is_deceive_conf_enabled)
+            .unwrap_or(false);
+        let (nat_prerouting_stdout, dnat_rules) = self.read_deceive_dnat_rules();
+        let (input_stdout, icmp_drop_rules) = self.read_deceive_icmp_drop_rules();
+        let firmware_deceive =
+            conf_enabled || !dnat_rules.is_empty() || !icmp_drop_rules.is_empty();
+
+        if firmware_deceive {
+            self.deceive_consecutive_hits = self.deceive_consecutive_hits.saturating_add(1);
+            if self.deceive_consecutive_hits < 2 {
+                return;
+            }
+
+            self.write_forensic_snapshot(
+                conf_raw.as_deref(),
+                &nat_prerouting_stdout,
+                &input_stdout,
+            );
+
+            if self.engine.config.dry_run {
+                self.deceive_consecutive_hits = 0;
+                let planned = self.describe_planned_heal(
+                    conf_enabled,
+                    dnat_rules.len(),
+                    icmp_drop_rules.len(),
+                );
+                self.append_heal_log(&format!("[DRY_RUN] would heal deceive mode: {planned}"));
+                self.maybe_auto_reboot();
+                return;
+            }
+
+            let primary_ok = self.run_primary_deceive_heal(
+                conf_raw.as_deref(),
+                conf_enabled,
+                &dnat_rules,
+                &icmp_drop_rules,
+            );
+            self.deceive_consecutive_hits = 0;
+
+            if primary_ok {
+                match self.engine.sys.probe_local_dns_a("google.com") {
+                    Ok(Some(ip)) if ip == "10.10.10.10" => {
+                        self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                        self.append_heal_log(
+                            "post-heal DNS verification failed: 127.0.0.1:53 returned 10.10.10.10",
+                        );
+                    }
+                    Err(err) => {
+                        self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                        self.append_heal_log(&format!(
+                            "post-heal DNS verification failed: 127.0.0.1:53 probe error ({err})"
+                        ));
+                    }
+                    Ok(Some(_)) | Ok(None) => {
+                        self.heal_fail_count = 0;
+                    }
+                }
+            } else {
+                self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+            }
+
+            self.maybe_auto_reboot();
+        } else {
+            self.deceive_consecutive_hits = 0;
+            match self.engine.sys.probe_local_dns_a("google.com") {
+                Ok(Some(ip)) if ip == "10.10.10.10" => {
+                    self.append_heal_log(
+                        "[warn] S4 DNS probe returned 10.10.10.10 without S1/S2/S3 firmware signals; skipping heal/HUP/reboot",
+                    );
+                }
+                Err(err) => {
+                    self.append_heal_log(&format!(
+                        "[warn] S4 DNS probe failed ({err}) without S1/S2/S3 firmware signals; skipping heal/HUP/reboot"
+                    ));
+                }
+                Ok(Some(_)) | Ok(None) => {
+                    self.heal_fail_count = 0;
+                }
+            }
+        }
+    }
+
+    fn is_wan_up(&self) -> bool {
+        let Ok(route_out) = self.engine.sys.run_command("ip", &["route"]) else {
+            return false;
+        };
+        if route_out.status_code != 0 || !has_default_ppp0_route(&route_out.stdout) {
+            return false;
+        }
+        self.engine
+            .sys
+            .run_command("ping", &["-c", "1", "-T", "2", "8.8.8.8"])
+            .map(|o| o.status_code == 0)
+            .unwrap_or(false)
+    }
+
+    fn read_deceive_dnat_rules(&self) -> (String, Vec<Vec<String>>) {
+        let Ok(out) = self
+            .engine
+            .sys
+            .run_command("iptables", &["-t", "nat", "-S", "PREROUTING"])
+        else {
+            return (String::new(), Vec::new());
+        };
+        if out.status_code != 0 {
+            return (out.stdout, Vec::new());
+        }
+        let rules = out
+            .stdout
+            .lines()
+            .filter_map(parse_deceive_prerouting_rule)
+            .collect();
+        (out.stdout, rules)
+    }
+
+    fn read_deceive_icmp_drop_rules(&self) -> (String, Vec<Vec<String>>) {
+        let iface = self.engine.config.lan_bridge_iface.as_str();
+        if let Ok(out) = self.engine.sys.run_command("iptables", &["-S", "INPUT"]) {
+            if out.status_code == 0 {
+                let rules = out
+                    .stdout
+                    .lines()
+                    .filter_map(|line| parse_deceive_input_icmp_drop(line, iface))
+                    .collect();
+                return (out.stdout, rules);
+            }
+        }
+        let icmp_check = [
+            "-C",
+            "INPUT",
+            "-i",
+            iface,
+            "-p",
+            "icmp",
+            "--icmp-type",
+            "8",
+            "-j",
+            "DROP",
+        ];
+        let present = self
+            .engine
+            .sys
+            .run_command("iptables", &icmp_check)
+            .map(|o| o.status_code == 0)
+            .unwrap_or(false);
+        if present {
+            (
+                String::new(),
+                vec![icmp_check[2..].iter().map(|s| (*s).to_string()).collect()],
+            )
+        } else {
+            (String::new(), Vec::new())
+        }
+    }
+
+    fn describe_planned_heal(
+        &self,
+        conf_enabled: bool,
+        dnat_count: usize,
+        icmp_drop_count: usize,
+    ) -> String {
+        let mut actions: Vec<String> = Vec::new();
+        if conf_enabled {
+            actions.push("deceive.conf Enable=0".to_string());
+        }
+        if dnat_count > 0 {
+            actions.push(format!("delete {dnat_count} DNAT rule(s)"));
+        }
+        if icmp_drop_count > 0 {
+            actions.push(format!(
+                "delete {icmp_drop_count} INPUT icmp DROP rule(s) on {}",
+                self.engine.config.lan_bridge_iface
+            ));
+        }
+        actions.push("dnsmasq HUP".to_string());
+        actions.join("; ")
+    }
+
+    fn write_forensic_snapshot(
+        &self,
+        conf_raw: Option<&str>,
+        nat_prerouting_stdout: &str,
+        input_stdout: &str,
+    ) {
+        if self.forensics_dir.starts_with("/userconfig") {
+            return;
+        }
+        if fs::create_dir_all(&self.forensics_dir).is_err() {
+            return;
+        }
+        let snap1 = self.forensics_dir.join("snap-1");
+        let snap2 = self.forensics_dir.join("snap-2");
+        let snap3 = self.forensics_dir.join("snap-3");
+        if snap2.exists() {
+            let _ = fs::rename(&snap2, &snap3);
+        }
+        if snap1.exists() {
+            let _ = fs::rename(&snap1, &snap2);
+        }
+
+        let now = self.engine.sys.now_epoch();
+        let ts = self.engine.sys.format_timestamp(now);
+        let hosts_path = &self.engine.config.system_hosts_file;
+        let hosts_meta = match fs::metadata(hosts_path) {
+            Ok(m) => {
+                let mod_epoch = m
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| d.as_secs())
+                    .unwrap_or(0);
+                format!(
+                    "exists=true is_file={} len={} modified_epoch={mod_epoch}",
+                    m.is_file(),
+                    m.len()
+                )
+            }
+            Err(err) => format!("exists=false err={err}"),
+        };
+        let conf_section = conf_raw.unwrap_or("<absent>");
+        let snapshot = format!(
+            "timestamp={ts} epoch={now}\n\
+             system_hosts_path={} {hosts_meta}\n\
+             === deceive.conf ===\n\
+             {conf_section}\n\
+             === iptables -t nat -S PREROUTING ===\n\
+             {nat_prerouting_stdout}\n\
+             === iptables -S INPUT ===\n\
+             {input_stdout}\n",
+            hosts_path.display()
+        );
+        let _ = write_atomic(&snap1, snapshot.as_bytes());
+    }
+
+    fn run_primary_deceive_heal(
+        &self,
+        conf_raw: Option<&str>,
+        conf_enabled: bool,
+        dnat_rules: &[Vec<String>],
+        icmp_drop_rules: &[Vec<String>],
+    ) -> bool {
+        let mut ok = true;
+        let mut actions: Vec<String> = Vec::new();
+
+        if conf_enabled {
+            if let Some(raw) = conf_raw {
+                let rewritten = disable_deceive_conf_content(raw);
+                match write_atomic(&self.deceive_conf_path, rewritten.as_bytes()) {
+                    Ok(()) => actions.push("deceive.conf Enable=0".to_string()),
+                    Err(err) => {
+                        ok = false;
+                        actions.push(format!("deceive.conf write err: {err}"));
+                    }
+                }
+            }
+        }
+
+        let mut deleted_dnat = 0usize;
+        for rule_tokens in dnat_rules {
+            let mut del_args: Vec<&str> = Vec::with_capacity(rule_tokens.len() + 4);
+            del_args.extend_from_slice(&["-t", "nat", "-D", "PREROUTING"]);
+            del_args.extend(rule_tokens.iter().map(String::as_str));
+            match self.engine.sys.run_command("iptables", &del_args) {
+                Ok(out) if out.status_code == 0 => deleted_dnat += 1,
+                _ => ok = false,
+            }
+        }
+        if deleted_dnat > 0 {
+            actions.push(format!("deleted {deleted_dnat} DNAT rule(s)"));
+        }
+
+        let iface = self.engine.config.lan_bridge_iface.as_str();
+        let mut deleted_icmp = 0usize;
+        for rule_tokens in icmp_drop_rules {
+            let mut del_args: Vec<&str> = Vec::with_capacity(rule_tokens.len() + 2);
+            del_args.extend_from_slice(&["-D", "INPUT"]);
+            del_args.extend(rule_tokens.iter().map(String::as_str));
+            match self.engine.sys.run_command("iptables", &del_args) {
+                Ok(out) if out.status_code == 0 => deleted_icmp += 1,
+                _ => ok = false,
+            }
+        }
+        if deleted_icmp > 0 {
+            actions.push(format!("deleted INPUT icmp DROP on {iface}"));
+        }
+
+        if self.engine.sys.signal_dnsmasq_hup().is_ok() {
+            actions.push("dnsmasq HUP".to_string());
+        } else {
+            ok = false;
+            actions.push("dnsmasq HUP failed".to_string());
+        }
+
+        self.append_heal_log(&format!(
+            "primary deceive heal (ok={ok}): {}",
+            actions.join("; ")
+        ));
+        ok
+    }
+
+    fn maybe_auto_reboot(&mut self) {
+        if !self.engine.config.auto_reboot || self.heal_fail_count < 3 {
+            return;
+        }
+        let now = self.engine.sys.now_epoch();
+        let last_reboot = fs::read_to_string(&self.last_autoreboot_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        if let Some(prev) = last_reboot {
+            if now.saturating_sub(prev) < AUTO_REBOOT_COOLDOWN_SECS {
+                return;
+            }
+        }
+
+        if self.engine.config.dry_run {
+            self.append_heal_log(&format!(
+                "[DRY_RUN] would trigger auto-reboot after {} consecutive failed heal cycles",
+                self.heal_fail_count
+            ));
+            return;
+        }
+
+        if let Err(err) = write_atomic(&self.last_autoreboot_path, format!("{now}\n").as_bytes()) {
+            self.append_heal_log(&format!(
+                "auto-reboot aborted: failed writing {}: {err}",
+                self.last_autoreboot_path.display()
+            ));
+            return;
+        }
+
+        self.append_heal_log(&format!(
+            "auto-reboot triggered after {} consecutive failed heal cycles",
+            self.heal_fail_count
+        ));
+        self.heal_fail_count = 0;
+
+        let reboot_ok = self
+            .engine
+            .sys
+            .run_command("reboot", &[])
+            .map(|o| o.status_code == 0)
+            .unwrap_or(false);
+        if !reboot_ok {
+            let _ = self.engine.sys.run_command("/sbin/reboot", &[]);
+        }
+    }
+
+    /// Warn to `heal_log_path` (rate-limited) if `last_epoch_file` is older than 48 hours.
+    pub fn check_stale_blocklist(&mut self) {
+        let now = self.engine.sys.now_epoch();
+        if now < MIN_VALID_NTP_EPOCH {
+            return;
+        }
+        let Some(last_epoch) = fs::read_to_string(&self.engine.config.last_epoch_file)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok())
+        else {
+            return;
+        };
+        if last_epoch < MIN_VALID_NTP_EPOCH {
+            return;
+        }
+        let age = now.saturating_sub(last_epoch);
+        if age > STALE_BLOCKLIST_AGE_SECS
+            && now.saturating_sub(self.last_stale_warn_epoch) >= STALE_WARN_RATE_LIMIT_SECS
+        {
+            self.last_stale_warn_epoch = now;
+            self.append_heal_log(&format!(
+                "[warn] Stale blocklist detected: last_epoch={last_epoch} age={age}s (> {STALE_BLOCKLIST_AGE_SECS}s)"
+            ));
+        }
+    }
+
+    /// Check `/var/tmp` tmpfs usage via `df -k /var/tmp`.
+    /// If usage > 85%, prunes old `snap-*` entries in `forensics_dir` (never `/userconfig`).
+    /// Returns `false` if usage > 95% so callers skip telemetry writes temporarily.
+    pub fn check_tmpfs_guard(&self) -> bool {
+        let Ok(out) = self.engine.sys.run_command("df", &["-k", "/var/tmp"]) else {
+            return true;
+        };
+        if out.status_code != 0 {
+            return true;
+        }
+        let Some(pct) = parse_df_use_pct(&out.stdout) else {
+            return true;
+        };
+        if pct > 85 {
+            if !self.forensics_dir.starts_with("/userconfig") {
+                if let Ok(entries) = fs::read_dir(&self.forensics_dir) {
+                    for entry in entries.flatten() {
+                        if let Some(name) = entry.file_name().to_str() {
+                            if name.starts_with("snap-") {
+                                let p = entry.path();
+                                if p.is_dir() {
+                                    let _ = fs::remove_dir_all(&p);
+                                } else {
+                                    let _ = fs::remove_file(&p);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            self.append_heal_log(&format!(
+                "[warn] tmpfs usage at {pct}% (>85%); pruned old forensics in {}",
+                self.forensics_dir.display()
+            ));
+        }
+        if pct > 95 {
+            self.append_heal_log(&format!(
+                "[warn] tmpfs usage critical ({pct}% >95%); pausing telemetry writes to preserve heal headroom"
+            ));
+            return false;
+        }
+        true
+    }
+
+    /// Read `meminfo_path` for `MemFree`/`MemAvailable` and append 1 telemetry line
+    /// (`<epoch> MemFree=<kb> MemAvailable=<kb>`) to `mem_log_path`, capped at `MAX_MEM_LOG_LINES`.
+    /// Never writes to `/userconfig` to avoid flash wear.
+    pub fn log_mem_telemetry(&self) {
+        if self.mem_log_path.starts_with("/userconfig") {
+            return;
+        }
+        let Ok(content) = fs::read_to_string(&self.meminfo_path) else {
+            return;
+        };
+        let (mem_free, mem_available) = parse_meminfo_kb(&content);
+        if mem_free.is_none() && mem_available.is_none() {
+            return;
+        }
+
+        if let Some(parent) = self.mem_log_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+
+        let now = self.engine.sys.now_epoch();
+        let free_kb = mem_free.unwrap_or(0);
+        let avail_kb = mem_available.unwrap_or(0);
+        let entry = format!("{now} MemFree={free_kb} MemAvailable={avail_kb}");
+
+        let mut lines: Vec<String> = fs::read_to_string(&self.mem_log_path)
+            .unwrap_or_default()
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_string)
+            .collect();
+        lines.push(entry);
+        if lines.len() > MAX_MEM_LOG_LINES {
+            let drain_count = lines.len() - MAX_MEM_LOG_LINES;
+            lines.drain(..drain_count);
+        }
+        let mut body = lines.join("\n");
+        body.push('\n');
+        let _ = write_atomic(&self.mem_log_path, body.as_bytes());
+    }
+
+    /// Enforce low-memory guard with hysteresis (`mem_guard_low_kb` -> `mem_guard_recover_kb`).
+    pub fn check_mem_guard(&mut self) {
+        if self.kill_switch_path.exists() {
+            return;
+        }
+        let Ok(content) = fs::read_to_string(&self.meminfo_path) else {
+            return;
+        };
+        let (mem_free, mem_available) = parse_meminfo_kb(&content);
+        let Some(avail_kb) = mem_available.or(mem_free) else {
+            return;
+        };
+
+        let low_kb = self.engine.config.mem_guard_low_kb;
+        let recover_kb = self.engine.config.mem_guard_recover_kb;
+
+        if !self.mem_guard_active && avail_kb < low_kb {
+            if self.engine.config.dry_run {
+                self.append_heal_log(&format!(
+                    "[DRY_RUN] mem_guard would stop sinkhole: avail={avail_kb}kB < low={low_kb}kB"
+                ));
+            } else {
+                self.mem_guard_active = true;
+                match self.engine.do_stop() {
+                    Ok(()) => self.append_heal_log(&format!(
+                        "mem_guard activated: stopped sinkhole (avail={avail_kb}kB < low={low_kb}kB)"
+                    )),
+                    Err(err) => self.append_heal_log(&format!(
+                        "mem_guard activated: do_stop failed ({err}) (avail={avail_kb}kB < low={low_kb}kB)"
+                    )),
+                }
+            }
+        } else if self.mem_guard_active && avail_kb >= recover_kb {
+            if self.engine.config.dry_run {
+                self.append_heal_log(&format!(
+                    "[DRY_RUN] mem_guard would recover sinkhole: avail={avail_kb}kB >= recover={recover_kb}kB"
+                ));
+            } else {
+                self.mem_guard_active = false;
+                match self.engine.do_start() {
+                    Ok(_) => self.append_heal_log(&format!(
+                        "mem_guard recovered: started sinkhole (avail={avail_kb}kB >= recover={recover_kb}kB)"
+                    )),
+                    Err(err) => self.append_heal_log(&format!(
+                        "mem_guard recovered: do_start failed ({err}) (avail={avail_kb}kB >= recover={recover_kb}kB)"
+                    )),
+                }
+            }
+        }
+    }
+
+    fn append_heal_log(&self, msg: &str) {
+        if let Some(parent) = self.heal_log_path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = fs::create_dir_all(parent);
+            }
+        }
+        let ts = self
+            .engine
+            .sys
+            .format_timestamp(self.engine.sys.now_epoch());
+        let entry = format!("[{ts}] {msg}\n");
+        let existing_len = file_len(&self.heal_log_path) as usize;
+        if existing_len.saturating_add(entry.len()) > MAX_HEAL_LOG_BYTES {
+            let mut kept = fs::read_to_string(&self.heal_log_path).unwrap_or_default();
+            let keep_target = MAX_HEAL_LOG_BYTES / 2;
+            if kept.len() > keep_target {
+                let start = kept.len() - keep_target;
+                let aligned = kept[start..]
+                    .find('\n')
+                    .map(|rel| start + rel + 1)
+                    .unwrap_or(kept.len());
+                kept = kept[aligned..].to_string();
+            }
+            kept.push_str(&entry);
+            let _ = write_atomic(&self.heal_log_path, kept.as_bytes());
+        } else if let Ok(mut f) = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.heal_log_path)
+        {
+            let _ = f.write_all(entry.as_bytes());
+        }
+    }
+
     /// Execute one watchdog supervision cycle.
     pub fn tick(&mut self) {
+        if self.kill_switch_path.exists() {
+            self.tick_count = self.tick_count.wrapping_add(1);
+            self.secs_since_last_check = self.secs_since_last_check.saturating_add(self.sleep_secs);
+            return;
+        }
+
         #[allow(clippy::manual_is_multiple_of)]
         // MSRV 1.83 compatibility in cross-compile container
         if self.firewall_tick_stride <= 1 || self.tick_count % self.firewall_tick_stride == 0 {
@@ -315,12 +931,23 @@ impl<S: SystemOps> Supervisor<S> {
         } else if self.engine.config.enable_tty_display_hook {
             self.handle_display_hook();
         }
+        #[allow(clippy::manual_is_multiple_of)]
+        if self.heal_tick_stride <= 1 || self.tick_count % self.heal_tick_stride == 0 {
+            self.heal_deceive_mode();
+        }
+        #[allow(clippy::manual_is_multiple_of)]
+        if self.mem_tick_stride <= 1 || self.tick_count % self.mem_tick_stride == 0 {
+            if self.check_tmpfs_guard() {
+                self.log_mem_telemetry();
+            }
+            self.check_mem_guard();
+        }
         self.tick_count = self.tick_count.wrapping_add(1);
 
         // Self-healing guard: restore sinkhole immediately if RAM cache vanished OR if firmware
         // (e.g. ZTE cspd during WAN reconnect) wiped /var/tmp/hosts smaller than active blocklist.
         let cfg = &self.engine.config;
-        if !cfg.paused_file.exists() {
+        if !self.mem_guard_active && !cfg.paused_file.exists() {
             let active_src = if is_nonempty_file(&cfg.ram_hosts_file) {
                 Some(&cfg.ram_hosts_file)
             } else if is_nonempty_file(&cfg.backup_file) {
@@ -339,13 +966,16 @@ impl<S: SystemOps> Supervisor<S> {
             }
         }
 
-        if !self.checked_once || self.secs_since_last_check >= self.check_interval_secs {
+        if !self.mem_guard_active
+            && (!self.checked_once || self.secs_since_last_check >= self.check_interval_secs)
+        {
             if let Err(err) = self.engine.do_check() {
                 eprintln!("[warn] Periodic do_check failed: {err}");
             }
             self.checked_once = true;
             self.secs_since_last_check = 0;
         }
+        self.check_stale_blocklist();
         self.secs_since_last_check = self.secs_since_last_check.saturating_add(self.sleep_secs);
     }
 
@@ -358,6 +988,46 @@ impl<S: SystemOps> Supervisor<S> {
     }
 }
 
+fn parse_meminfo_kb(content: &str) -> (Option<u64>, Option<u64>) {
+    let mut mem_free: Option<u64> = None;
+    let mut mem_available: Option<u64> = None;
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("MemFree:") {
+            if let Some(val) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                mem_free = Some(val);
+            }
+        } else if let Some(rest) = line.strip_prefix("MemAvailable:") {
+            if let Some(val) = rest
+                .split_whitespace()
+                .next()
+                .and_then(|s| s.parse::<u64>().ok())
+            {
+                mem_available = Some(val);
+            }
+        }
+    }
+    (mem_free, mem_available)
+}
+
+fn parse_df_use_pct(stdout: &str) -> Option<u64> {
+    for line in stdout.lines().skip(1) {
+        for tok in line.split_whitespace() {
+            if let Some(num_str) = tok.strip_suffix('%') {
+                if !num_str.is_empty() && num_str.bytes().all(|b| b.is_ascii_digit()) {
+                    if let Ok(val) = num_str.parse::<u64>() {
+                        return Some(val);
+                    }
+                }
+            }
+        }
+    }
+    None
+}
+
 fn ensure_sysfs_one(path: &Path) {
     if !path.exists() {
         return;
@@ -366,5 +1036,75 @@ fn ensure_sysfs_one(path: &Path) {
         if val.trim() != "1" {
             let _ = fs::write(path, b"1");
         }
+    }
+}
+
+fn has_default_ppp0_route(ip_route_stdout: &str) -> bool {
+    ip_route_stdout.lines().any(|line| {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        tokens.first() == Some(&"default") && tokens.windows(2).any(|w| w == ["dev", "ppp0"])
+    })
+}
+
+fn is_deceive_enable_line(line: &str) -> bool {
+    let mut parts = line.split_whitespace();
+    parts.next() == Some("Enable") && parts.next() == Some("1") && parts.next().is_none()
+}
+
+fn is_deceive_conf_enabled(content: &str) -> bool {
+    content.lines().any(is_deceive_enable_line)
+}
+
+fn disable_deceive_conf_content(content: &str) -> String {
+    let mut out = String::with_capacity(content.len() + 4);
+    for line in content.lines() {
+        if is_deceive_enable_line(line) {
+            out.push_str("Enable  0");
+        } else {
+            out.push_str(line);
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn parse_deceive_prerouting_rule(line: &str) -> Option<Vec<String>> {
+    let tokens: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+    if tokens.first().map(String::as_str) != Some("-A")
+        || tokens.get(1).map(String::as_str) != Some("PREROUTING")
+    {
+        return None;
+    }
+    let has_dnat = tokens.windows(2).any(|w| w[0] == "-j" && w[1] == "DNAT");
+    let has_router_dest = tokens.windows(2).any(|w| {
+        w[0] == "--to-destination" && (w[1] == "192.168.1.1" || w[1].starts_with("192.168.1.1:"))
+    });
+    let has_captive_port = tokens
+        .windows(2)
+        .any(|w| w[0] == "--dport" && matches!(w[1].as_str(), "53" | "80" | "443"));
+    if has_dnat && has_router_dest && has_captive_port {
+        Some(tokens[2..].to_vec())
+    } else {
+        None
+    }
+}
+
+fn parse_deceive_input_icmp_drop(line: &str, iface: &str) -> Option<Vec<String>> {
+    let tokens: Vec<String> = line.split_whitespace().map(str::to_string).collect();
+    if tokens.first().map(String::as_str) != Some("-A")
+        || tokens.get(1).map(String::as_str) != Some("INPUT")
+    {
+        return None;
+    }
+    let has_iface = tokens.windows(2).any(|w| w[0] == "-i" && w[1] == iface);
+    let has_icmp = tokens.windows(2).any(|w| w[0] == "-p" && w[1] == "icmp");
+    let has_echo = tokens
+        .windows(2)
+        .any(|w| w[0] == "--icmp-type" && w[1] == "8");
+    let has_drop = tokens.windows(2).any(|w| w[0] == "-j" && w[1] == "DROP");
+    if has_iface && has_icmp && has_echo && has_drop {
+        Some(tokens[2..].to_vec())
+    } else {
+        None
     }
 }

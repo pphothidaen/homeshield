@@ -18,6 +18,8 @@
 8. [Phase 7: Incident Response Runbook](#8-phase-7-incident-response-runbook)
 9. [Phase 8: Multi-Tier Rollback & Disaster Recovery Plan](#9-phase-8-multi-tier-rollback--disaster-recovery-plan)
 10. [Post-Rollback Health Checklist](#10-post-rollback-health-checklist)
+11. [Phase 1.5 Acceptance Criteria (7-Point Verification Checklist)](#11-phase-15-acceptance-criteria-7-point-verification-checklist)
+12. [Phase 2 Operations: Memory Guard, Blocklist Profiles, and 24h Observation](#12-phase-2-operations-memory-guard-blocklist-profiles-and-24h-observation)
 
 ---
 
@@ -224,6 +226,17 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 
 ## 8. Phase 7: Incident Response Runbook
 
+### 🚨 Emergency Matrix
+
+| Symptom | Immediate Action | Rollback | Kill Switch |
+| :--- | :--- | :--- | :--- |
+| **Websites not loading (false-positive block)** | Run `python3 homeshield.py test --ip 192.168.1.1`, then `toggle` to `PAUSED` | Level 1 (`toggle`, `< 100 ms`), then whitelist domain | `touch /userconfig/homeshield.disable` |
+| **ZTE Deceive/Captive Mode (`10.10.10.10`, WAN `ppp0` up)** | Wait 2 ticks (~120s) for auto-heal or check `/var/tmp/homeshield-heal.log` & `/var/tmp/hs-forensics/`; apply Incident D Telnet fix or set `DRY_RUN=1` to observe | `python3 homeshield.py reboot --ip 192.168.1.1` (if heal fails) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
+| **Firmware (`cspd`) overwrote `/var/tmp/hosts`** | Wait 5s for `Supervisor::tick()` auto-relink or run `python3 homeshield.py update --ip 192.168.1.1` | Level 1 (`toggle`) or Level 2 (`--engine shell`) | `touch /userconfig/homeshield.disable` |
+| **Low RAM / OOM pressure (`MemFree < 15 MB`, `dnsmasq` ~76 MB RSS)** | Check `grep MemFree /proc/meminfo` & `/var/tmp/hs-mem.log`; Memory Guard auto-pauses sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB) or run `toggle` | Switch to `--profile lite`/`medium` or Level 2 (`deploy --engine shell`) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
+| **Daemon crash loop (>3 crashes in 60s / `UNMANAGED`)** | Confirm automatic shell fallback (`adblock.sh` + `watchdog.sh`); inspect `/var/tmp/hs-forensics/` | Level 2 (`deploy --engine shell`) or Level 3 manual purge | `touch /userconfig/homeshield.disable` |
+| **Blocklist update silently failing / CDN blocked** | Verify `pphothidaen.github.io` (+ CNAME chain) in `config/whitelist.txt` & `/userconfig/whitelist.txt`; run `check` | Level 1 (`toggle`) or keep prior `/userconfig/adblock.hosts` | `touch /userconfig/homeshield.disable` |
+
 ### Incident A: Clients Report Websites Not Loading
 1. **Diagnosis:** Run `python3 homeshield.py test --ip 192.168.1.1`
 2. **Immediate Action:** Execute `python3 homeshield.py toggle --ip 192.168.1.1` (Switches to `PAUSED`).
@@ -236,9 +249,88 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 - **Manual Force-Fix:** Run `python3 homeshield.py update --ip 192.168.1.1`.
 
 ### Incident C: Out-Of-Memory (OOM) Alarm on Router
-1. Verify RAM footprint: `python3 homeshield.py status`.
-2. Check memory on router via Telnet: `cat /proc/meminfo | grep MemFree`.
-3. If memory is low (`< 15 MB`), switch to shell engine: `python3 homeshield.py deploy --ip 192.168.1.1 --engine shell`.
+1. Verify RAM footprint and Memory Guard telemetry: `python3 homeshield.py status` and `tail -n 20 /var/tmp/hs-mem.log` via Telnet.
+2. Check memory on router via Telnet: `cat /proc/meminfo | grep -E 'MemFree|MemAvailable'`.
+3. Under Phase 2, **Memory Guard** automatically pauses the sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB / ~12 MB) and resumes only once available RAM recovers to `>= MEM_GUARD_RECOVER_KB` (`20000` KB / ~20 MB) — see [Section 12.1](#121-memory-telemetry-and-memory-guard-hysteresis).
+4. If memory remains chronically tight (e.g., 218 MB ZTE F6107A), compile/deploy a `lite` or `medium` blocklist profile (`--profile lite`) or switch to shell engine: `python3 homeshield.py deploy --ip 192.168.1.1 --engine shell`.
+
+### Incident D: ZTE Deceive/Captive Mode Stuck (All Domains Resolve to `10.10.10.10`)
+- **Symptoms:**
+  - LAN clients lose web and DNS access while the WAN link (`ppp0`) remains up and `ping 8.8.8.8` succeeds.
+  - `python3 homeshield.py test --ip 192.168.1.1` shows both normal and ad domains resolving to `10.10.10.10` / `fe80::1`.
+  - `ping 192.168.1.1` from LAN clients may time out (`DROP icmp` on `br0`).
+  - `/var/tmp/deceive.conf` contains `Enable 1` and `iptables -t nat -L PREROUTING` shows firmware `DNAT` rules redirecting `tcp/443`, `tcp/80`, and `udp/53` to `192.168.1.1`.
+- **Autonomous Recovery (Auto-Heal):** Both `homeshield-daemon` and `watchdog.sh` check for stuck Deceive/Captive mode every 60 seconds. After 2 consecutive detections while WAN (`ppp0` + `8.8.8.8` reachability) is confirmed up, auto-heal clears `/var/tmp/deceive.conf` (`Enable 0`), removes only the firmware captive-portal `DNAT` and `br0` ICMP `DROP` rules (preserving HomeShield's `REDIRECT 53` rules), reloads `dnsmasq` (`SIGHUP`), and logs recovery events to `/var/tmp/homeshield-heal.log`.
+- **Manual Fix via Telnet (No Reboot):** Connect via Telnet (`telnet 192.168.1.1`) and run:
+  ```sh
+  # 1. Inspect deceive config and PREROUTING NAT / INPUT rules
+  cat /var/tmp/deceive.conf
+  iptables -t nat -S PREROUTING
+  iptables -S INPUT
+
+  # 2. Rewrite Enable 0 in /var/tmp/deceive.conf
+  if [ -f /var/tmp/deceive.conf ]; then
+      sed 's/^Enable .*/Enable 0/' /var/tmp/deceive.conf > /var/tmp/deceive.conf.tmp && \
+          mv -f /var/tmp/deceive.conf.tmp /var/tmp/deceive.conf
+  fi
+
+  # 3. Delete only firmware captive-portal DNAT rules (443/80/udp 53 -> 192.168.1.1) and br0 ICMP DROP
+  iptables -t nat -S PREROUTING | grep 'DNAT' | grep '192\.168\.1\.1' | while IFS= read -r rule; do
+      iptables -t nat -D ${rule#-A } 2>/dev/null
+  done
+  iptables -S INPUT | grep 'br0' | grep 'icmp' | grep 'DROP' | while IFS= read -r rule; do
+      iptables -D ${rule#-A } 2>/dev/null
+  done
+
+  # 4. Reload dnsmasq
+  killall -HUP dnsmasq
+  ```
+- **Manual Router Reboot Command:** If manual or autonomous healing fails, reboot safely from your workstation:
+  ```bash
+  python3 homeshield.py reboot --ip 192.168.1.1 [--yes]
+  ```
+  *(Note: The command polls Telnet port `23` rather than ICMP ping to detect when the router comes back online, because ZTE firmware may drop ICMP on `br0`.)*
+- **Opt-In Last-Resort Auto-Reboot:** Disabled by default (`AUTO_REBOOT=0` in `/userconfig/adblock.conf`). Set `AUTO_REBOOT=1` in `adblock.conf` to allow last-resort automatic rebooting only when WAN is up, after 3 consecutive failed auto-heal cycles, and rate-limited to at most once every 6 hours via `/userconfig/homeshield.last_autoreboot`.
+
+### 🛡️ Kill Switch (`/userconfig/homeshield.disable`) & Observation Mode (`DRY_RUN=1`)
+
+Phase 1.5 introduces two fail-safe operational controls so administrators can immediately halt autonomous mutations or observe healing/forensics safely without uninstalling HomeShield:
+
+#### 1. Emergency Kill Switch (`/userconfig/homeshield.disable`)
+When `/userconfig/homeshield.disable` exists, HomeShield suppresses autonomous heal mutations, daemon respawn/enforcement loops, and any `AUTO_REBOOT` trigger.
+
+Connect via Telnet (`telnet 192.168.1.1`) to activate or deactivate:
+```sh
+# Activate Kill Switch (halts auto-heal, respawn, and auto-reboot)
+touch /userconfig/homeshield.disable
+
+# Verify Kill Switch marker is present
+ls -l /userconfig/homeshield.disable
+
+# Deactivate Kill Switch (resume normal autonomous protection)
+rm -f /userconfig/homeshield.disable
+```
+*(Tip: If you also need immediate DNS sinkhole pass-through while the Kill Switch is active, run `python3 homeshield.py toggle --ip 192.168.1.1`.)*
+
+#### 2. Observation Mode (`DRY_RUN=1`)
+Enable `DRY_RUN=1` in `/userconfig/adblock.conf` to evaluate multi-signal detection, heal decisions, Memory Guard actions, and RAM forensics without mutating router state (`/var/tmp/deceive.conf`, `iptables`, `dnsmasq`, sinkhole pause/resume state, or reboot). For the full 24-hour soak procedure, see [Section 12.3 (24-Hour `DRY_RUN=1` Observation Checklist)](#123-24-hour-dry_run1-observation-checklist).
+
+```sh
+# Enable DRY_RUN=1 in /userconfig/adblock.conf via Telnet
+grep -q '^DRY_RUN=' /userconfig/adblock.conf \
+    && sed 's/^DRY_RUN=.*/DRY_RUN=1/' /userconfig/adblock.conf > /var/tmp/adblock.conf.tmp \
+    && mv -f /var/tmp/adblock.conf.tmp /userconfig/adblock.conf \
+    || echo 'DRY_RUN=1' >> /userconfig/adblock.conf
+
+# Observe heal decisions, memory telemetry, and RAM-only forensic snapshots (zero Flash writes)
+tail -n 50 /var/tmp/homeshield-heal.log
+tail -n 30 /var/tmp/hs-mem.log
+ls -la /var/tmp/hs-forensics/
+
+# Disable DRY_RUN when returning to active remediation
+sed 's/^DRY_RUN=.*/DRY_RUN=0/' /userconfig/adblock.conf > /var/tmp/adblock.conf.tmp \
+    && mv -f /var/tmp/adblock.conf.tmp /userconfig/adblock.conf
+```
 
 ---
 
@@ -433,6 +525,178 @@ Following any Level 1–4 rollback, execute this 4-point verification checklist:
 | **2** | **Pass-Through Ad Test** | `nslookup doubleclick.net 192.168.1.1` | Returns real Google IP (not `0.0.0.0`) |
 | **3** | **Firewall Table State** | `iptables -t nat -L PREROUTING -n` | No hanging `REDIRECT` rules |
 | **4** | **Flash Memory Footprint** | `df -k /userconfig` | Available space restored (`> 4 MB` free) |
+
+---
+
+## 11. Phase 1.5 Acceptance Criteria (7-Point Verification Checklist)
+
+Before promoting Phase 1.5 Hardening to production gateways, verify all 7 acceptance criteria pass:
+
+| # | Gate / Criterion | Acceptance Criteria & Thresholds | Verification Focus |
+| :-: | :--- | :--- | :--- |
+| **1** | **G1: Rate-Limited Daemon Respawn** | Supervisor respawns crashed `homeshield-daemon` up to **3 crashes in 60s**, then automatically falls back to the shell engine (`adblock.sh` + `watchdog.sh`). | Crash-loop simulation / unit & watchdog tests |
+| **2** | **G2: Pure-UDP Post-Heal DNS Probe** | Post-heal check uses the Rust pure-UDP DNS probe (`127.0.0.1:53`) and verifies resolved IP `!= 10.10.10.10`; never relies on ZTE's broken `/bin/nslookup` stub. | Rust UDP probe tests & heal-verification logs |
+| **3** | **G4: Multi-Signal Decision Rule** | Heal/reboot triggers strictly require `WAN_UP AND (S1 \|\| S2 \|\| S3) AND consecutive >= 2`; DNS signal alone never triggers a heal or reboot. | Multi-signal unit tests & `DRY_RUN=1` log trace |
+| **4** | **Zero-Flash-Wear Forensics** | Forensic snapshots write strictly to `/var/tmp/hs-forensics/` in RAM with **max 3 rotated snapshots** and **zero writes to `/userconfig/`**. | Inspect `/var/tmp/hs-forensics/` rotation & Flash mtime |
+| **5** | **Kill Switch & `DRY_RUN=1` Safety** | `/userconfig/homeshield.disable` halts mutations immediately; `DRY_RUN=1` in `/userconfig/adblock.conf` logs to `/var/tmp/homeshield-heal.log` & `/var/tmp/hs-forensics/` with zero state mutation. | Telnet marker test & `DRY_RUN=1` observation run |
+| **6** | **CDN Domain Whitelisted** | `pphothidaen.github.io` and its CNAME resolution chain are whitelisted in `config/whitelist.txt` to prevent silent blocklist update failures. | Inspect `config/whitelist.txt` & run CDN update check |
+| **7** | **Memory-Pressure `SIGHUP` & Bounded `AUTO_REBOOT`** | `killall -HUP dnsmasq` survives stress under router memory pressure (`MemFree` ~15–18 MB, `dnsmasq` ~76 MB RSS) without OOM; `AUTO_REBOOT` defaults to `0`, requires **3 failed heals**, and enforces a **6h cooldown**. | Memory-pressure `SIGHUP` stress test & `AUTO_REBOOT` config/cooldown tests |
+
+> [!WARNING]
+> **Residual Risk (Dual-Process Loss on ZTE F6107A):** Because ZTE F6107A firmware has no `crond` (`/etc/crontabs`, `/usr/sbin/crond` absent) and a read-only `/etc/inittab` (`rcS` + `getty` only), if **both** `homeshield-daemon` and `watchdog.sh` die simultaneously, there is no on-device init/cron respawn. Recovery requires manual intervention (`python3 homeshield.py deploy --ip 192.168.1.1` or `reboot`), an external LAN watchdog, or a router power cycle.
+
+### TSFB v2.1 Risk Register & Platform Findings (ZTE F6107A)
+| ID | Finding / Risk | Status | Mitigation |
+| :--- | :--- | :---: | :--- |
+| **CH11** | No `crond` and read-only `/etc/inittab` (`rcS` + `getty` only) | **Confirmed** | Documented above; `watchdog.sh` G1 respawn loop is sole on-device supervisor; T1 remains strictly gated. |
+| **CH4/CH7** | `/proc/vmstat` exposes no `oom` counter (`dmesg` also absent) | **Confirmed** | Use `/var/tmp/hs-mem.log` telemetry trend (`MemAvailable`, `dnsmasq_rss`, `tmpfs_used`) as OOM proxy. |
+| **L3 DB** | `sendcmd 1 DB p PDTCTUSERINFO` -> `table not find` | **Falsified** | Removed firmware DB write from scope; Phase 1 `deceive.conf` + `iptables` auto-heal is the sole remediation path. |
+| **R-NEW1** | `/var/tmp` tmpfs at ~89% (`45.4 / 51.2 MB`: `hosts` 29.7 MB + `adblock.hosts` 16.3 MB) | **Active** | **tmpfs Capacity Guard** (`>85%` prunes `hs-forensics/snap-*` + warns; `>95%` pauses telemetry writes to preserve `deceive.conf` headroom). |
+| **R-NEW2** | `MemAvailable` ~16.5 MB (`dnsmasq_rss` ~76.4 MB) below `>25 MB` target | **Active** | Phase 2 **T0 = Lite/Medium Dual-Stack** prioritized alongside Memory Guard hysteresis (`MEM_GUARD_LOW_KB=12000`, `MEM_GUARD_RECOVER_KB=20000`). |
+| **R-NEW4** | In-place `hosts` write corruption risk | **Closed** | In-place fallback disabled in `adblock.sh`; `apply_hosts()` aborts fail-safe when tmpfs space is below `2× src + 5 MiB`, preserving existing `/var/tmp/hosts`. |
+| **R-NEW5** | Stale `BACKUP_FILE` under C2 | **Closed** | 48h (`172,800s`) stale-blocklist detector with 1h rate-limit active in both Rust (`Supervisor::check_stale_blocklist`) and shell (`watchdog.sh` `check_stale_blocklist()`). |
+| **R-NEW6** | C4 race condition with `adblock.sh` | **Closed** | `watchdog.sh` `check_tmpfs_guard()` checks `homeshield.lock` before deleting `$RAM_HOSTS_FILE` at `>95%`. |
+| **R-NEW7** | RAM cache reclaim threshold mismatch | **Closed** | Aligned shell (`adblock.sh`) and Rust (`engine.rs`) reclaim threshold at `1 MiB` (`1,048,576` bytes). |
+| **R-NEW8/9/10** | Metric alignment (`1 MiB`), `homeshield.lock` scope, and `LAST_EPOCH_FILE` Flash wear | **Closed** | Verified by code inspection: both engines compare `ram_hosts_file >= 1 MiB`; `adblock.sh` acquires `homeshield.lock` on all mutating actions; `LAST_EPOCH_FILE` writes to Flash only when `flash_changed == 1`. |
+| **R-NEW11** | Compounding failure: R-NEW4 abort + R-NEW5 stale = frozen full blocklist (`~21 MiB` free < `~36 MiB` atomic update need on `51.2 MiB` tmpfs) | **Confirmed — Structural** | **T0 Lite/Medium Dual-Stack** is structurally required (not optional tuning) so `2× src + 5 MiB` fits inside `51.2 MiB` tmpfs. |
+| **R-NEW12** | Deployment gap between Phase 1.5 and Phase 2 (T0) freezes blocklist updates | **Active** | Deploy Phase 1.5 + Phase 2 (T0) **together in one rollout** (preferred); if split, enforce a **≤14-day T0 deployment deadline** and surface stale-blocklist status to the operator via `status` / `homeshield-heal.log`. |
+
+---
+
+## 12. Phase 2 Operations: Memory Guard, Blocklist Profiles, and 24h Observation
+
+Phase 2 builds on Phase 1.5 hardening with proactive RAM protection on memory-constrained gateways (such as the 218 MB ZTE F6107A), size-tiered blocklist compilation with Last-Known-Good (LKG) resilience, and a structured 24-hour `DRY_RUN=1` soak checklist.
+
+### 12.1 Memory Telemetry and Memory Guard (Hysteresis)
+
+#### Memory Telemetry Log (`/var/tmp/hs-mem.log`)
+- **Location & Zero Flash Wear:** Stored strictly in tmpfs (`/var/tmp/hs-mem.log`) with zero writes to `/userconfig/` NAND Flash.
+- **Sampling Cadence & Retention:** Logged every **300 seconds** (5 minutes) and capped at **288 lines** (`288 × 300s = 24 hours` rolling window in RAM) so telemetry cannot exhaust tmpfs.
+- **Purpose:** Provides continuous visibility into gateway available RAM, `dnsmasq` memory pressure, and Memory Guard state transitions across a full 24-hour diurnal traffic cycle.
+
+#### Memory Guard Hysteresis (`MEM_GUARD_LOW_KB` & `MEM_GUARD_RECOVER_KB`)
+To prevent OOM kills of `dnsmasq` or router instability when memory runs low, HomeShield enforces dual-threshold **hysteresis** configured in `/userconfig/adblock.conf`:
+
+| Parameter | Default | Threshold Meaning | Action / Behavior |
+| :--- | :---: | :--- | :--- |
+| `MEM_GUARD_LOW_KB` | `12000` | Low-water mark (~12 MB available RAM) | When available RAM falls **below `12000` KB**, Memory Guard **pauses the DNS sinkhole** to reclaim blocklist memory and protect `dnsmasq` & router stability. |
+| `MEM_GUARD_RECOVER_KB` | `20000` | Recovery high-water mark (~20 MB available RAM) | While paused by Memory Guard, the sinkhole **remains paused** until available RAM recovers to **`>= 20000` KB**, preventing rapid pause/resume flapping near 12 MB. |
+
+#### Safety Control Interaction
+- **Kill Switch (`/userconfig/homeshield.disable`):** If the Kill Switch marker exists, Memory Guard **does not mutate** sinkhole state (no autonomous pause or resume).
+- **Observation Mode (`DRY_RUN=1`):** When `DRY_RUN=1` is set in `/userconfig/adblock.conf`, Memory Guard evaluates `MEM_GUARD_LOW_KB` and `MEM_GUARD_RECOVER_KB` and logs `[DRY_RUN]` pause/resume decisions to `/var/tmp/homeshield-heal.log` without modifying `/var/tmp/hosts`, pause state, or `dnsmasq`.
+
+---
+
+### 12.2 Blocklist Profiles & Last-Known-Good (LKG) Cache (`compile_blocklist.py`)
+
+`scripts/compile_blocklist.py` supports size-tiered **profiles** and a **Last-Known-Good (LKG) cache** so both low-RAM gateways and offline/degraded CDN builds remain safe and deterministic:
+
+#### Blocklist Profiles (`--profile {full,medium,balanced,lite}`)
+`compile_blocklist.py` ranks domains by 5-tier severity (`P0` Malware/Phishing/TIF/Fake → `P1` DoH/VPN/Canary Bypass → `P2` Thai/SEA & Gambling → `P3` Smart TV/IoT/OEM Telemetry → `P4` General Ads/Trackers) and applies multi-feed consensus strictly within `P4` so critical threats are never displaced under tight domain caps:
+
+| Profile | Domain Cap | Target Gateways & CDN Endpoint | Operational Intent |
+| :--- | :---: | :--- | :--- |
+| `full` | Uncapped | 512 MB+ RAM routers (`hosts.txt`) | Maximum domain coverage across all configured feeds. |
+| `medium` | `<= 250,000` | Mid-tier gateways 256–512 MB (`hosts-medium.txt`) | Extended ad/tracking/telemetry protection with reduced `dnsmasq` RSS footprint. |
+| `balanced` | `<= 175,000` | **218 MB ZTE F6107A max-capacity sweet spot** (`hosts-balanced.txt`) | Retains all P0–P1 + regional P2 within `< 20%` tmpfs (`~17%`) and `< 30 MB` `dnsmasq_rss`. |
+| `lite` | `<= 100,000` | Ultra-safe 218 MB gateways (`hosts-lite.txt`) | Essential P0 threat/anti-bypass blocking with widest `MemAvailable` and tmpfs headroom (`~11%`). |
+
+#### Last-Known-Good Cache (`--lkg-cache`)
+- Passing `--lkg-cache` persists validated build artifacts/feeds as a Last-Known-Good fallback and allows `compile_blocklist.py` to fall back to cached LKG data when upstream feeds or the Tier 0 CDN are unreachable or fail validation.
+- Ensures blocklist builds and emergency rollbacks **never depend solely on live CDN/upstream availability**.
+
+> [!NOTE]
+> **TSFB v2.1 Tier Policy:** **T0** uses `lite`/`medium` dual-stack (`0.0.0.0` + `::` locked; never permanently drop `::` entries). **T1** remains **deferred** until `G2′(a)(b)(c)` pass across the observation window.
+
+```bash
+# Compile a lite blocklist for RAM-constrained gateways (e.g., 218 MB ZTE F6107A) with LKG cache enabled
+python3 scripts/compile_blocklist.py \
+    --profile lite \
+    --lkg-cache <lkg_cache_path> \
+    --out-dir dist \
+    --whitelist config/whitelist.txt \
+    --conf config/adblock.conf
+
+# Compile medium or full profiles with LKG resilience
+python3 scripts/compile_blocklist.py --profile medium --lkg-cache <lkg_cache_path> --out-dir dist
+python3 scripts/compile_blocklist.py --profile full --lkg-cache <lkg_cache_path> --out-dir dist
+```
+
+---
+
+### 12.3 24-Hour `DRY_RUN=1` Observation Checklist
+
+Use this checklist before promoting Phase 2 changes (or a new blocklist profile) to active remediation on a live gateway. All router commands below are POSIX/BusyBox-compatible and run over Telnet (`telnet 192.168.1.1`).
+
+#### Step 1: Enter 24-Hour Observation Mode (`DRY_RUN=1`) via Telnet
+```sh
+# 1. Confirm Kill Switch is not unintentionally blocking observation logs
+ls -l /userconfig/homeshield.disable 2>/dev/null || echo "Kill Switch inactive (OK)"
+
+# 2. Set DRY_RUN=1 in /userconfig/adblock.conf (atomic temp-file swap)
+grep -q '^DRY_RUN=' /userconfig/adblock.conf \
+    && sed 's/^DRY_RUN=.*/DRY_RUN=1/' /userconfig/adblock.conf > /var/tmp/adblock.conf.tmp \
+    && mv -f /var/tmp/adblock.conf.tmp /userconfig/adblock.conf \
+    || printf 'DRY_RUN=1\n' >> /userconfig/adblock.conf
+
+# 3. Verify DRY_RUN=1 and Memory Guard thresholds in /userconfig/adblock.conf
+grep -E '^(DRY_RUN|MEM_GUARD_LOW_KB|MEM_GUARD_RECOVER_KB|AUTO_REBOOT)=' /userconfig/adblock.conf
+
+# 4. Record baseline memory, tmpfs, and Flash usage
+cat /proc/meminfo | grep -E 'MemTotal|MemFree|MemAvailable|Buffers|Cached'
+df -k /userconfig /var/tmp
+```
+
+#### Step 2: Monitor Logs, Memory Telemetry, & Forensics During the 24-Hour Window
+Run these read-only checks periodically over Telnet (`telnet 192.168.1.1`) during the 24-hour soak:
+```sh
+# 1. Inspect heal & dry-run decision log (check for [DRY_RUN] entries and false-positive triggers)
+tail -n 50 /var/tmp/homeshield-heal.log
+grep '\[DRY_RUN\]' /var/tmp/homeshield-heal.log | tail -n 30
+
+# 2. Inspect memory telemetry log (logged every 300s, capped at 288 lines / 24h in tmpfs)
+wc -l /var/tmp/hs-mem.log
+head -n 5 /var/tmp/hs-mem.log
+tail -n 30 /var/tmp/hs-mem.log
+
+# 3. Inspect RAM-only forensic snapshots (max 3 rotated snapshots, zero Flash writes)
+ls -la /var/tmp/hs-forensics/
+# View the most recent forensic snapshot if present:
+LATEST_FORENSICS=$(ls -t /var/tmp/hs-forensics/ 2>/dev/null | head -n 1)
+[ -n "$LATEST_FORENSICS" ] && cat "/var/tmp/hs-forensics/$LATEST_FORENSICS"
+
+# 4. Confirm active processes and verify /userconfig Flash free space has not shrunk
+ps | grep -E 'homeshield-daemon|watchdog\.sh|adblock\.sh|dnsmasq' | grep -v grep
+df -k /userconfig /var/tmp
+```
+
+**24-Hour Pass Criteria:**
+- `/var/tmp/hs-mem.log` increments every 300s and stays `<= 288` lines in tmpfs.
+- Available RAM stays cleanly above `MEM_GUARD_LOW_KB` (`12000` KB) under peak household load (or `[DRY_RUN]` Memory Guard triggers only when RAM legitimately dips below 12 MB).
+- `/var/tmp/homeshield-heal.log` shows zero spurious false-positive heal/`AUTO_REBOOT` decisions while WAN is healthy.
+- `/var/tmp/hs-forensics/` contains at most 3 snapshots and `/userconfig/` usage remains unchanged.
+
+#### Step 3: Switch Back to Active Protection (`DRY_RUN=0`)
+Once the 24-hour observation window passes cleanly, re-enable active remediation via Telnet:
+```sh
+# 1. Switch DRY_RUN=1 -> DRY_RUN=0 atomically in /userconfig/adblock.conf
+sed 's/^DRY_RUN=.*/DRY_RUN=0/' /userconfig/adblock.conf > /var/tmp/adblock.conf.tmp \
+    && mv -f /var/tmp/adblock.conf.tmp /userconfig/adblock.conf
+
+# 2. Verify active configuration (ensure DRY_RUN=0 and no stale Kill Switch)
+grep '^DRY_RUN=' /userconfig/adblock.conf
+rm -f /userconfig/homeshield.disable
+
+# 3. Reload/confirm daemon & watchdog pick up DRY_RUN=0
+ps | grep -E 'homeshield-daemon|watchdog\.sh' | grep -v grep
+tail -n 20 /var/tmp/homeshield-heal.log
+```
+From your management workstation, run a final end-to-end verification:
+```bash
+python3 homeshield.py status --ip 192.168.1.1
+python3 homeshield.py test --ip 192.168.1.1
+```
 
 ---
 *Maintained by the HomeShield Engineering Team &bull; Published under MIT License*

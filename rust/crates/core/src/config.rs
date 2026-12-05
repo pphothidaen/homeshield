@@ -55,6 +55,10 @@ pub struct HomeShieldConfig {
     pub enable_tty_display_hook: bool,
     pub enable_legacy_subnet_bridge: bool,
     pub tls_verify: String,
+    pub auto_reboot: bool,
+    pub dry_run: bool,
+    pub mem_guard_low_kb: u64,
+    pub mem_guard_recover_kb: u64,
 }
 
 impl Default for HomeShieldConfig {
@@ -82,6 +86,10 @@ impl Default for HomeShieldConfig {
             enable_tty_display_hook: false,
             enable_legacy_subnet_bridge: false,
             tls_verify: "auto".to_string(),
+            auto_reboot: false,
+            dry_run: false,
+            mem_guard_low_kb: 12_000,
+            mem_guard_recover_kb: 20_000,
         }
     }
 }
@@ -206,6 +214,32 @@ impl HomeShieldConfig {
                     let normalized = val.trim().to_ascii_lowercase();
                     if matches!(normalized.as_str(), "auto" | "1" | "0") {
                         cfg.tls_verify = normalized;
+                    }
+                }
+                "AUTO_REBOOT" => {
+                    cfg.auto_reboot = matches!(
+                        val.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes"
+                    );
+                }
+                "DRY_RUN" => {
+                    cfg.dry_run = matches!(
+                        val.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes"
+                    );
+                }
+                "MEM_GUARD_LOW_KB" => {
+                    if let Ok(kb) = val.parse::<u64>() {
+                        if kb > 0 {
+                            cfg.mem_guard_low_kb = kb;
+                        }
+                    }
+                }
+                "MEM_GUARD_RECOVER_KB" => {
+                    if let Ok(kb) = val.parse::<u64>() {
+                        if kb > 0 {
+                            cfg.mem_guard_recover_kb = kb;
+                        }
                     }
                 }
                 _ => {}
@@ -421,6 +455,63 @@ TLS_VERIFY=1
             assert_eq!(
                 c.lan_bridge_iface, "br0",
                 "expected {invalid:?} to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn test_auto_reboot_config_parsing() {
+        assert!(!HomeShieldConfig::default().auto_reboot);
+
+        for truthy in ["1", "true", "TRUE", "yes", "Yes", "\"1\"", "'true'"] {
+            let cfg = HomeShieldConfig::from_conf_str(&format!("AUTO_REBOOT={truthy}\n"));
+            assert!(cfg.auto_reboot, "expected AUTO_REBOOT={truthy} to be true");
+        }
+
+        for falsy in ["0", "false", "no", "on", "bogus", ""] {
+            let cfg = HomeShieldConfig::from_conf_str(&format!("AUTO_REBOOT={falsy}\n"));
+            assert!(!cfg.auto_reboot, "expected AUTO_REBOOT={falsy} to be false");
+        }
+    }
+
+    #[test]
+    fn test_dry_run_config_parsing() {
+        assert!(!HomeShieldConfig::default().dry_run);
+
+        for truthy in ["1", "true", "TRUE", "yes", "Yes", "\"1\"", "'true'"] {
+            let cfg = HomeShieldConfig::from_conf_str(&format!("DRY_RUN={truthy}\n"));
+            assert!(cfg.dry_run, "expected DRY_RUN={truthy} to be true");
+        }
+
+        for falsy in ["0", "false", "no", "on", "bogus", ""] {
+            let cfg = HomeShieldConfig::from_conf_str(&format!("DRY_RUN={falsy}\n"));
+            assert!(!cfg.dry_run, "expected DRY_RUN={falsy} to be false");
+        }
+    }
+
+    #[test]
+    fn test_mem_guard_config_parsing() {
+        let defaults = HomeShieldConfig::default();
+        assert_eq!(defaults.mem_guard_low_kb, 12_000);
+        assert_eq!(defaults.mem_guard_recover_kb, 20_000);
+
+        let cfg = HomeShieldConfig::from_conf_str(
+            "MEM_GUARD_LOW_KB=8192\nMEM_GUARD_RECOVER_KB=\"24576\" # inline\n",
+        );
+        assert_eq!(cfg.mem_guard_low_kb, 8192);
+        assert_eq!(cfg.mem_guard_recover_kb, 24576);
+
+        for invalid in ["0", "-100", "abc", ""] {
+            let c = HomeShieldConfig::from_conf_str(&format!(
+                "MEM_GUARD_LOW_KB={invalid}\nMEM_GUARD_RECOVER_KB={invalid}\n"
+            ));
+            assert_eq!(
+                c.mem_guard_low_kb, 12_000,
+                "expected MEM_GUARD_LOW_KB={invalid:?} to be ignored"
+            );
+            assert_eq!(
+                c.mem_guard_recover_kb, 20_000,
+                "expected MEM_GUARD_RECOVER_KB={invalid:?} to be ignored"
             );
         }
     }
