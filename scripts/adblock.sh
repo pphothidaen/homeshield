@@ -225,6 +225,19 @@ acquire_lock() {
     return 0
 }
 
+_file_size_bytes() {
+    [ -f "$1" ] || { echo 0; return 0; }
+    if type wc >/dev/null 2>&1; then
+        _fs_b=$(wc -c < "$1" 2>/dev/null | tr -d ' \t\r\n')
+        case "$_fs_b" in ''|*[!0-9]*) _fs_b="" ;; esac
+        if [ -n "$_fs_b" ]; then
+            echo "$_fs_b"
+            return 0
+        fi
+    fi
+    ls -l "$1" 2>/dev/null | awk 'NR==1 && $5 ~ /^[0-9]+$/ { print $5; found=1 } END { if (!found) print 0 }'
+}
+
 fetch_url() {
     target_url="$1"
     out_file="$2"
@@ -260,7 +273,7 @@ fetch_url() {
 
     (trap '' TERM; exec curl "$@" --proto =https,http --proto-redir =https,http --max-filesize 33554432 --connect-timeout 10 --max-time "$max_time" -- "$target_url") > "$out_file" 2>/dev/null
     rc=$?
-    if [ "$rc" -eq 2 ]; then
+    if [ "$rc" -eq 2 ] || [ "$rc" -eq 143 ]; then
         rm -f "$out_file"
         (trap '' TERM; exec curl "$@" --connect-timeout 10 --max-time "$max_time" -- "$target_url") > "$out_file" 2>/dev/null
         rc=$?
@@ -270,7 +283,7 @@ fetch_url() {
         return "$rc"
     fi
 
-    bytes=$(wc -c < "$out_file" 2>/dev/null | tr -d ' \t\r\n')
+    bytes=$(_file_size_bytes "$out_file")
     case "$bytes" in
         ''|*[!0-9]*)
             rm -f "$out_file"
@@ -337,7 +350,8 @@ _get_avail_kb() {
 
 _file_size_kb() {
     [ -f "$1" ] || { echo 0; return 0; }
-    wc -c < "$1" 2>/dev/null | awk '{ printf "%d\n", int(($1 + 1023) / 1024) }'
+    _fs_kb_b=$(_file_size_bytes "$1")
+    awk -v b="$_fs_kb_b" 'BEGIN { printf "%d\n", int((b + 1023) / 1024) }'
 }
 
 apply_hosts() {
@@ -385,7 +399,7 @@ apply_hosts() {
 
 reclaim_ram_hosts() {
     if [ -f "$RAM_HOSTS_FILE" ] && [ "$RAM_HOSTS_FILE" != "$BACKUP_FILE" ] && [ -s "$BACKUP_FILE" ]; then
-        ram_bytes=$(wc -c < "$RAM_HOSTS_FILE" 2>/dev/null | tr -d ' \t\r\n')
+        ram_bytes=$(_file_size_bytes "$RAM_HOSTS_FILE")
         case "$ram_bytes" in ''|*[!0-9]*) ram_bytes=0 ;; esac
         if [ "$ram_bytes" -ge 1048576 ]; then
             rm -f "$RAM_HOSTS_FILE" 2>/dev/null

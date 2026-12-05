@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-05 (`12:35 ICT / +07:00`)
 **Repository:** `/Users/kimlenglim/Project/HomeShield`
-**Branch / Git State:** `main` preparing `v1.3.0` release.
+**Branch / Git State:** `main` preparing `v1.3.1` release.
 
 ---
 

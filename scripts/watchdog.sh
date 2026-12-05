@@ -352,7 +352,6 @@ capture_forensics() {
         iptables -S INPUT 2>/dev/null || true
         printf '=== hosts (%s) ===\n' "$SYSTEM_HOSTS_FILE"
         ls -l "$SYSTEM_HOSTS_FILE" 2>/dev/null || true
-        wc -c "$SYSTEM_HOSTS_FILE" 2>/dev/null || true
         md5sum "$SYSTEM_HOSTS_FILE" 2>/dev/null || true
     } > "$_tmp_snap" 2>/dev/null || { rm -f "$_tmp_snap" 2>/dev/null; return 0; }
 

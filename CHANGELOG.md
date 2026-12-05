@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.1 (2026-12-05)
+
+### ZTE F6107A BusyBox & Legacy `curl` Compatibility Fix
+- **BusyBox `wc`-less Byte Counting (`scripts/adblock.sh`, `scripts/watchdog.sh`):** Added `_file_size_bytes()` using `wc -c` with `ls -l | awk '{print $5}'` fallback so `fetch_url()`, `_file_size_kb()` (`2x src + 5 MiB` guard), and `reclaim_ram_hosts()` work on ZTE F6107A BusyBox v1.17.2 (which omits `wc`, `head`, `tail`, and `stat`).
+- **ZTE `curl 7.59.0` `RC=143` Fallback (`scripts/adblock.sh`):** Extended `fetch_url()` retry logic from `rc == 2` to `rc == 2 || rc == 143` so gateways whose `curl` exits `143` (`Terminated`) on `--proto`/`--max-filesize` cleanly fall back while still enforcing the 32 MiB size cap via `_file_size_bytes()`.
+
 ## 1.3.0 (2026-12-05)
 
 ### Tiered P0–P4 Severity Pre-Compilation, CDN Offloading & Low-Tmpfs Hardening
