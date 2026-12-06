@@ -313,8 +313,8 @@ jobs:
     needs: [build, test, sign, release]
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
     environment:
-      name: production
-      url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
+      name: ${{ github.event_name == 'push' && 'production' || 'canary' }}
+      url: ${{ github.event_name == 'push' && format('https://github.com/{0}/releases/tag/{1}', github.repository, github.ref_name) || format('https://github.com/{0}/actions/runs/{1}', github.repository, github.run_id) }}
     permissions:
       contents: read
       id-token: write
