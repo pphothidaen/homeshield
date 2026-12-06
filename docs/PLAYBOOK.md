@@ -231,7 +231,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 | Symptom | Immediate Action | Rollback | Kill Switch |
 | :--- | :--- | :--- | :--- |
 | **Websites not loading (false-positive block)** | Run `python3 homeshield.py test --ip 192.168.1.1`, then `toggle` to `PAUSED` | Level 1 (`toggle`, `< 100 ms`), then whitelist domain | `touch /userconfig/homeshield.disable` |
-| **ZTE Deceive/Captive Mode (`10.10.10.10`, WAN `ppp0` up)** | Wait 2 ticks (~120s) for auto-heal or check `/var/tmp/homeshield-heal.log` & `/var/tmp/hs-forensics/`; apply Incident D Telnet fix or set `DRY_RUN=1` to observe | `python3 homeshield.py reboot --ip 192.168.1.1` (if heal fails) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
+| **ZTE Deceive/Captive Mode (`10.10.10.10`, `ip_forward=0`, WAN `ppp0` up)** | Wait 2 ticks (~120s) for auto-heal or check `/var/tmp/homeshield-heal.log` & `/var/tmp/hs-forensics/`; apply Incident D Telnet fix (no reboot unless `cspd` re-injects) or set `DRY_RUN=1` to observe | `python3 homeshield.py reboot --ip 192.168.1.1` (only if `cspd` re-injects) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
 | **Firmware (`cspd`) overwrote `/var/tmp/hosts`** | Wait 5s for `Supervisor::tick()` auto-relink or run `python3 homeshield.py update --ip 192.168.1.1` | Level 1 (`toggle`) or Level 2 (`--engine shell`) | `touch /userconfig/homeshield.disable` |
 | **Low RAM / OOM pressure (`MemFree < 15 MB`, `dnsmasq` ~76 MB RSS)** | Check `grep MemFree /proc/meminfo` & `/var/tmp/hs-mem.log`; Memory Guard auto-pauses sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB) or run `toggle` | Switch to `--profile lite`/`medium` or Level 2 (`deploy --engine shell`) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
 | **Daemon crash loop (>3 crashes in 60s / `UNMANAGED`)** | Confirm automatic shell fallback (`adblock.sh` + `watchdog.sh`); inspect `/var/tmp/hs-forensics/` | Level 2 (`deploy --engine shell`) or Level 3 manual purge | `touch /userconfig/homeshield.disable` |
@@ -254,43 +254,64 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 3. Under Phase 2, **Memory Guard** automatically pauses the sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB / ~12 MB) and resumes only once available RAM recovers to `>= MEM_GUARD_RECOVER_KB` (`20000` KB / ~20 MB) — see [Section 12.1](#121-memory-telemetry-and-memory-guard-hysteresis).
 4. If memory remains chronically tight (e.g., 218 MB ZTE F6107A), compile/deploy a `lite` or `medium` blocklist profile (`--profile lite`) or switch to shell engine: `python3 homeshield.py deploy --ip 192.168.1.1 --engine shell`.
 
-### Incident D: ZTE Deceive/Captive Mode Stuck (All Domains Resolve to `10.10.10.10`)
-- **Symptoms:**
-  - LAN clients lose web and DNS access while the WAN link (`ppp0`) remains up and `ping 8.8.8.8` succeeds.
-  - `python3 homeshield.py test --ip 192.168.1.1` shows both normal and ad domains resolving to `10.10.10.10` / `fe80::1`.
-  - `ping 192.168.1.1` from LAN clients may time out (`DROP icmp` on `br0`).
-  - `/var/tmp/deceive.conf` contains `Enable 1` and `iptables -t nat -L PREROUTING` shows firmware `DNAT` rules redirecting `tcp/443`, `tcp/80`, and `udp/53` to `192.168.1.1`.
-- **Autonomous Recovery (Auto-Heal):** Both `homeshield-daemon` and `watchdog.sh` check for stuck Deceive/Captive mode every 60 seconds. After 2 consecutive detections while WAN (`ppp0` + `8.8.8.8` reachability) is confirmed up, auto-heal clears `/var/tmp/deceive.conf` (`Enable 0`), removes only the firmware captive-portal `DNAT` and `br0` ICMP `DROP` rules (preserving HomeShield's `REDIRECT 53` rules), reloads `dnsmasq` (`SIGHUP`), and logs recovery events to `/var/tmp/homeshield-heal.log`.
-- **Manual Fix via Telnet (No Reboot):** Connect via Telnet (`telnet 192.168.1.1`) and run:
+### Incident D: ZTE Deceive/Captive Mode Stuck (All Domains Resolve to `10.10.10.10` or `ip_forward=0`)
+- **Symptom Signature:**
+  - LAN clients lose web and DNS access while the WAN link (`ppp0`) remains healthy and `ping 8.8.8.8` succeeds from the router.
+  - `/proc/sys/net/ipv4/ip_forward` is `0` (`nat_for_if` `MASQUERADE` stays at `0` pkts) and/or `python3 homeshield.py test --ip 192.168.1.1` shows domains resolving to `10.10.10.10` / `fe80::1`.
+  - `iptables -t nat -L PREROUTING -n --line-numbers` shows 3 stuck ZTE `-m devwl` `DNAT` rules (`443`/`80`/`53` → `192.168.1.1`) printed with `DEVWL match:LANDEV` and ` to:192.168.1.1` wrapped onto a continuation line — even when `/var/tmp/deceive.conf` already has `Enable 0`.
+  - `/var/tmp/homeshield-heal-fail.count` rises while `/var/tmp/homeshield-heal.log` repeatedly logs `"Healed"`, and `ping 192.168.1.1` from LAN clients may time out (`DROP icmp` on `br0`).
+- **Read-Only Diagnosis Commands (Telnet `192.168.1.1`):**
   ```sh
-  # 1. Inspect deceive config and PREROUTING NAT / INPUT rules
-  cat /var/tmp/deceive.conf
-  iptables -t nat -S PREROUTING
-  iptables -S INPUT
-
-  # 2. Rewrite Enable 0 in /var/tmp/deceive.conf
+  cat /proc/sys/net/ipv4/ip_forward
+  iptables -t nat -L PREROUTING -n --line-numbers
+  iptables -t nat -L nat_for_if -n -v
+  cat /var/tmp/homeshield-heal-fail.count
+  ```
+- **Autonomous Recovery (Auto-Heal, v1.3.3+):** Both `homeshield-daemon` and `watchdog.sh` check for Deceive/Captive mode every 60 seconds while WAN (`ppp0` + `8.8.8.8` reachability) is confirmed up. Since v1.3.3, `ip_forward=0` is treated as a Deceive signal and restored to `1`, rule-spec deletion falls back to multiline-aware `--line-numbers` deletion in descending order (joining wrapped `DEVWL match:LANDEV` / ` to:192.168.1.1` lines), `INPUT` ICMP `DROP` cleanup runs as a fallback, `ip_forward` is recorded in `/var/tmp/hs-forensics/`, and Rust post-heal verification fails if `ip_forward` remains `0`.
+- **Manual Live Fix via Telnet (No Reboot):** Connect via Telnet (`telnet 192.168.1.1`) and run:
+  ```sh
+  # 1. Ensure /var/tmp/deceive.conf has Enable 0
   if [ -f /var/tmp/deceive.conf ]; then
       sed 's/^Enable .*/Enable 0/' /var/tmp/deceive.conf > /var/tmp/deceive.conf.tmp && \
           mv -f /var/tmp/deceive.conf.tmp /var/tmp/deceive.conf
   fi
 
-  # 3. Delete only firmware captive-portal DNAT rules (443/80/udp 53 -> 192.168.1.1) and br0 ICMP DROP
-  iptables -t nat -S PREROUTING | grep 'DNAT' | grep '192\.168\.1\.1' | while IFS= read -r rule; do
-      iptables -t nat -D ${rule#-A } 2>/dev/null
+  # 2. Join wrapped continuation lines ("DEVWL match:LANDEV" + " to:192.168.1.1")
+  #    before deleting captive-portal DNAT rules by line number in descending order
+  iptables -t nat -L PREROUTING -n --line-numbers | awk '
+      /^[0-9]+/ { if (line != "") print line; line = $0; next }
+      { line = line " " $0 }
+      END { if (line != "") print line }
+  ' | awk '/DNAT/ && /192\.168\.1\.1/ { print $1 }' | sort -rn | while IFS= read -r num; do
+      iptables -t nat -D PREROUTING "$num"
   done
+
+  # 3. Remove any br0 ICMP DROP rule in INPUT
   iptables -S INPUT | grep 'br0' | grep 'icmp' | grep 'DROP' | while IFS= read -r rule; do
       iptables -D ${rule#-A } 2>/dev/null
   done
 
-  # 4. Reload dnsmasq
+  # 4. Restore IPv4 forwarding, clear stale heal counters, and reload dnsmasq
+  echo 1 > /proc/sys/net/ipv4/ip_forward
+  rm -f /var/tmp/homeshield-deceive.count /var/tmp/homeshield-heal-fail.count
   killall -HUP dnsmasq
+
+  # 5. Wait 15s and recheck (do NOT reboot unless cspd re-injects rules/ip_forward=0)
+  sleep 15
+  cat /proc/sys/net/ipv4/ip_forward
+  iptables -t nat -L PREROUTING -n --line-numbers
+  iptables -t nat -L nat_for_if -n -v
   ```
-- **Manual Router Reboot Command:** If manual or autonomous healing fails, reboot safely from your workstation:
+  *Do **NOT** reboot unless firmware (`cspd`) immediately re-injects the `DNAT` rules or resets `ip_forward=0`.*
+- **Manual Router Reboot Command (Only If `cspd` Re-Injects):**
   ```bash
   python3 homeshield.py reboot --ip 192.168.1.1 [--yes]
   ```
   *(Note: The command polls Telnet port `23` rather than ICMP ping to detect when the router comes back online, because ZTE firmware may drop ICMP on `br0`.)*
-- **Opt-In Last-Resort Auto-Reboot:** Disabled by default (`AUTO_REBOOT=0` in `/userconfig/adblock.conf`). Set `AUTO_REBOOT=1` in `adblock.conf` to allow last-resort automatic rebooting only when WAN is up, after 3 consecutive failed auto-heal cycles, and rate-limited to at most once every 6 hours via `/userconfig/homeshield.last_autoreboot`.
+- **Guardrails (Stage 1 / Stage 2 Auto-Reboot):**
+  - **Stage 1 (Default):** `AUTO_REBOOT=0` in `/userconfig/adblock.conf` — auto-heal runs without unattended reboots.
+  - **Stage 2 (Opt-In):** Set `AUTO_REBOOT=1` in `/userconfig/adblock.conf` to allow automatic reboot only when WAN is up, after **3 consecutive failed heals**, and rate-limited with a **6-hour cooldown** via `/userconfig/homeshield.last_autoreboot`.
+- **Deploy Known-Issue Workaround (`deploy --engine rust`):** `python3 homeshield.py deploy --ip 192.168.1.1 --engine rust` can fail at `"Router HTTP pull failed"` because `core/telnet_client.py` `_has_shell_prompt()` matches a `$`/`#` prompt-like line mid-heredoc while uploading the 36 KB `watchdog.sh`. Workaround: call `homeshield.deploy_rust_canary(run_cmd, "192.168.1.1")` on a fresh Telnet session.
 
 ### 🛡️ Kill Switch (`/userconfig/homeshield.disable`) & Observation Mode (`DRY_RUN=1`)
 

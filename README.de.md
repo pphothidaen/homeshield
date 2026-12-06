@@ -8,7 +8,7 @@ German translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Autonomer Edge-Cyber-Shield & Anti-Scam-Gateway für Heimnetzwerke
 
-[![Release](https://img.shields.io/badge/version-v1.3.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,10 +29,11 @@ German translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.3.2` ([CHANGELOG](CHANGELOG.md))
-> * **P0–P4 Severity-Prioritized CDN Profiles:** GitHub Actions now pre-compiles [`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) (`100k`), [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) (`175k`), and [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt) (`250k`) with strict `P0` Malware/Phishing → `P1` DoH/Bypass → `P2` Regional/Gambling → `P3` Smart TV/IoT retention and `P4`-only Multi-Feed Consensus.
-> * **ZTE F6107A & Low-RAM Hardening (Verified Live):** Direct-Flash streaming eliminates `/var/tmp` double-buffering, BusyBox `wc`-less sizing & `curl RC=143` fallback ensure reliable updates, and `hosts-balanced.txt` (`175k`) runs live at **`17%` tmpfs**, **`23.1 MB` `dnsmasq` RSS**, and **`104.1 MB` `MemAvailable`** (down from `89%` tmpfs / `74.9 MB` RSS).
-> * **Autonomous Safety Controls:** `DRY_RUN=1` observation mode, Memory Guard hysteresis (`12 MB` / `20 MB`), tmpfs Capacity Guard (`>85%` / `>95%`), zero-Flash-wear `/var/tmp/hs-forensics/`, and `/userconfig/homeshield.disable` Kill Switch.
+> ### ✨ Highlights — Neuestes Release `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> * **Selbstheilender Deceive-Mode & LAN-Wiederherstellung (Live auf ZTE F6107A verifiziert):** Behebt automatisch stille LAN-Ausfälle, bei denen WAN (`ppp0`) aktiv ist, die ZTE-Firmware jedoch `ip_forward=0` und 3 `-m devwl` DNAT-Regeln (`443`/`80`/`53` → `192.168.1.1`) zurücklässt — live **ohne Neustart** wiederhergestellt (`nat_for_if` `0 → 184` pkts, `175,004` blockierte Domains, Rust-Daemon `540 KB` RSS, `77 MB` freier RAM, `/var` `21%`).
+> * **Mehrzeiliger ZTE-`DEVWL`-`--line-numbers`-Parser:** Sowohl `scripts/watchdog.sh` als auch `rust/crates/daemon/src/supervisor.rs` weichen bei abgelehnten `-D <rule-spec>`-Löschungen auf einen mehrzeiligen `--line-numbers`-Parser aus (fügt umgebrochene `to:192.168.1.1`-Zeilen zusammen), löschen in absteigender Reihenfolge und bieten einen `INPUT`-ICMP-Fallback.
+> * **`ip_forward=1`-Wächter, Forensik & Reboot-Leitplanken:** Wertet `ip_forward=0` als Deceive-Signal, stellt `1` wieder her, prüft den Zustand in Rust nach, sichert `ip_forward` in `/var/tmp/hs-forensics/` und kombiniert `AUTO_REBOOT=0` (Stufe 1, Standard) mit optionalem `AUTO_REBOOT=1` (Stufe 2: nach 3 Fehlversuchen, 6h Cooldown).
+> * **Vorfall-Simulationstests & `v1.3.2`-Basis:** `120` Python- + `87` Rust-Tests bestanden (inkl. je 2 exakter ZTE-Ausgabesimulationen unter Berücksichtigung von `DRY_RUN` und Kill Switch) — aufbauend auf den P0–P4-CDN-Profilen ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash-Streaming, Memory-/tmpfs-Guards und Kill Switch aus `v1.3.2`.
 
 ---
 

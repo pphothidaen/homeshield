@@ -2,6 +2,15 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.3 (2026-12-06)
+
+### ZTE F6107A Stuck Deceive Mode & `ip_forward=0` Auto-Heal
+- **Incident Root Cause (2026-12-06):** On ZTE F6107A, WAN (`ppp0`) remained healthy while LAN clients lost internet due to `/proc/sys/net/ipv4/ip_forward=0` (`nat_for_if` `MASQUERADE` at `0` pkts) combined with 3 stuck ZTE `-m devwl` `DNAT` rules (`443`/`80`/`53` → `192.168.1.1`) while `/var/tmp/deceive.conf` already contained `Enable 0`. Watchdog logged `"Healed"` 59× with heal-fail count `58`.
+- **Why Previous Auto-Heal Failed:** (a) `iptables -t nat -D PREROUTING <rule-spec>` is rejected by ZTE for `! -d … -m devwl` rules and the `--line-numbers` fallback only ran when `-S` was empty; (b) ZTE prints `DEVWL match:LANDEV` then wraps ` to:192.168.1.1` onto a continuation line, causing line-number parsers to miss it; (c) `/proc/sys/net/ipv4/ip_forward` was never checked or restored.
+- **Dual-Engine Auto-Heal (`scripts/watchdog.sh`, `rust/crates/daemon/src/supervisor.rs`):** Treats `ip_forward=0` as a Deceive signal and restores it to `1`; falls back from rule-spec deletion to multiline-aware `--line-numbers` deletion in descending order; adds `INPUT` ICMP fallback; includes `ip_forward` in `/var/tmp/hs-forensics/` snapshots; and fails Rust post-heal verification if `ip_forward` remains `0`. Added configurable `PROC_IP_FORWARD_FILE` / `ip_forward_path` for tests.
+- **Simulation Tests & Reboot Guardrails:** Added 2 Python + 2 Rust incident simulations reproducing exact ZTE output (`DRY_RUN` and Kill Switch respected); `pytest` `120` passed, `cargo` `87` passed. Retains Stage 1 `AUTO_REBOOT=0` (default) and optional Stage 2 `AUTO_REBOOT=1` after 3 consecutive failed heals with 6h cooldown.
+- **Live Verification & Deploy Known Issue:** Verified on ZTE F6107A with no reboot needed (`ip_forward=1` stable, `DNAT` gone, `nat_for_if` `0 → 184` pkts); Rust daemon deployed (RSS `540 KB`, PID verified), `175,004` blocked domains, `google.com` resolves, `doubleclick.net` → `0.0.0.0`, RAM free `77 MB`, `/var` `21%`. Known issue: `homeshield.py deploy --engine rust` failed at `"Router HTTP pull failed"` because `core/telnet_client.py` `_has_shell_prompt()` matched a `$`/`#` prompt-like line mid-heredoc while uploading the 36 KB `watchdog.sh`; workaround: call `homeshield.deploy_rust_canary(run_cmd, "192.168.1.1")` on a fresh Telnet session.
+
 ## 1.3.2 (2026-12-05)
 
 ### Release Alignment, CI Lint Polish & Multi-Language README Highlights

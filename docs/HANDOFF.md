@@ -1,8 +1,8 @@
 # HomeShield — Engineering Handoff Document
 
-**Date:** 2026-12-05 (`12:35 ICT / +07:00`)
-**Repository:** `/Users/kimlenglim/Project/HomeShield`
-**Branch / Git State:** `main` releasing `v1.3.2` (with live ZTE F6107A `hosts-balanced.txt` verified at `17%` tmpfs, `23.1 MB` `dnsmasq` RSS, `104.1 MB` `MemAvailable`).
+**Date:** 2026-12-06
+**Repository:** `/Users/kimlenglim/Project/homeshield`
+**Branch / Git State:** `main` releasing `v1.3.3` (live ZTE F6107A verified: `ip_forward=1`, `DNAT` cleared, `nat_for_if` `0 → 184` pkts, Rust daemon RSS `540 KB`, `175,004` blocked domains, RAM free `77 MB`, `/var` `21%`).
 
 ---
 
@@ -10,7 +10,9 @@
 
 HomeShield has undergone full security hardening, Python/Rust/Shell parity alignment, multi-firmware support (`PON_2.0`, `PON_6.0`, `PON_7.0+`), Red Team + Blue Team audits, residual bug remediation, and live testing on a **ZTE F6107A (`PON_2.0`)** router at `192.168.1.1`.
 
-**NEW: Phase 1.5/2 Hardening & v1.3.0 Tiered CDN Release** — Completed live ZTE F6107A `DRY_RUN=1` observation, P0–P4 severity pre-compilation (`hosts-lite.txt`, `hosts-balanced.txt`, `hosts-medium.txt`), and Rust `engine.rs` zero-double-buffer Flash streaming (`v1.3.0`).
+**NEW: v1.3.3 ZTE F6107A Stuck Deceive Mode & `ip_forward=0` Auto-Heal (`2026-12-06`)** — Fixed stuck Deceive mode where `/proc/sys/net/ipv4/ip_forward=0` and 3 wrapped `DEVWL match:LANDEV` `DNAT` rules persisted even with `deceive.conf` `Enable 0` (`scripts/watchdog.sh` + `rust/crates/daemon/src/supervisor.rs`). Verified by 2 Python + 2 Rust incident simulations (`pytest` `120` passed, `cargo` `87` passed) and live on ZTE F6107A with no reboot needed.
+
+**Phase 1.5/2 Hardening & v1.3.0 Tiered CDN Release** — Completed live ZTE F6107A `DRY_RUN=1` observation, P0–P4 severity pre-compilation (`hosts-lite.txt`, `hosts-balanced.txt`, `hosts-medium.txt`), and Rust `engine.rs` zero-double-buffer Flash streaming (`v1.3.0`).
 
 ### What Is Completed & Verified
 - **Python CLI & Core (`homeshield.py`, `core/*.py`, `scripts/compile_blocklist.py`):**
@@ -96,9 +98,10 @@ Defense-in-depth across all 6 vulnerabilities while maintaining ARMv7 musl compa
 Implementation tasks created in release notes. See review artifact for detailed fix plan.
 
 ### 🟡 Priority 2: Hardware & Transport Polish
-1. **BusyBox `md5sum` Fallback in Rust `deploy.rs`:** ZTE F6107A BusyBox has no `sha256sum` (`DIGEST_UNAVAILABLE` warning during `deploy`). `homeshield.py` already falls back to `md5sum`; consider checking if `/bin/md5sum` or `busybox md5sum` exists on `192.168.1.1` and adding an MD5 fallback to Rust `deploy.rs` (note: would require a lightweight MD5 helper or `md-5` crate).
-2. **ZTE `PON_2.0` Telnet Cooldown:** Running two CLI commands within `< 1–2s` can cause ZTE `telnetd` to reset/refuse the second connection briefly while cleaning up the previous PTY. Keep >= 2s spacing in scripts/tests targeting live ZTE `PON_2.0` hardware.
-3. **Live `PON_6.0` / `PON_7.0+` Validation:** All `PON_6.0`/`PON_7.0+` paths (`unlock-config`, Payload Type 5, dynamic IV, `--no-factory`, explicit `--telnet-user/--telnet-pass`) are covered by unit tests, but only `PON_2.0` physical hardware was tested live in this environment.
+1. **Telnet Mid-Heredoc Prompt Match (`core/telnet_client.py`):** `homeshield.py deploy --engine rust` failed at `"Router HTTP pull failed"` because `_has_shell_prompt()` matched a `$`/`#` prompt-like line mid-heredoc while uploading the 36 KB `watchdog.sh`. Workaround: call `homeshield.deploy_rust_canary(run_cmd, "192.168.1.1")` on a fresh Telnet session.
+2. **BusyBox `md5sum` Fallback in Rust `deploy.rs`:** ZTE F6107A BusyBox has no `sha256sum` (`DIGEST_UNAVAILABLE` warning during `deploy`). `homeshield.py` already falls back to `md5sum`; consider checking if `/bin/md5sum` or `busybox md5sum` exists on `192.168.1.1` and adding an MD5 fallback to Rust `deploy.rs` (note: would require a lightweight MD5 helper or `md-5` crate).
+3. **ZTE `PON_2.0` Telnet Cooldown:** Running two CLI commands within `< 1–2s` can cause ZTE `telnetd` to reset/refuse the second connection briefly while cleaning up the previous PTY. Keep >= 2s spacing in scripts/tests targeting live ZTE `PON_2.0` hardware.
+4. **Live `PON_6.0` / `PON_7.0+` Validation:** All `PON_6.0`/`PON_7.0+` paths (`unlock-config`, Payload Type 5, dynamic IV, `--no-factory`, explicit `--telnet-user/--telnet-pass`) are covered by unit tests, but only `PON_2.0` physical hardware was tested live in this environment.
 
 ### 🟢 Priority 3: Push to Remote
 Working tree is clean. Ready to push 5 commits to `origin/main`:

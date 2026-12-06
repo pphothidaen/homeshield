@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.3.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,10 +29,11 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.3.2` ([CHANGELOG](CHANGELOG.md))
-> * **Tiered CDN จัดลำดับความเสี่ยง P0–P4 จาก GitHub Actions:** ให้บริการ [`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) (`100k`), [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) (`175k`) และ [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt) (`250k`) โดยรักษาโดเมนเสี่ยงสูง `P0` มัลแวร์/ฟิชชิง → `P1` DoH/Bypass → `P2` ไทย/SEA/พนัน → `P3` Smart TV/IoT ไว้ครบก่อน และใช้ Multi-Feed Consensus เฉพาะใน `P4`
-> * **ปรับแต่งสำหรับ ZTE F6107A & เราเตอร์ RAM น้อย (วัดผลจริงแล้ว):** ตัด double-buffer บน `/var/tmp`, รองรับ BusyBox ที่ไม่มี `wc` และ `curl RC=143` บนเฟิร์มแวร์ ZTE — ใช้ `hosts-balanced.txt` (`175k`) ได้จริงที่ **`tmpfs 17%`**, **`dnsmasq RSS 23.1 MB`** และ **`MemAvailable 104.1 MB`** (ลดลงจาก `tmpfs 89%` / `RSS 74.9 MB`)
-> * **ระบบความปลอดภัยอัตโนมัติครบชุด:** โหมดสังเกตการณ์ `DRY_RUN=1`, Memory Guard Hysteresis (`12 MB` / `20 MB`), tmpfs Guard (`>85%` / `>95%`), Forensic log ใน RAM และ Kill Switch `/userconfig/homeshield.disable`
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> * **กู้คืนอาการเน็ต LAN ดับจาก Deceive Mode ค้างอัตโนมัติ (ทดสอบจริงบน ZTE F6107A):** แก้อาการ WAN (`ppp0`) ปกติแต่ LAN ออกเน็ตไม่ได้เพราะเฟิร์มแวร์ ZTE ทิ้ง `ip_forward=0` และกฎ DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) ค้างไว้ 3 รายการ — ฟื้นฟูได้ทันที**โดยไม่ต้องรีบูต** (`nat_for_if` `0 → 184` pkts, บล็อก `175,004` โดเมน, Rust daemon ใช้ `540 KB` RSS, RAM ว่าง `77 MB`, `/var` `21%`)
+> * **ตัวอ่าน `--line-numbers` แบบหลายบรรทัดสำหรับ ZTE `DEVWL`:** ทั้ง `scripts/watchdog.sh` และ `rust/crates/daemon/src/supervisor.rs` เปลี่ยนไปใช้ fallback `--line-numbers` ที่รวมบรรทัดต่อเนื่อง `to:192.168.1.1` เมื่อการลบแบบ `-D <rule-spec>` ถูกปฏิเสธ และลบย้อนลำดับจากมากไปน้อย พร้อมตัวสำรอง `INPUT` ICMP
+> * **การ์ดตรวจ `ip_forward=1`, Forensic Snapshot และเกณฑ์รีบูต:** นับ `ip_forward=0` เป็นสัญญาณ Deceive พร้อมกู้คืนเป็น `1`, ตรวจสอบซ้ำหลังเยียวยาใน Rust, บันทึก `ip_forward` ใน `/var/tmp/hs-forensics/` และใช้ค่าเริ่มต้น Stage 1 `AUTO_REBOOT=0` คู่กับ Stage 2 `AUTO_REBOOT=1` เมื่อเยียวยาพลาดติดกัน 3 ครั้ง (คูลดาวน์ 6 ชม.)
+> * **ชุดทดสอบจำลองเหตุการณ์จริง & พื้นฐานจาก `v1.3.2`:** ผ่านครบ `120` Python + `87` Rust (รวมการจำลอง output จริงจาก ZTE ฝั่งละ 2 เคสที่เคารพ `DRY_RUN` และ Kill Switch) — ต่อยอดจากโปรไฟล์ CDN `P0–P4` ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash streaming, Memory/tmpfs Guards และ Kill Switch ใน `v1.3.2`
 
 ---
 

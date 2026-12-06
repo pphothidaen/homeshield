@@ -8,7 +8,7 @@ Uzbek translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Avtonom Edge Kiber-Qalqon & Uy Tarmoqlari uchun Anti-Fraud Geteyi
 
-[![Release](https://img.shields.io/badge/version-v1.3.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,10 +29,11 @@ Uzbek translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.3.2` ([CHANGELOG](CHANGELOG.md))
-> * **P0–P4 Severity-Prioritized CDN Profiles:** GitHub Actions now pre-compiles [`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) (`100k`), [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) (`175k`), and [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt) (`250k`) with strict `P0` Malware/Phishing → `P1` DoH/Bypass → `P2` Regional/Gambling → `P3` Smart TV/IoT retention and `P4`-only Multi-Feed Consensus.
-> * **ZTE F6107A & Low-RAM Hardening (Verified Live):** Direct-Flash streaming eliminates `/var/tmp` double-buffering, BusyBox `wc`-less sizing & `curl RC=143` fallback ensure reliable updates, and `hosts-balanced.txt` (`175k`) runs live at **`17%` tmpfs**, **`23.1 MB` `dnsmasq` RSS**, and **`104.1 MB` `MemAvailable`** (down from `89%` tmpfs / `74.9 MB` RSS).
-> * **Autonomous Safety Controls:** `DRY_RUN=1` observation mode, Memory Guard hysteresis (`12 MB` / `20 MB`), tmpfs Capacity Guard (`>85%` / `>95%`), zero-Flash-wear `/var/tmp/hs-forensics/`, and `/userconfig/homeshield.disable` Kill Switch.
+> ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> * **Qotib qolgan Deceive rejimi va LAN tiklanishini o‘z-o‘zidan davolash (ZTE F6107A’da jonli tekshirilgan):** WAN (`ppp0`) ishlab turgan, biroq ZTE proshivkasi `ip_forward=0` va 3 ta `-m devwl` DNAT qoidasini (`443`/`80`/`53` → `192.168.1.1`) qoldirgan yashirin LAN uzilishlarini avtomatik tuzatadi — **qayta yuklamasdan** jonli tiklandi (`nat_for_if` `0 → 184` paket, `175,004` bloklangan domen, Rust daemon `540 KB` RSS, `77 MB` bo‘sh RAM, `/var` `21%`).
+> * **Ko‘p qatorli ZTE `DEVWL` `--line-numbers` tahlilchisi:** `scripts/watchdog.sh` ham, `rust/crates/daemon/src/supervisor.rs` ham `-D <rule-spec>` rad etilganda ko‘p qatorli `--line-numbers` parserga o‘tadi (ajratilgan `to:192.168.1.1` davom qatorlarini birlashtirib, kamayish tartibida o‘chiradi) va `INPUT` ICMP zaxirasini qo‘llaydi.
+> * **`ip_forward=1` himoyasi, forensika va qayta yuklash cheklovlari:** `ip_forward=0` holatini Deceive signali deb hisoblaydi, `1` ga tiklaydi, Rust’da tiklashdan keyin qayta tekshiradi, `/var/tmp/hs-forensics/` ichiga `ip_forward` ni yozadi hamda standart `AUTO_REBOOT=0` (1-bosqich) va ixtiyoriy `AUTO_REBOOT=1` (2-bosqich: ketma-ket 3 muvaffaqiyatsizlik, 6 soat tanaffus) ni birlashtiradi.
+> * **Hodisa simulyatsiyasi test qamrovi va `v1.3.2` bazasi:** `120` ta Python + `87` ta Rust testi muvaffaqiyatli o‘tdi (`DRY_RUN` va Kill Switch’ga amal qiladigan 2 ta Python + 2 ta Rust aniq ZTE chiqish simulyatsiyasi bilan) — `v1.3.2` dagi P0–P4 CDN profillari ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash oqimi, xotira/`tmpfs` himoyalari va Kill Switch asosida.
 
 ---
 

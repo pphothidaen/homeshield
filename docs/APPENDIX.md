@@ -57,7 +57,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
-| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.3.2) | Maintainers, contributors |
+| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.3.3) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [PRIVACY.md](../PRIVACY.md) | Data handling and privacy guarantees | End users |
 | [SECURITY.md](../SECURITY.md) | Vulnerability disclosure process | Security researchers |
@@ -229,10 +229,11 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.3.2)
+## ✅ Recent Engineering Improvements (v1.3.3)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
+| Watchdog & Rust Supervisor | **Stuck Deceive & `ip_forward=0` Auto-Heal**: `ip_forward=0` signal & restore, multiline `--line-numbers` descending `DNAT` removal (`DEVWL match:LANDEV`), `INPUT` ICMP fallback, `ip_forward` forensics (`v1.3.3`) | **Implemented** |
 | Tier 0 Compiler & Daemon | **Builder & Flyweight Patterns**: `with_capacity(300k+)` + `Arc<HashSet<String>>` whitelist sharing | **Implemented** |
 | Hosts I/O & FNV-1a Hashing | **Buffer Reuse Pattern + 128 KB streaming buffers** eliminating 600k+ heap allocations | **Implemented** |
 | Status Reporting & Watchdog | **Cache-Aside Pattern** (`domain_count` sidecar) + **Single-Pass `/proc` Visitor** | **Implemented** |
@@ -240,4 +241,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-05 | HomeShield v1.3.2*
+*Updated: 2026-12-06 | HomeShield v1.3.3*
