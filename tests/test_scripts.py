@@ -572,6 +572,7 @@ class TestRouterScripts(unittest.TestCase):
             "MEM_LOG_FILE": str(tmp_path / "hs-mem.log"),
             "MEM_GUARD_FLAG": str(tmp_path / "hs-mem-guard.active"),
             "PROC_MEMINFO_FILE": str(tmp_path / "meminfo"),
+            "PROC_IP_FORWARD_FILE": str(tmp_path / "ip_forward"),
             "LAST_EPOCH_FILE": str(tmp_path / "adblock.last_update_epoch"),
             "STALE_WARN_EPOCH_FILE": str(tmp_path / "hs-stale-warn.epoch"),
             "HEAL_SETTLE_SECONDS": "0",
@@ -1227,6 +1228,143 @@ echo "-P PREROUTING ACCEPT"
             self.assertFalse((tmp_path / "homeshield-heal-fail.count").exists())
             self.assertFalse((tmp_path / "homeshield.last_autoreboot").exists())
             self.assertFalse(reboot_log.exists())
+
+    def test_watchdog_zte_f6107a_devwl_dnat_and_ip_forward_zero_incident_simulation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+
+            deceive_conf = tmp_path / "deceive.conf"
+            deceive_conf.write_text(
+                "Enable  0\nIPv4Addr        10.10.10.10\nIPv6Addr        fe80::1\n",
+                encoding="utf-8",
+            )
+            ip_forward_file = tmp_path / "ip_forward"
+            ip_forward_file.write_text("0\n", encoding="utf-8")
+
+            iptables_log = tmp_path / "iptables.log"
+            killall_log = tmp_path / "killall.log"
+            nat_state_file = tmp_path / "nat_state.txt"
+            nat_state_file.write_text(
+                "dnat_443|-A PREROUTING ! -d 192.168.1.1/32 -p tcp -m tcp --dport 443 -m devwl -j DNAT --to-destination 192.168.1.1|DNAT       tcp  --  0.0.0.0/0           !192.168.1.1          tcp dpt:443 DEVWL match:LANDEV\\n to:192.168.1.1\n"
+                "dnat_80|-A PREROUTING ! -d 192.168.1.1/32 -p tcp -m tcp --dport 80 -m devwl -j DNAT --to-destination 192.168.1.1|DNAT       tcp  --  0.0.0.0/0           !192.168.1.1          tcp dpt:80 DEVWL match:LANDEV\\n to:192.168.1.1\n"
+                "dnat_53|-A PREROUTING ! -d 192.168.1.1/32 -p udp -m udp --dport 53 -m devwl -j DNAT --to-destination 192.168.1.1|DNAT       udp  --  0.0.0.0/0           !192.168.1.1          udp dpt:53 DEVWL match:LANDEV\\n to:192.168.1.1\n"
+                "redir_tcp53|-A PREROUTING -i br0 -p tcp -m tcp --dport 53 -j REDIRECT --to-ports 53|REDIRECT   tcp  --  0.0.0.0/0            0.0.0.0/0            tcp dpt:53 redir ports 53\n"
+                "redir_udp53|-A PREROUTING -i br0 -p udp -m udp --dport 53 -j REDIRECT --to-ports 53|REDIRECT   udp  --  0.0.0.0/0            0.0.0.0/0            udp dpt:53 redir ports 53\n",
+                encoding="utf-8",
+            )
+
+            self._write_mock_tool(mock_bin, "ip", 'echo "default via 100.98.0.1 dev ppp0 src 100.98.119.195"')
+            self._write_mock_tool(mock_bin, "ping", "exit 0")
+            self._write_mock_tool(mock_bin, "nslookup", 'echo "Address 1: 142.250.204.238"\nexit 0')
+            self._write_mock_tool(mock_bin, "killall", f'printf "%s\\n" "$*" >> "{killall_log}"\nexit 0')
+            self._write_mock_tool(
+                mock_bin,
+                "iptables",
+                f'''
+printf "%s\\n" "$*" >> "{iptables_log}"
+if [ "$1" = "-t" ] && [ "$2" = "nat" ] && [ "$3" = "-S" ]; then
+    echo "-P PREROUTING ACCEPT"
+    awk -F'|' '{{ print $2 }}' "{nat_state_file}"
+    exit 0
+fi
+if [ "$1" = "-t" ] && [ "$2" = "nat" ] && [ "$3" = "-L" ]; then
+    echo "Chain PREROUTING (policy ACCEPT)"
+    echo "num  target     prot opt source               destination"
+    awk -F'|' '{{ gsub(/\\\\n/, "\\n", $3); printf "%-4d %s\\n", NR, $3 }}' "{nat_state_file}"
+    exit 0
+fi
+if [ "$1" = "-t" ] && [ "$2" = "nat" ] && [ "$3" = "-D" ] && [ "$4" = "PREROUTING" ]; then
+    case "$5" in
+        [0-9]*)
+            awk -v n="$5" 'NR != n' "{nat_state_file}" > "{nat_state_file}.tmp" && mv "{nat_state_file}.tmp" "{nat_state_file}"
+            exit 0
+            ;;
+        *)
+            # Simulate ZTE iptables rejecting rule-spec deletion with -m devwl / ! -d
+            exit 1
+            ;;
+    esac
+fi
+if [ "$1" = "-S" ] && [ "$2" = "INPUT" ]; then
+    echo "-P INPUT ACCEPT"
+    exit 0
+fi
+exit 1
+''',
+            )
+
+            # Cycle 1: detects stuck rules + ip_forward=0 without mutating yet
+            res1 = self._run_watchdog_probe(tmp_path, "run_auto_heal")
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            self.assertEqual((tmp_path / "homeshield-deceive.count").read_text(encoding="utf-8").strip(), "1")
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
+            self.assertFalse(killall_log.exists())
+
+            # Cycle 2: -S spec deletion fails, falls back to descending --line-numbers (3, 2, 1), restores ip_forward=1
+            res2 = self._run_watchdog_probe(tmp_path, "run_auto_heal")
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+
+            ipt_lines = iptables_log.read_text(encoding="utf-8").splitlines()
+            num_dels = [
+                ln for ln in ipt_lines
+                if ln.startswith("-t nat -D PREROUTING ") and ln.split()[-1].isdigit()
+            ]
+            self.assertEqual(
+                num_dels,
+                [
+                    "-t nat -D PREROUTING 3",
+                    "-t nat -D PREROUTING 2",
+                    "-t nat -D PREROUTING 1",
+                ],
+            )
+            remaining = nat_state_file.read_text(encoding="utf-8")
+            self.assertNotIn("DNAT", remaining)
+            self.assertIn("redir_tcp53", remaining)
+            self.assertIn("redir_udp53", remaining)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
+            self.assertFalse((tmp_path / "homeshield-deceive.count").exists())
+            self.assertFalse((tmp_path / "homeshield-heal-fail.count").exists())
+            self.assertIn("Healed stuck Deceive Mode", (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"))
+            snap1 = (tmp_path / "hs-forensics" / "snap-1").read_text(encoding="utf-8")
+            self.assertIn("=== ip_forward", snap1)
+
+    def test_watchdog_ip_forward_zero_alone_heals_and_respects_dry_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+
+            deceive_conf = tmp_path / "deceive.conf"
+            deceive_conf.write_text("Enable  0\n", encoding="utf-8")
+            ip_forward_file = tmp_path / "ip_forward"
+            ip_forward_file.write_text("0\n", encoding="utf-8")
+
+            self._write_mock_tool(mock_bin, "ip", 'echo "default via 100.98.0.1 dev ppp0"')
+            self._write_mock_tool(mock_bin, "ping", "exit 0")
+            self._write_mock_tool(mock_bin, "nslookup", 'echo "Address 1: 142.250.204.238"\nexit 0')
+            self._write_mock_tool(mock_bin, "killall", "exit 0")
+            self._write_mock_tool(mock_bin, "iptables", 'echo "-P PREROUTING ACCEPT"\nexit 0')
+
+            # DRY_RUN=1: 2 cycles must NOT mutate ip_forward
+            for _ in range(2):
+                res = self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="DRY_RUN=1\n")
+                self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
+            self.assertIn("[DRY_RUN] Would heal stuck Deceive Mode", (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"))
+
+            # Reset counter from DRY_RUN and verify normal mode restores ip_forward=1 on 2nd cycle
+            (tmp_path / "homeshield-deceive.count").unlink(missing_ok=True)
+            res1 = self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="DRY_RUN=0\n")
+            self.assertEqual(res1.returncode, 0, res1.stderr)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
+
+            res2 = self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="DRY_RUN=0\n")
+            self.assertEqual(res2.returncode, 0, res2.stderr)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
+            self.assertFalse((tmp_path / "homeshield-deceive.count").exists())
+            self.assertFalse((tmp_path / "homeshield-heal-fail.count").exists())
 
     def test_watchdog_mem_guard_conf_loading(self):
         with tempfile.TemporaryDirectory() as tmp:

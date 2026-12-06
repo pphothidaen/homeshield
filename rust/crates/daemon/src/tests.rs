@@ -25,6 +25,7 @@ struct MockState {
     dns_probe_result: Option<Result<Option<String>, io::ErrorKind>>,
     reboot_succeeds: bool,
     df_stdout: String,
+    reject_dnat_spec_delete: bool,
 }
 
 #[derive(Clone)]
@@ -89,6 +90,65 @@ impl SystemOps for MockSystem {
                     stderr: String::new(),
                 });
             }
+            if let Some(l_pos) = arg_vec.iter().position(|a| a == "-L") {
+                let table = if l_pos >= 2 && arg_vec[0] == "-t" {
+                    arg_vec[1].as_str()
+                } else {
+                    "filter"
+                };
+                let chain = arg_vec.get(l_pos + 1).map(String::as_str).unwrap_or("");
+                let mut lines = format!(
+                    "Chain {chain} (policy ACCEPT)\nnum  target     prot opt source               destination\n"
+                );
+                let mut num = 1usize;
+                for rule in &st.existing_iptables_rules {
+                    if rule.first().map(String::as_str) == Some(program)
+                        && rule.get(1).map(String::as_str) == Some(table)
+                        && rule.get(2).map(String::as_str) == Some(chain)
+                    {
+                        let target = rule
+                            .windows(2)
+                            .find(|w| w[0] == "-j")
+                            .map(|w| w[1].as_str())
+                            .unwrap_or("ACCEPT");
+                        let proto = rule
+                            .windows(2)
+                            .find(|w| w[0] == "-p")
+                            .map(|w| w[1].as_str())
+                            .unwrap_or("all");
+                        let dport = rule
+                            .windows(2)
+                            .find(|w| w[0] == "--dport")
+                            .map(|w| format!("dpt:{}", w[1]))
+                            .unwrap_or_default();
+                        let to_dest = rule
+                            .windows(2)
+                            .find(|w| w[0] == "--to-destination")
+                            .map(|w| format!("to:{}", w[1]))
+                            .unwrap_or_default();
+                        let to_ports = rule
+                            .windows(2)
+                            .find(|w| w[0] == "--to-ports")
+                            .map(|w| format!("redir ports {}", w[1]))
+                            .unwrap_or_default();
+                        if rule.iter().any(|t| t == "devwl") {
+                            lines.push_str(&format!(
+                                "{num:<4} {target:<10} {proto:<4} --  0.0.0.0/0           !192.168.1.1          {proto} {dport} DEVWL match:LANDEV\n {to_dest}\n"
+                            ));
+                        } else {
+                            lines.push_str(&format!(
+                                "{num:<4} {target:<10} {proto:<4} --  0.0.0.0/0            0.0.0.0/0            {proto} {dport} {to_dest} {to_ports}\n"
+                            ));
+                        }
+                        num += 1;
+                    }
+                }
+                return Ok(CommandOutput {
+                    status_code: 0,
+                    stdout: lines,
+                    stderr: String::new(),
+                });
+            }
             // Simulate -C rule check vs -I rule insertion
             if let Some(c_pos) = arg_vec.iter().position(|a| a == "-C") {
                 let mut check_sig = vec![program.to_string()];
@@ -122,13 +182,47 @@ impl SystemOps for MockSystem {
                 });
             }
             if let Some(d_pos) = arg_vec.iter().position(|a| a == "-D") {
-                let mut del_sig = vec![program.to_string()];
-                if d_pos >= 2 && arg_vec[0] == "-t" {
-                    del_sig.push(arg_vec[1].clone());
+                let table = if d_pos >= 2 && arg_vec[0] == "-t" {
+                    arg_vec[1].clone()
                 } else {
-                    del_sig.push("filter".to_string());
+                    "filter".to_string()
+                };
+                let chain = arg_vec[d_pos + 1].clone();
+                if arg_vec.len() == d_pos + 3 {
+                    if let Ok(line_num) = arg_vec[d_pos + 2].parse::<usize>() {
+                        let matching_indices: Vec<usize> = st
+                            .existing_iptables_rules
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, r)| {
+                                r.first().map(String::as_str) == Some(program)
+                                    && r.get(1).map(String::as_str) == Some(table.as_str())
+                                    && r.get(2).map(String::as_str) == Some(chain.as_str())
+                            })
+                            .map(|(idx, _)| idx)
+                            .collect();
+                        let status_code = if line_num >= 1 && line_num <= matching_indices.len() {
+                            st.existing_iptables_rules
+                                .remove(matching_indices[line_num - 1]);
+                            0
+                        } else {
+                            1
+                        };
+                        return Ok(CommandOutput {
+                            status_code,
+                            stdout: String::new(),
+                            stderr: String::new(),
+                        });
+                    }
                 }
-                del_sig.push(arg_vec[d_pos + 1].clone());
+                if st.reject_dnat_spec_delete && arg_vec.iter().any(|a| a == "DNAT") {
+                    return Ok(CommandOutput {
+                        status_code: 1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    });
+                }
+                let mut del_sig = vec![program.to_string(), table, chain];
                 del_sig.extend(arg_vec[d_pos + 2..].iter().cloned());
                 let status_code = if let Some(idx) = st
                     .existing_iptables_rules
@@ -1160,6 +1254,7 @@ fn test_large_ram_hosts_reclaimed_when_backup_valid_on_start() {
 
 fn configure_test_supervisor(sup: &mut Supervisor<MockSystem>, ws: &TempWorkspace) {
     sup.deceive_conf_path = ws.dir.join("deceive.conf");
+    sup.ip_forward_path = ws.dir.join("ip_forward");
     sup.heal_log_path = ws.dir.join("homeshield-heal.log");
     sup.last_autoreboot_path = ws.dir.join("homeshield.last_autoreboot");
     sup.kill_switch_path = ws.dir.join("homeshield.disable");
@@ -2108,4 +2203,170 @@ fn test_apply_hosts_streams_from_backup_without_recreating_ram_cache_and_aborts_
     let preserved = fs::read_to_string(&cfg.system_hosts_file).unwrap();
     assert!(preserved.contains("0.0.0.0 direct-flash.example.com"));
     assert!(!preserved.contains("0.0.0.0 new-update.example.com"));
+}
+
+#[test]
+fn test_zte_f6107a_devwl_dnat_fallback_and_ip_forward_zero_incident_simulation() {
+    let ws = TempWorkspace::new("zte_f6107a_incident");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0 src 100.98.119.195\n".to_string();
+        st.ping_ok = true;
+        st.dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
+        st.reject_dnat_spec_delete = true;
+        // Exact ZTE F6107A -m devwl captive DNAT rules + HomeShield REDIRECT 53 rules
+        for (proto, port) in [("tcp", "443"), ("tcp", "80"), ("udp", "53")] {
+            st.existing_iptables_rules.push(vec![
+                "iptables".into(),
+                "nat".into(),
+                "PREROUTING".into(),
+                "!".into(),
+                "-d".into(),
+                "192.168.1.1/32".into(),
+                "-p".into(),
+                proto.into(),
+                "-m".into(),
+                proto.into(),
+                "--dport".into(),
+                port.into(),
+                "-m".into(),
+                "devwl".into(),
+                "-j".into(),
+                "DNAT".into(),
+                "--to-destination".into(),
+                "192.168.1.1".into(),
+            ]);
+        }
+        for proto in ["tcp", "udp"] {
+            st.existing_iptables_rules.push(vec![
+                "iptables".into(),
+                "nat".into(),
+                "PREROUTING".into(),
+                "-i".into(),
+                "br0".into(),
+                "-p".into(),
+                proto.into(),
+                "-m".into(),
+                proto.into(),
+                "--dport".into(),
+                "53".into(),
+                "-j".into(),
+                "REDIRECT".into(),
+                "--to-ports".into(),
+                "53".into(),
+            ]);
+        }
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(
+        &sup.deceive_conf_path,
+        "Enable  0\nIPv4Addr        10.10.10.10\nIPv6Addr        fe80::1\n",
+    )
+    .unwrap();
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+
+    // Tick 1: 1st hit only increments deceive_consecutive_hits without mutating
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 1);
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    assert_eq!(sys.state.borrow().existing_iptables_rules.len(), 5);
+
+    // Tick 2: spec deletion fails -> falls back to descending line numbers 3, 2, 1 and restores ip_forward=1
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(sup.heal_fail_count, 0);
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "1"
+    );
+
+    let st = sys.state.borrow();
+    assert_eq!(st.existing_iptables_rules.len(), 2);
+    assert!(!st
+        .existing_iptables_rules
+        .iter()
+        .any(|r| r.contains(&"DNAT".to_string())));
+    assert!(st
+        .existing_iptables_rules
+        .iter()
+        .all(|r| r.contains(&"REDIRECT".to_string())));
+
+    let line_num_dels: Vec<String> = st
+        .recorded_commands
+        .iter()
+        .filter(|(prog, args)| {
+            prog == "iptables"
+                && args.len() == 5
+                && args[0..4] == ["-t", "nat", "-D", "PREROUTING"]
+                && args[4].chars().all(|c| c.is_ascii_digit())
+        })
+        .map(|(_, args)| args[4].clone())
+        .collect();
+    assert_eq!(line_num_dels, vec!["3", "2", "1"]);
+    drop(st);
+
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("primary deceive heal (ok=true)"));
+    assert!(log.contains("deleted 3 DNAT rule(s) via line-numbers"));
+    assert!(log.contains("ip_forward=1"));
+
+    let snap1 = fs::read_to_string(sup.forensics_dir.join("snap-1")).unwrap();
+    assert!(snap1.contains("=== ip_forward ==="));
+}
+
+#[test]
+fn test_ip_forward_zero_alone_heals_and_respects_dry_run_and_kill_switch() {
+    let ws = TempWorkspace::new("ip_forward_alone");
+    let mut cfg = ws.config();
+    cfg.dry_run = true;
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.deceive_conf_path, "Enable  0\n").unwrap();
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+
+    // 1. Kill switch blocks detection and mutation
+    fs::write(&sup.kill_switch_path, "1\n").unwrap();
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(sup.deceive_consecutive_hits, 0);
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    fs::remove_file(&sup.kill_switch_path).unwrap();
+
+    // 2. DRY_RUN=true logs planned heal without mutating ip_forward
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    let dry_log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(dry_log.contains("[DRY_RUN] would heal deceive mode: ip_forward=1"));
+
+    // 3. Normal mode heals ip_forward=1 after 2 hits
+    sup.engine.config.dry_run = false;
+    sup.heal_deceive_mode();
+    sup.heal_deceive_mode();
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "1"
+    );
+    assert_eq!(sup.heal_fail_count, 0);
 }

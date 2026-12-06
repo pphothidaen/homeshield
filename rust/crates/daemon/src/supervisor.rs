@@ -43,6 +43,7 @@ pub struct Supervisor<S: SystemOps> {
     pub meminfo_path: PathBuf,
     pub mem_guard_active: bool,
     pub deceive_conf_path: PathBuf,
+    pub ip_forward_path: PathBuf,
     pub heal_log_path: PathBuf,
     pub last_autoreboot_path: PathBuf,
     pub kill_switch_path: PathBuf,
@@ -68,6 +69,7 @@ impl<S: SystemOps> Supervisor<S> {
             meminfo_path: PathBuf::from("/proc/meminfo"),
             mem_guard_active: false,
             deceive_conf_path: PathBuf::from(DEFAULT_DECEIVE_CONF_PATH),
+            ip_forward_path: PathBuf::from("/proc/sys/net/ipv4/ip_forward"),
             heal_log_path: PathBuf::from(DEFAULT_HEAL_LOG_PATH),
             last_autoreboot_path: PathBuf::from(DEFAULT_LAST_AUTOREBOOT_PATH),
             kill_switch_path: PathBuf::from(DEFAULT_KILL_SWITCH_PATH),
@@ -317,7 +319,7 @@ impl<S: SystemOps> Supervisor<S> {
             }
         }
 
-        ensure_sysfs_one(Path::new("/proc/sys/net/ipv4/ip_forward"));
+        ensure_sysfs_one(&self.ip_forward_path);
         let hairpin_path = format!("/sys/class/net/{iface}/brif/wlan0/hairpin_mode");
         ensure_sysfs_one(Path::new(&hairpin_path));
 
@@ -374,10 +376,13 @@ impl<S: SystemOps> Supervisor<S> {
             .as_deref()
             .map(is_deceive_conf_enabled)
             .unwrap_or(false);
+        let ip_forward_disabled = self.is_ip_forward_disabled();
         let (nat_prerouting_stdout, dnat_rules) = self.read_deceive_dnat_rules();
         let (input_stdout, icmp_drop_rules) = self.read_deceive_icmp_drop_rules();
-        let firmware_deceive =
-            conf_enabled || !dnat_rules.is_empty() || !icmp_drop_rules.is_empty();
+        let firmware_deceive = conf_enabled
+            || !dnat_rules.is_empty()
+            || !icmp_drop_rules.is_empty()
+            || ip_forward_disabled;
 
         if firmware_deceive {
             self.deceive_consecutive_hits = self.deceive_consecutive_hits.saturating_add(1);
@@ -397,6 +402,7 @@ impl<S: SystemOps> Supervisor<S> {
                     conf_enabled,
                     dnat_rules.len(),
                     icmp_drop_rules.len(),
+                    ip_forward_disabled,
                 );
                 self.append_heal_log(&format!("[DRY_RUN] would heal deceive mode: {planned}"));
                 self.maybe_auto_reboot();
@@ -408,25 +414,31 @@ impl<S: SystemOps> Supervisor<S> {
                 conf_enabled,
                 &dnat_rules,
                 &icmp_drop_rules,
+                ip_forward_disabled,
             );
             self.deceive_consecutive_hits = 0;
 
             if primary_ok {
-                match self.engine.sys.probe_local_dns_a("google.com") {
-                    Ok(Some(ip)) if ip == "10.10.10.10" => {
-                        self.heal_fail_count = self.heal_fail_count.saturating_add(1);
-                        self.append_heal_log(
-                            "post-heal DNS verification failed: 127.0.0.1:53 returned 10.10.10.10",
-                        );
-                    }
-                    Err(err) => {
-                        self.heal_fail_count = self.heal_fail_count.saturating_add(1);
-                        self.append_heal_log(&format!(
-                            "post-heal DNS verification failed: 127.0.0.1:53 probe error ({err})"
-                        ));
-                    }
-                    Ok(Some(_)) | Ok(None) => {
-                        self.heal_fail_count = 0;
+                if self.is_ip_forward_disabled() {
+                    self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                    self.append_heal_log("post-heal verification failed: ip_forward is still 0");
+                } else {
+                    match self.engine.sys.probe_local_dns_a("google.com") {
+                        Ok(Some(ip)) if ip == "10.10.10.10" => {
+                            self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                            self.append_heal_log(
+                                "post-heal DNS verification failed: 127.0.0.1:53 returned 10.10.10.10",
+                            );
+                        }
+                        Err(err) => {
+                            self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                            self.append_heal_log(&format!(
+                                "post-heal DNS verification failed: 127.0.0.1:53 probe error ({err})"
+                            ));
+                        }
+                        Ok(Some(_)) | Ok(None) => {
+                            self.heal_fail_count = 0;
+                        }
                     }
                 }
             } else {
@@ -527,11 +539,19 @@ impl<S: SystemOps> Supervisor<S> {
         }
     }
 
+    fn is_ip_forward_disabled(&self) -> bool {
+        fs::read_to_string(&self.ip_forward_path)
+            .ok()
+            .map(|s| s.trim() == "0")
+            .unwrap_or(false)
+    }
+
     fn describe_planned_heal(
         &self,
         conf_enabled: bool,
         dnat_count: usize,
         icmp_drop_count: usize,
+        ip_forward_disabled: bool,
     ) -> String {
         let mut actions: Vec<String> = Vec::new();
         if conf_enabled {
@@ -545,6 +565,9 @@ impl<S: SystemOps> Supervisor<S> {
                 "delete {icmp_drop_count} INPUT icmp DROP rule(s) on {}",
                 self.engine.config.lan_bridge_iface
             ));
+        }
+        if ip_forward_disabled {
+            actions.push("ip_forward=1".to_string());
         }
         actions.push("dnsmasq HUP".to_string());
         actions.join("; ")
@@ -592,6 +615,8 @@ impl<S: SystemOps> Supervisor<S> {
             Err(err) => format!("exists=false err={err}"),
         };
         let conf_section = conf_raw.unwrap_or("<absent>");
+        let ip_forward_section =
+            fs::read_to_string(&self.ip_forward_path).unwrap_or_else(|_| "<absent>".to_string());
         let snapshot = format!(
             "timestamp={ts} epoch={now}\n\
              system_hosts_path={} {hosts_meta}\n\
@@ -600,10 +625,43 @@ impl<S: SystemOps> Supervisor<S> {
              === iptables -t nat -S PREROUTING ===\n\
              {nat_prerouting_stdout}\n\
              === iptables -S INPUT ===\n\
-             {input_stdout}\n",
+             {input_stdout}\n\
+             === ip_forward ===\n\
+             {ip_forward_section}\n",
             hosts_path.display()
         );
         let _ = write_atomic(&snap1, snapshot.as_bytes());
+    }
+
+    fn delete_deceive_dnat_by_line_numbers(&self) -> Result<usize, ()> {
+        let out = self
+            .engine
+            .sys
+            .run_command(
+                "iptables",
+                &["-t", "nat", "-L", "PREROUTING", "-n", "--line-numbers"],
+            )
+            .map_err(|_| ())?;
+        if out.status_code != 0 {
+            return Err(());
+        }
+        let line_nums = parse_deceive_prerouting_line_numbers(&out.stdout);
+        if line_nums.is_empty() {
+            return Err(());
+        }
+        let mut deleted = 0usize;
+        for num in line_nums {
+            let num_str = num.to_string();
+            let res = self
+                .engine
+                .sys
+                .run_command("iptables", &["-t", "nat", "-D", "PREROUTING", &num_str]);
+            match res {
+                Ok(r) if r.status_code == 0 => deleted += 1,
+                _ => return Err(()),
+            }
+        }
+        Ok(deleted)
     }
 
     fn run_primary_deceive_heal(
@@ -612,6 +670,7 @@ impl<S: SystemOps> Supervisor<S> {
         conf_enabled: bool,
         dnat_rules: &[Vec<String>],
         icmp_drop_rules: &[Vec<String>],
+        ip_forward_disabled: bool,
     ) -> bool {
         let mut ok = true;
         let mut actions: Vec<String> = Vec::new();
@@ -630,17 +689,29 @@ impl<S: SystemOps> Supervisor<S> {
         }
 
         let mut deleted_dnat = 0usize;
+        let mut dnat_spec_failed = false;
         for rule_tokens in dnat_rules {
             let mut del_args: Vec<&str> = Vec::with_capacity(rule_tokens.len() + 4);
             del_args.extend_from_slice(&["-t", "nat", "-D", "PREROUTING"]);
             del_args.extend(rule_tokens.iter().map(String::as_str));
             match self.engine.sys.run_command("iptables", &del_args) {
                 Ok(out) if out.status_code == 0 => deleted_dnat += 1,
-                _ => ok = false,
+                _ => dnat_spec_failed = true,
             }
         }
         if deleted_dnat > 0 {
             actions.push(format!("deleted {deleted_dnat} DNAT rule(s)"));
+        }
+        if dnat_spec_failed {
+            match self.delete_deceive_dnat_by_line_numbers() {
+                Ok(n) if n > 0 => {
+                    actions.push(format!("deleted {n} DNAT rule(s) via line-numbers"));
+                }
+                _ => {
+                    ok = false;
+                    actions.push("DNAT rule deletion failed".to_string());
+                }
+            }
         }
 
         let iface = self.engine.config.lan_bridge_iface.as_str();
@@ -656,6 +727,16 @@ impl<S: SystemOps> Supervisor<S> {
         }
         if deleted_icmp > 0 {
             actions.push(format!("deleted INPUT icmp DROP on {iface}"));
+        }
+
+        if ip_forward_disabled {
+            match fs::write(&self.ip_forward_path, b"1") {
+                Ok(()) => actions.push("ip_forward=1".to_string()),
+                Err(err) => {
+                    ok = false;
+                    actions.push(format!("ip_forward write err: {err}"));
+                }
+            }
         }
 
         if self.engine.sys.signal_dnsmasq_hup().is_ok() {
@@ -1087,6 +1168,52 @@ fn parse_deceive_prerouting_rule(line: &str) -> Option<Vec<String>> {
     } else {
         None
     }
+}
+
+fn parse_deceive_prerouting_line_numbers(stdout: &str) -> Vec<u32> {
+    let mut logical_lines: Vec<String> = Vec::new();
+    for raw in stdout.lines() {
+        let line = raw.trim_end_matches('\r');
+        if (line.starts_with(' ') || line.starts_with('\t')) && !logical_lines.is_empty() {
+            if let Some(prev) = logical_lines.last_mut() {
+                prev.push(' ');
+                prev.push_str(line.trim());
+            }
+        } else if !line.trim().is_empty() {
+            logical_lines.push(line.to_string());
+        }
+    }
+
+    let mut nums: Vec<u32> = logical_lines
+        .iter()
+        .filter_map(|line| {
+            let tokens: Vec<&str> = line.split_whitespace().collect();
+            let num = tokens.first()?.parse::<u32>().ok()?;
+            if tokens.get(1).copied() != Some("DNAT") {
+                return None;
+            }
+            let has_router_dest = tokens
+                .iter()
+                .any(|t| *t == "to:192.168.1.1" || t.starts_with("to:192.168.1.1:"))
+                || tokens.windows(2).any(|w| {
+                    w[0] == "--to-destination"
+                        && (w[1] == "192.168.1.1" || w[1].starts_with("192.168.1.1:"))
+                });
+            let has_captive_port = tokens
+                .iter()
+                .any(|t| matches!(*t, "dpt:53" | "dpt:80" | "dpt:443"))
+                || tokens
+                    .windows(2)
+                    .any(|w| w[0] == "--dport" && matches!(w[1], "53" | "80" | "443"));
+            if has_router_dest && has_captive_port {
+                Some(num)
+            } else {
+                None
+            }
+        })
+        .collect();
+    nums.sort_unstable_by(|a, b| b.cmp(a));
+    nums
 }
 
 fn parse_deceive_input_icmp_drop(line: &str, iface: &str) -> Option<Vec<String>> {

@@ -182,6 +182,7 @@ HEAL_TICK="${HEAL_TICK:-0}"
 MEM_LOG_FILE="${MEM_LOG_FILE:-/var/tmp/hs-mem.log}"
 MEM_GUARD_FLAG="${MEM_GUARD_FLAG:-/var/tmp/hs-mem-guard.active}"
 PROC_MEMINFO_FILE="${PROC_MEMINFO_FILE:-/proc/meminfo}"
+PROC_IP_FORWARD_FILE="${PROC_IP_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}"
 TMPFS_CHECK_PATH="${TMPFS_CHECK_PATH:-/var/tmp}"
 LAST_EPOCH_FILE="${LAST_EPOCH_FILE:-/userconfig/adblock.last_update_epoch}"
 STALE_WARN_EPOCH_FILE="${STALE_WARN_EPOCH_FILE:-/var/tmp/hs-stale-warn.epoch}"
@@ -297,33 +298,90 @@ is_wan_up() {
     ping -c 1 -T 2 8.8.8.8 >/dev/null 2>&1
 }
 
+is_ip_forward_disabled() {
+    [ -r "$PROC_IP_FORWARD_FILE" ] || return 1
+    awk '
+        { gsub(/^[ \t]+|[ \t\r]+$/, "", $0); val = $0; exit }
+        END { exit !(val == "0") }
+    ' "$PROC_IP_FORWARD_FILE" 2>/dev/null
+}
+
+_extract_deceive_dnat_line_numbers() {
+    awk '
+        {
+            sub(/\r$/, "");
+            if ($0 ~ /^[ \t]+/ && prev != "") {
+                sub(/^[ \t]+/, "");
+                prev = prev " " $0;
+                next;
+            }
+            if (prev != "") print prev;
+            prev = $0;
+        }
+        END { if (prev != "") print prev; }
+    ' | awk '
+        BEGIN { n = 0 }
+        /^[0-9]+[ \t]+DNAT[ \t]/ && (/(to:192\.168\.1\.1([: \t]|$)|--to-destination[= ]192\.168\.1\.1([: \t]|$))/) && (/(dpt:|--dport )(53|80|443)([ \t]|$)/) {
+            nums[++n] = $1;
+        }
+        END { for (i = n; i >= 1; i--) print nums[i]; }
+    '
+}
+
+has_deceive_dnat_rules() {
+    _nat_s=$(iptables -t nat -S PREROUTING 2>/dev/null)
+    if [ -n "$_nat_s" ]; then
+        printf '%s\n' "$_nat_s" | awk '
+            /^-A PREROUTING / && /(^| )-j DNAT( |$)/ && /(^| )--to-destination[= ]192\.168\.1\.1([: ]|$)/ && /(^| )--dport (53|80|443)( |$)/ {
+                found=1; exit;
+            }
+            END { exit !found }
+        ' 2>/dev/null
+        return $?
+    fi
+
+    _nat_l=$(iptables -t nat -L PREROUTING -n --line-numbers 2>/dev/null)
+    if [ -n "$_nat_l" ]; then
+        [ -n "$(printf '%s\n' "$_nat_l" | _extract_deceive_dnat_line_numbers 2>/dev/null)" ]
+        return $?
+    fi
+
+    return 1
+}
+
+delete_deceive_dnat_by_line_numbers() {
+    _nat_l=$(iptables -t nat -L PREROUTING -n --line-numbers 2>/dev/null)
+    [ -n "$_nat_l" ] || return 0
+    printf '%s\n' "$_nat_l" | _extract_deceive_dnat_line_numbers | while IFS= read -r _num; do
+        [ -n "$_num" ] && iptables -t nat -D PREROUTING "$_num" 2>/dev/null
+    done
+}
+
+delete_deceive_icmp_by_line_numbers() {
+    _in_l=$(iptables -L INPUT -v -n --line-numbers 2>/dev/null)
+    [ -n "$_in_l" ] || return 0
+    printf '%s\n' "$_in_l" | awk -v iface="$LAN_BRIDGE_IFACE" '
+        BEGIN { n = 0 }
+        /^[0-9]+[ \t]+([0-9]+[KMG]?[ \t]+[0-9]+[KMG]?[ \t]+)?DROP[ \t]+icmp[ \t]/ && index($0, iface) && /(icmptype 8|echo-request|type 8)/ {
+            nums[++n] = $1;
+        }
+        END { for (i = n; i >= 1; i--) print nums[i]; }
+    ' | while IFS= read -r _in_num; do
+        [ -n "$_in_num" ] && iptables -D INPUT "$_in_num" 2>/dev/null
+    done
+}
+
 is_deceive_active() {
     if [ -f "$DECEIVE_CONF" ] && awk '{ sub(/\r$/, ""); if ($1 == "Enable" && $2 == "1") { found=1; exit } } END { exit !found }' "$DECEIVE_CONF" 2>/dev/null; then
         return 0
     fi
 
-    _nat_s=$(iptables -t nat -S PREROUTING 2>/dev/null)
-    if [ -n "$_nat_s" ]; then
-        if printf '%s\n' "$_nat_s" | awk '
-            /^-A PREROUTING / && /(^| )-j DNAT( |$)/ && /(^| )--to-destination[= ]192\.168\.1\.1([: ]|$)/ && /(^| )--dport (53|80|443)( |$)/ {
-                found=1; exit;
-            }
-            END { exit !found }
-        ' 2>/dev/null; then
-            return 0
-        fi
-    else
-        _nat_l=$(iptables -t nat -L PREROUTING -n --line-numbers 2>/dev/null)
-        if [ -n "$_nat_l" ]; then
-            if printf '%s\n' "$_nat_l" | awk '
-                /^[0-9]+[ \t]+DNAT[ \t]/ && (/(to:192\.168\.1\.1([: \t]|$)|--to-destination[= ]192\.168\.1\.1([: \t]|$))/) && (/(dpt:|--dport )(53|80|443)([ \t]|$)/) {
-                    found=1; exit;
-                }
-                END { exit !found }
-            ' 2>/dev/null; then
-                return 0
-            fi
-        fi
+    if has_deceive_dnat_rules; then
+        return 0
+    fi
+
+    if is_ip_forward_disabled; then
+        return 0
     fi
 
     return 1
@@ -350,6 +408,12 @@ capture_forensics() {
         iptables -t nat -S PREROUTING 2>/dev/null || true
         printf '=== iptables -S INPUT ===\n'
         iptables -S INPUT 2>/dev/null || true
+        printf '=== ip_forward (%s) ===\n' "$PROC_IP_FORWARD_FILE"
+        if [ -r "$PROC_IP_FORWARD_FILE" ]; then
+            cat "$PROC_IP_FORWARD_FILE" 2>/dev/null
+        else
+            printf '(missing)\n'
+        fi
         printf '=== hosts (%s) ===\n' "$SYSTEM_HOSTS_FILE"
         ls -l "$SYSTEM_HOSTS_FILE" 2>/dev/null || true
         md5sum "$SYSTEM_HOSTS_FILE" 2>/dev/null || true
@@ -372,7 +436,7 @@ heal_deceive_mode() {
 
     if [ "$DRY_RUN" = "1" ]; then
         capture_forensics "dry_run_heal_deceive_mode"
-        heal_log "[DRY_RUN] Would heal stuck Deceive Mode (deceive.conf/PREROUTING DNAT/INPUT ICMP) and send SIGHUP to dnsmasq"
+        heal_log "[DRY_RUN] Would heal stuck Deceive Mode (deceive.conf/PREROUTING DNAT/INPUT ICMP/ip_forward) and send SIGHUP to dnsmasq"
         return 0
     fi
 
@@ -406,19 +470,12 @@ heal_deceive_mode() {
             # shellcheck disable=SC2086
             iptables -t nat $_del_rule 2>/dev/null
         done
-    else
-        _nat_l=$(iptables -t nat -L PREROUTING -n --line-numbers 2>/dev/null)
-        if [ -n "$_nat_l" ]; then
-            printf '%s\n' "$_nat_l" | awk '
-                BEGIN { n = 0 }
-                /^[0-9]+[ \t]+DNAT[ \t]/ && (/(to:192\.168\.1\.1([: \t]|$)|--to-destination[= ]192\.168\.1\.1([: \t]|$))/) && (/(dpt:|--dport )(53|80|443)([ \t]|$)/) {
-                    nums[++n] = $1;
-                }
-                END { for (i = n; i >= 1; i--) print nums[i]; }
-            ' | while IFS= read -r _num; do
-                [ -n "$_num" ] && iptables -t nat -D PREROUTING "$_num" 2>/dev/null
-            done
+        # Fallback to --line-numbers if rule-spec deletion failed (e.g. ZTE -m devwl / ! -d syntax)
+        if has_deceive_dnat_rules; then
+            delete_deceive_dnat_by_line_numbers
         fi
+    else
+        delete_deceive_dnat_by_line_numbers
     fi
 
     if iptables -C INPUT -i "$LAN_BRIDGE_IFACE" -p icmp --icmp-type 8 -j DROP 2>/dev/null; then
@@ -438,24 +495,25 @@ heal_deceive_mode() {
                 # shellcheck disable=SC2086
                 iptables $_del_in 2>/dev/null
             done
-        else
-            _in_l=$(iptables -L INPUT -v -n --line-numbers 2>/dev/null)
-            if [ -n "$_in_l" ]; then
-                printf '%s\n' "$_in_l" | awk -v iface="$LAN_BRIDGE_IFACE" '
-                    BEGIN { n = 0 }
-                    /^[0-9]+[ \t]+([0-9]+[KMG]?[ \t]+[0-9]+[KMG]?[ \t]+)?DROP[ \t]+icmp[ \t]/ && index($0, iface) && /(icmptype 8|echo-request|type 8)/ {
-                        nums[++n] = $1;
-                    }
-                    END { for (i = n; i >= 1; i--) print nums[i]; }
-                ' | while IFS= read -r _in_num; do
-                    [ -n "$_in_num" ] && iptables -D INPUT "$_in_num" 2>/dev/null
-                done
+            if printf '%s\n' "$(iptables -S INPUT 2>/dev/null)" | awk -v iface="$LAN_BRIDGE_IFACE" '
+                /^-A INPUT / && index($0, "-i " iface " ") && /(^| )-p icmp( |$)/ && /(^| )--icmp-type (8|echo-request)( |$)/ && /(^| )-j DROP( |$)/ {
+                    found=1; exit;
+                }
+                END { exit !found }
+            ' 2>/dev/null; then
+                delete_deceive_icmp_by_line_numbers
             fi
+        else
+            delete_deceive_icmp_by_line_numbers
         fi
     fi
 
+    if is_ip_forward_disabled; then
+        printf '1\n' > "$PROC_IP_FORWARD_FILE" 2>/dev/null
+    fi
+
     killall -HUP dnsmasq 2>/dev/null
-    heal_log "Healed stuck Deceive Mode (deceive.conf/PREROUTING DNAT/INPUT ICMP); sent SIGHUP to dnsmasq"
+    heal_log "Healed stuck Deceive Mode (deceive.conf/PREROUTING DNAT/INPUT ICMP/ip_forward); sent SIGHUP to dnsmasq"
 }
 
 is_dns_broken() {
@@ -808,8 +866,8 @@ while true; do
         if ! ip route show table 250 2>/dev/null | grep -q "192.168.168.0"; then
             ip route add 192.168.168.0/24 dev "$LAN_BRIDGE_IFACE" table 250 2>/dev/null
         fi
-        if [ "$(cat /proc/sys/net/ipv4/ip_forward 2>/dev/null)" != "1" ]; then
-            echo 1 > /proc/sys/net/ipv4/ip_forward 2>/dev/null
+        if [ "$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null)" != "1" ]; then
+            echo 1 > "$PROC_IP_FORWARD_FILE" 2>/dev/null
         fi
         if [ "$(cat "/sys/class/net/${LAN_BRIDGE_IFACE}/brif/wlan0/hairpin_mode" 2>/dev/null)" != "1" ]; then
             echo 1 > "/sys/class/net/${LAN_BRIDGE_IFACE}/brif/wlan0/hairpin_mode" 2>/dev/null
