@@ -2,6 +2,19 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.3.4 (2026-12-06)
+
+### CI/CD Pipeline Fix — Native Deploy via Self-Hosted Runner (ARMv7)
+- **Problem:** Canary Deploy job failed with SSH timeout because GitHub Actions cloud runners cannot reach routers in private LAN. The root cause was using SSH/SCP when HomeShield already had a native deploy path via Telnet/Factory Mode + ephemeral HTTP server.
+- **Solution:** Updated `.github/workflows/armv7-musl-ci-cd.yml` to use **native deploy** (`homeshield.py deploy --engine rust`) on a **self-hosted ARM runner** inside the LAN:
+  - Build/Test/Sign/Release run on GitHub cloud runners (unchanged)
+  - Deploy job runs on `runs-on: [self-hosted, linux, arm]` with native `python3 homeshield.py deploy --ip $ROUTER_IP --engine rust`
+  - Zero SSH keys, zero persistent network exposure, zero new infrastructure
+  - RAM-first canary → Atomic Flash promote → Health check → Auto rollback to shell engine
+- **Security:** SLSA Level 3 provenance + Cosign keyless (OIDC) preserved; Factory Mode credentials via `HOMESHIELD_FACTORY_USER` / `HOMESHIELD_FACTORY_PASS` GitHub Secrets
+- **Decision:** Option A1 from structured brainstorm review (9.25/10 weighted score) — trivial setup, zero maintenance, maximum security, high reliability
+- **Review Artifact:** `docs/router-deploy-fix-cross-functional-review.md` (APPROVED, VALID: True)
+
 ## 1.3.3 (2026-12-06)
 
 ### ZTE F6107A Stuck Deceive Mode & `ip_forward=0` Auto-Heal

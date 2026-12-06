@@ -438,6 +438,18 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- deploy 
 # 或通过 Python 脚本执行:
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 ```
+*(HomeShield 会自动在 RAM 中运行金丝雀测试。若二进制验证失败，会无缝回退至 POSIX Shell 引擎。)*
+
+### 2a. 自动化 CI/CD 部署 (GitHub Actions)
+实现完全自动化、可审计且具备 SLSA Level 3 供应链安全的部署：
+1. **部署自托管 Runner** 至局域网设备（如 RPi 4 / 旧笔记本），打标签 `linux` 与 `arm`
+2. **配置 GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
+3. **触发部署**: Actions → ARMv7 musl CI/CD → `workflow_dispatch` → 选择 `canary` 环境
+
+Pipeline 流程：
+- **云端 Runner**: ARMv7 musl 交叉编译 → QEMU 测试 → Cosign Keyless 签名 → SLSA L3 产地证明 → GitHub Release
+- **自托管 Runner**: 原生 `homeshield.py deploy --engine rust` 经工厂模式 + 临时 HTTP → RAM 金丝雀 → 原子级 Flash 刷入 → 健康检查 → 自动回退 Shell 引擎
+- **零 SSH 密钥**、零持久网络暴露、完整审计追踪
 
 ### 3. 查看运行状态
 ```bash

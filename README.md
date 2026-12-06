@@ -361,7 +361,18 @@ python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac
 # After restoring config_unlocked.bin via Web UI (LAN ports 2-4):
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
-*(HomeShield automatically runs a Canary test in volatile RAM. If the binary fails verification, it seamlessly rolls back to the POSIX shell engine).*
+*(HomeShield automatically runs a Canary test in volatile RAM. If the binary fails verification, it seamlessly rolls back to the POSIX shell engine.)*
+
+### 2a. Automated CI/CD Deploy (GitHub Actions)
+For fully automated, auditable deployments with SLSA Level 3 provenance:
+1. **Provision a self-hosted runner** on a LAN device (RPi 4 / old laptop) with `linux` and `arm` labels
+2. **Add GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
+3. **Trigger deploy** via Actions → ARMv7 musl CI/CD → `workflow_dispatch` → `canary` environment
+
+The pipeline:
+- **Cloud runners**: Cross-compile ARMv7 musl → QEMU test → Cosign keyless sign → SLSA L3 provenance → GitHub Release
+- **Self-hosted runner**: Native `homeshield.py deploy --engine rust` via Factory Mode + ephemeral HTTP → RAM canary → Atomic Flash promote → Health check → Auto rollback
+- **Zero SSH keys**, zero persistent network exposure, full audit trail
 
 ### 3. Check Live Status
 ```bash

@@ -438,6 +438,18 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- deploy 
 # หรือสั่งผ่าน Python CLI:
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 ```
+*(HomeShield ทดสอบ Canary ใน RAM อัตโนมัติ หากล้มเหลวจะสลับไป Shell engine โดยไม่ต้องแทรกแซง)*
+
+### 2a. ติดตั้งอัตโนมัติผ่าน CI/CD (GitHub Actions)
+สำหรับการติดตั้งแบบอัตโนมัติ ตรวจสอบได้ และมี SLSA Level 3 provenance:
+1. **ติดตั้ง self-hosted runner** บนอุปกรณ์ใน LAN (RPi 4 / โน้ตบุ๊กเก่า) ที่มี label `linux` และ `arm`
+2. **เพิ่ม GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
+3. **เริ่มการติดตั้ง** ผ่าน Actions → ARMv7 musl CI/CD → `workflow_dispatch` → สภาพแวดล้อม `canary`
+
+Pipeline จะทำงานดังนี้:
+- **Cloud runners**: Cross-compile ARMv7 musl → ทดสอบ QEMU → เซ็น Cosign keyless → SLSA L3 provenance → GitHub Release
+- **Self-hosted runner**: Native `homeshield.py deploy --engine rust` ผ่าน Factory Mode + HTTP ชั่วคราว → RAM canary → ส่งมอบ Flash แบบอะตอมิก → ตรวจสอบสุขภาพ → สลับกลับ Shell อัตโนมัติ
+- **ไม่มี SSH keys**, ไม่มีการเปิดเผยเครือข่ายถาวร, มีบันทึกตรวจสอบครบถ้วน
 
 ### 3. ตรวจสอบสถานะการทำงาน
 ```bash

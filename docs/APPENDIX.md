@@ -187,11 +187,20 @@ Native Rust management CLI (`homeshield-cli`) providing workstation parity for `
 
 ### Cloud CI Pipeline
 
-| File | Purpose |
-|------|---------|
-| [`scripts/compile_blocklist.py`](../scripts/compile_blocklist.py) | Tier 0 pre-compiler: fetch → deduplicate → whitelist → publish |
-| [`.github/workflows/compile-blocklist.yml`](../.github/workflows/compile-blocklist.yml) | Daily CI: compile → health-check → deploy to GitHub Pages (Actions artifact) |
-| [`.github/workflows/rust-daemon.yml`](../.github/workflows/rust-daemon.yml) | Cross-compile ARMv7 Rust binary + run tests |
+|| File | Purpose |
+||------|---------|
+|| [`scripts/compile_blocklist.py`](../scripts/compile_blocklist.py) | Tier 0 pre-compiler: fetch → deduplicate → whitelist → publish |
+|| [`.github/workflows/compile-blocklist.yml`](../.github/workflows/compile-blocklist.yml) | Daily CI: compile → health-check → deploy to GitHub Pages (Actions artifact) |
+|| [`.github/workflows/rust-daemon.yml`](../.github/workflows/rust-daemon.yml) | Cross-compile ARMv7 Rust binary + run tests |
+|| [`.github/workflows/armv7-musl-ci-cd.yml`](../.github/workflows/armv7-musl-ci-cd.yml) | **Full CI/CD Pipeline:** Build (ARMv7 musl) → Test (QEMU) → Sign (Cosign OIDC + SLSA L3) → Release → **Native Deploy** via self-hosted ARM runner (`runs-on: [self-hosted, linux, arm]`) using `homeshield.py deploy --engine rust` |
+
+---
+
+## 📋 Architecture Decision Records (ADR)
+
+|| File | Subject |
+||------|---------|
+|| [`docs/router-deploy-fix-cross-functional-review.md`](router-deploy-fix-cross-functional-review.md) | **Cross-Functional Review:** Canary Deploy to Private LAN Router — Structured 4-phase review (Red/Blue/Worker/Research/Synthesis) with E3 gate validation. **Decision: Option A1 (Fix Workflow Only — Native Deploy via Self-Hosted Runner)** — 9.25/10 weighted score |
 
 ---
 
