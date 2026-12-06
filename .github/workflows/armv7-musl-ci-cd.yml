@@ -126,7 +126,7 @@ jobs:
       - name: Install QEMU user-mode for ARM
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static binfmt-support
+          sudo apt-get install -y -qq qemu-user binfmt-support
           docker run --rm --privileged multiarch/qemu-user-static --reset -p yes || true
 
       - name: Run ARMv7 tests via QEMU
