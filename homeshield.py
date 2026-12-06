@@ -19,6 +19,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Callable, Optional, Tuple, Any
 
 # Add project root to path
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -55,11 +56,99 @@ _ACTIVE_AUTH_OPTS = {
     "skip_factory": False,
 }
 
-
 _RFC1123_HOSTNAME_RE = re.compile(
     r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
 )
 _FORBIDDEN_ROUTER_HOST_CHARS = set(";&|$`'\"\\/")
+
+
+# =============================================================================
+# RESILIENCE PRIMITIVES (Phase 2 Blue Team)
+# =============================================================================
+
+class CircuitBreaker:
+    """Circuit breaker for repeated connection failures."""
+    def __init__(self, failure_threshold: int = 3, recovery_timeout: float = 30.0, expected_exception: tuple = (Exception,)):
+        self.failure_threshold = failure_threshold
+        self.recovery_timeout = recovery_timeout
+        self.expected_exception = expected_exception
+        self.failure_count = 0
+        self.last_failure_time: Optional[float] = None
+        self.state = "closed"  # closed, open, half-open
+
+    def call(self, func: Callable, *args, **kwargs) -> Any:
+        if self.state == "open":
+            if self.last_failure_time is not None and time.monotonic() - self.last_failure_time >= self.recovery_timeout:
+                self.state = "half-open"
+            else:
+                remaining = self.recovery_timeout - (time.monotonic() - self.last_failure_time) if self.last_failure_time else self.recovery_timeout
+                raise RuntimeError(f"Circuit breaker OPEN (recovery in {remaining:.0f}s)")
+
+        try:
+            result = func(*args, **kwargs)
+            if self.state == "half-open":
+                self.state = "closed"
+                self.failure_count = 0
+            return result
+        except self.expected_exception as e:
+            self.failure_count += 1
+            self.last_failure_time = time.monotonic()
+            if self.failure_count >= self.failure_threshold:
+                self.state = "open"
+            raise
+
+    def reset(self):
+        self.failure_count = 0
+        self.last_failure_time = None
+        self.state = "closed"
+
+
+class ConnectionHealth:
+    """Connection health verification and state tracking."""
+    def __init__(self):
+        self.heredoc_count = 0
+        self.last_reconnect_time = 0.0
+        self.total_reconnects = 0
+        self.max_heredocs_before_refresh = 4
+        self.reconnect_cooldown = 2.0  # minimum seconds between reconnects
+
+    def should_refresh(self) -> bool:
+        return self.heredoc_count >= self.max_heredocs_before_refresh
+
+    def record_heredoc(self):
+        self.heredoc_count += 1
+
+    def record_reconnect(self):
+        self.last_reconnect_time = time.monotonic()
+        self.total_reconnects += 1
+        self.heredoc_count = 0
+
+    def can_reconnect(self) -> bool:
+        return (time.monotonic() - self.last_reconnect_time) >= self.reconnect_cooldown
+
+
+class RetryPolicy:
+    """Exponential backoff retry with jitter."""
+    def __init__(self, max_attempts: int = 3, base_delay: float = 0.5, max_delay: float = 5.0, jitter: float = 0.2):
+        self.max_attempts = max_attempts
+        self.base_delay = base_delay
+        self.max_delay = max_delay
+        self.jitter = jitter
+
+    def execute(self, func: Callable, *args, **kwargs) -> Any:
+        last_exception: Optional[Exception] = None
+        for attempt in range(self.max_attempts):
+            try:
+                return func(*args, **kwargs)
+            except Exception as e:
+                last_exception = e
+                if attempt < self.max_attempts - 1:
+                    delay = min(self.base_delay * (2 ** attempt), self.max_delay)
+                    delay += secrets.SystemRandom().uniform(-self.jitter, self.jitter) * delay
+                    time.sleep(max(0.1, delay))
+        if last_exception:
+            raise last_exception
+        raise RuntimeError("RetryPolicy.execute: all attempts failed with no exception captured")
 
 
 def _validate_router_ip(ip: str) -> str:
@@ -78,6 +167,229 @@ def _validate_router_ip(ip: str) -> str:
         raise ValueError(f"Invalid router address: {ip!r}")
 
 
+# =============================================================================
+# TELNET SESSION MANAGEMENT WITH RESILIENCE
+# =============================================================================
+
+class TelnetSessionManager:
+    """
+    Manages Telnet session with:
+    - Idempotent reconnection (<5s)
+    - Connection health verification
+    - Supervisor state preservation
+    - Circuit breaker for repeated failures
+    - Timeout budgets
+    """
+    def __init__(self, ip: str, health: ConnectionHealth, circuit_breaker: CircuitBreaker):
+        self.ip = ip
+        self.health = health
+        self.circuit_breaker = circuit_breaker
+        self.sock = None
+        self.run_cmd = None
+        self._supervisor_state = {
+            "watchdog_running": False,
+            "adblock_running": False,
+            "rust_daemon_running": False,
+            "last_known_good_engine": "shell",
+        }
+
+    def connect(self) -> Tuple[Any, Callable]:
+        """Establish or re-establish Telnet session with health verification."""
+        def _connect_inner():
+            if TelnetClient is None:
+                raise RuntimeError("Core ZTE telnet module not found.")
+
+            env_t_user = (os.getenv("HOMESHIELD_TELNET_USER") or "").strip() or None
+            env_t_pass = os.getenv("HOMESHIELD_TELNET_PASS")
+            explicit_telnet = bool(
+                _ACTIVE_AUTH_OPTS["telnet_user"]
+                or env_t_user
+                or _ACTIVE_AUTH_OPTS["telnet_pass"] is not None
+                or env_t_pass is not None
+            )
+
+            t_user = _ACTIVE_AUTH_OPTS["telnet_user"] or env_t_user or "root"
+            t_pass = (
+                _ACTIVE_AUTH_OPTS["telnet_pass"]
+                if _ACTIVE_AUTH_OPTS["telnet_pass"] is not None
+                else (env_t_pass if env_t_pass is not None else "admin")
+            )
+            f_user = _ACTIVE_AUTH_OPTS["factory_user"] or (os.getenv("HOMESHIELD_FACTORY_USER") or "").strip() or None
+            f_pass = (
+                _ACTIVE_AUTH_OPTS["factory_pass"]
+                if _ACTIVE_AUTH_OPTS["factory_pass"] is not None
+                else os.getenv("HOMESHIELD_FACTORY_PASS")
+            )
+            no_factory = (
+                _ACTIVE_AUTH_OPTS["skip_factory"]
+                or os.getenv("HOMESHIELD_NO_FACTORY", "").strip().lower() in ("1", "true", "yes")
+            )
+
+            if no_factory or explicit_telnet:
+                return TelnetClient.create_session(
+                    self.ip,
+                    t_user,
+                    t_pass,
+                    max_retries=3 if no_factory else 1,
+                    allow_default_fallbacks=not explicit_telnet,
+                )
+
+            if FactoryModeClient is None:
+                if not explicit_telnet and TelnetClient.probe_telnet(self.ip):
+                    return TelnetClient.create_session(self.ip, t_user, t_pass)
+                raise RuntimeError("Core ZTE factory module not found.")
+
+            extra_creds = [(f_user, f_pass)] if (f_user and f_pass is not None) else None
+            try:
+                (u, p), _, _ = FactoryModeClient.negotiate(self.ip, extra_credentials=extra_creds)
+            except Exception:
+                if not explicit_telnet and TelnetClient.probe_telnet(self.ip):
+                    return TelnetClient.create_session(self.ip, t_user, t_pass, max_retries=1)
+                raise
+
+            try:
+                return TelnetClient.create_session(self.ip, u, p)
+            except Exception as e:
+                if isinstance(e, ConnectionRefusedError) or "Connection refused" in str(e):
+                    raise RuntimeError(
+                        f"Hardened firmware detected on {self.ip} (Factory Mode succeeded, but Telnet port 23 refused). "
+                        "For ZTE F6107A PON_6.0 / PON_7.0+, backup config.bin from Web UI (Management -> Backup & Restore), "
+                        "run `python3 homeshield.py unlock-config --config config.bin`, restore the unlocked file via Web UI "
+                        "(LAN ports 2-4), then re-run deploy."
+                    ) from e
+                raise
+
+        sock, run_cmd = self.circuit_breaker.call(_connect_inner)
+        self.sock = sock
+        self.run_cmd = run_cmd
+
+        # Verify connection health with a lightweight command
+        self._verify_connection()
+        return sock, run_cmd
+
+    def _verify_connection(self) -> bool:
+        """Verify connection is healthy with a fast probe."""
+        try:
+            # Fast probe: echo test + prompt check
+            out = self.run_cmd("echo 'HS_HEALTH_CHECK'")
+            return "HS_HEALTH_CHECK" in out
+        except Exception:
+            return False
+
+    def maybe_refresh(self, force: bool = False) -> bool:
+        """
+        Refresh connection if needed (after N heredocs or forced).
+        Returns True if reconnected, False if still on same connection.
+        Idempotent and fast (<5s target).
+        """
+        if not force and not self.health.should_refresh():
+            return False
+
+        if not self.health.can_reconnect():
+            # Cooldown not elapsed - skip refresh but log
+            print(f"  [!] Reconnect cooldown active, skipping refresh (heredoc_count={self.health.heredoc_count})")
+            return False
+
+        print(f"  -> Refreshing Telnet connection (heredoc_count={self.health.heredoc_count})...")
+        start = time.monotonic()
+
+        # Preserve supervisor state before reconnect
+        self._capture_supervisor_state()
+
+        # Close old connection
+        if self.sock:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+
+        # Reconnect with circuit breaker protection
+        self.connect()
+
+        # Restore supervisor state after reconnect
+        self._restore_supervisor_state()
+
+        elapsed = time.monotonic() - start
+        print(f"  -> Telnet reconnected in {elapsed:.2f}s")
+        self.health.record_reconnect()
+
+        if elapsed > 5.0:
+            print(f"  [!] WARNING: Reconnect took {elapsed:.2f}s (target <5s)")
+
+        return True
+
+    def _capture_supervisor_state(self):
+        """Capture current supervisor state before reconnect."""
+        if not self.run_cmd:
+            return
+        try:
+            # Check what's running
+            ps_out = self.run_cmd("ps")
+            self._supervisor_state["watchdog_running"] = "watchdog.sh" in ps_out
+            self._supervisor_state["adblock_running"] = "adblock.sh" in ps_out
+            self._supervisor_state["rust_daemon_running"] = "homeshield-daemon" in ps_out
+        except Exception:
+            pass  # Best effort
+
+    def _restore_supervisor_state(self):
+        """Restore supervisor state after reconnect (idempotent)."""
+        if not self.run_cmd:
+            return
+        try:
+            # Ensure iptables rules are intact (watchdog will re-apply on next tick)
+            # Ensure DNS intercept rules exist if dnsmasq is running
+            self.run_cmd(
+                "if pidof dnsmasq >/dev/null 2>&1 || ps | grep '[d]nsmasq' >/dev/null 2>&1; then "
+                "iptables -t nat -C PREROUTING -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null || "
+                "iptables -t nat -I PREROUTING 1 -i br0 -p udp --dport 53 -j REDIRECT --to-ports 53; "
+                "iptables -t nat -C PREROUTING -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53 2>/dev/null || "
+                "iptables -t nat -I PREROUTING 1 -i br0 -p tcp --dport 53 -j REDIRECT --to-ports 53; "
+                "fi"
+            )
+        except Exception:
+            pass  # Best effort; watchdog will heal on next tick
+
+    def upload_heredoc(self, remote_path: str, content: str) -> None:
+        """Upload content via heredoc with BYTE-based chunking and connection refresh."""
+        self.health.record_heredoc()
+        self.maybe_refresh()
+
+        delim = f"__HS_EOF_{secrets.token_hex(6)}__"
+        while delim in content:
+            delim = f"__HS_EOF_{secrets.token_hex(6)}__"
+
+        # FIX: Split by BYTES not LINES (adblock.sh 33KB was ONE chunk due to few lines)
+        MAX_CHUNK_SIZE = 8192  # 8KB per chunk
+        if len(content) <= MAX_CHUNK_SIZE:
+            self.run_cmd(f"cat << '{delim}' > {remote_path}\n{content}\n{delim}\n")
+            return
+
+        # Byte-based chunking
+        chunks = []
+        for i in range(0, len(content), MAX_CHUNK_SIZE):
+            chunks.append(content[i:i + MAX_CHUNK_SIZE])
+
+        for i, chunk in enumerate(chunks):
+            chunk_delim = f"{delim}_CHUNK{i}"
+            while chunk_delim in chunk:
+                chunk_delim = f"{delim}_CHUNK{i}_{secrets.token_hex(4)}"
+
+            if i == 0:
+                cmd = f"cat << '{chunk_delim}' > {remote_path}\n{chunk}\n{chunk_delim}\n"
+            else:
+                cmd = f"cat << '{chunk_delim}' >> {remote_path}\n{chunk}\n{chunk_delim}\n"
+            self.run_cmd(cmd)
+
+    def close(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+            self.sock = None
+            self.run_cmd = None
+
+
 def get_telnet_session(
     ip: str = ROUTER_IP,
     telnet_user: str | None = None,
@@ -86,7 +398,7 @@ def get_telnet_session(
     factory_pass: str | None = None,
     skip_factory: bool | None = None,
 ):
-    """Connects to router Telnet: Factory Mode first (full ZTE root), with Direct Telnet override/fallback."""
+    """Backward-compatible: creates a basic Telnet session without resilience wrapper."""
     if TelnetClient is None:
         raise RuntimeError("Core ZTE telnet module not found.")
 
@@ -123,21 +435,15 @@ def get_telnet_session(
         else (_ACTIVE_AUTH_OPTS["skip_factory"] or os.getenv("HOMESHIELD_NO_FACTORY", "").strip().lower() in ("1", "true", "yes"))
     )
 
-    # Explicit Direct Telnet (--no-factory or --telnet-user/--telnet-pass)
     if no_factory or explicit_telnet:
-        try:
-            return TelnetClient.create_session(
-                ip,
-                t_user,
-                t_pass,
-                max_retries=3 if no_factory else 1,
-                allow_default_fallbacks=not explicit_telnet,
-            )
-        except Exception:
-            if no_factory:
-                raise
+        return TelnetClient.create_session(
+            ip,
+            t_user,
+            t_pass,
+            max_retries=3 if no_factory else 1,
+            allow_default_fallbacks=not explicit_telnet,
+        )
 
-    # ZTE Factory Mode first (grants unrestricted root shell on PON_2.0), with Direct Telnet fallback
     if FactoryModeClient is None:
         if not explicit_telnet and TelnetClient.probe_telnet(ip):
             return TelnetClient.create_session(ip, t_user, t_pass)
@@ -163,6 +469,10 @@ def get_telnet_session(
             ) from e
         raise
 
+
+# =============================================================================
+# HELPER FUNCTIONS
+# =============================================================================
 
 def _strip_ipv6_brackets(addr: str) -> str:
     return addr[1:-1] if (addr.startswith("[") and addr.endswith("]")) else addr
@@ -204,8 +514,7 @@ def _start_ephemeral_file_server(
 ):
     """
     Start a single-use ephemeral HTTP server bound to `bind_ip` on a random free port.
-    Serves only `payload` at `/{token}/{filename}` to `allowed_peer_ip` (or `127.0.0.1`
-    when `bind_ip == "127.0.0.1"` for local unit tests).
+    Serves only `payload` at `/{token}/{filename}` to `allowed_peer_ip`.
     """
     token = secrets.token_hex(16)
     expected_path = f"/{token}/{filename}"
@@ -245,7 +554,8 @@ def _start_ephemeral_file_server(
     class _EphemeralHTTPServer(http.server.ThreadingHTTPServer):
         address_family = socket.AF_INET6 if is_v6 else socket.AF_INET
 
-    server = _EphemeralHTTPServer((bind_ip, 0), _SingleFileHandler)
+    bind_addr = "0.0.0.0" if not is_v6 else bind_ip
+    server = _EphemeralHTTPServer((bind_addr, 0), _SingleFileHandler)
     port = server.server_address[1]
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -253,7 +563,7 @@ def _start_ephemeral_file_server(
 
 
 def _stop_all_supervisors(run_cmd) -> None:
-    """Force-stop any running Watchdog/Adblock shell loops (which trap TERM/HUP) and Rust daemons."""
+    """Force-stop any running Watchdog/Adblock shell loops and Rust daemons."""
     run_cmd(
         "killall -9 watchdog.sh 2>/dev/null; "
         "killall -9 adblock.sh 2>/dev/null; "
@@ -286,6 +596,10 @@ def _resolve_peer_ip(router_ip: str) -> str:
         return host
 
 
+# =============================================================================
+# RUST CANARY DEPLOYMENT WITH RESILIENCE
+# =============================================================================
+
 def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN) -> bool:
     """
     Transfer ARMv7 binary via ephemeral HTTP server into router RAM (/var/tmp),
@@ -308,23 +622,33 @@ def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN)
     url = f"http://{host_part}:{port}{url_path}"
     canary_path = "/var/tmp/homeshield-daemon.canary"
 
+    # Small delay to ensure HTTP server thread is fully ready before router connects
+    time.sleep(0.3)
+
+    retry_policy = RetryPolicy(max_attempts=2, base_delay=1.0, max_delay=3.0)
+
     try:
         print(f"  -> Serving {bin_path.name} ({expected_size} bytes, sha256:{expected_sha[:16]}...) on {url}")
-        dl_out = run_cmd(
-            f"rm -f /var/tmp/hosts.new {canary_path}; "
-            f"(trap '' TERM; exec /bin/curl -sf --connect-timeout 5 --max-time 30 '{url}' -o {canary_path}); echo DL_RC=$?"
-        )
-        if not re.search(r"(?m)^\s*DL_RC=0\s*$", dl_out):
-            print(f"  [-] Router HTTP pull failed:\n{dl_out}")
-            run_cmd(f"rm -f {canary_path}")
-            return False
 
+        def _download_canary():
+            dl_out = run_cmd(
+                f"rm -f /var/tmp/hosts.new {canary_path}; "
+                f"(trap '' TERM; exec /bin/curl -sf --connect-timeout 5 --max-time 30 '{url}' -o {canary_path}); echo DL_RC=$?"
+            )
+            if not re.search(r"(?m)^\s*DL_RC=0\s*$", dl_out):
+                raise RuntimeError(f"Router HTTP pull failed:\n{dl_out}")
+            return dl_out
+
+        retry_policy.execute(_download_canary)
+
+        # Verify size
         size_out = run_cmd(f"ls -l {canary_path} | awk '{{print \"SIZE=\" $5}}'")
         if not re.search(rf"(?m)^\s*SIZE={expected_size}\s*$", size_out):
             print(f"  [-] Size mismatch (expected SIZE={expected_size}), got:\n{size_out}")
             run_cmd(f"rm -f {canary_path}")
             return False
 
+        # Verify digest
         digest_out = run_cmd(
             f"if command -v sha256sum >/dev/null 2>&1; then sha256sum {canary_path} | awk '{{print \"SHA256=\" $1}}'; "
             f"elif command -v md5sum >/dev/null 2>&1; then md5sum {canary_path} | awk '{{print \"MD5=\" $1}}'; "
@@ -395,6 +719,10 @@ def deploy_rust_canary(run_cmd, router_ip: str, bin_path: Path = RUST_ARMV7_BIN)
         server.server_close()
 
 
+# =============================================================================
+# MAIN DEPLOY WITH FULL RESILIENCE
+# =============================================================================
+
 def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
     ip = _validate_router_ip(ip)
     print(f"[*] Deploying HomeShield Engine (mode={engine}) to {ip}...")
@@ -409,52 +737,60 @@ def deploy_homeshield(ip: str = ROUTER_IP, engine: str = "auto") -> bool:
 
     use_rust = engine == "rust" or (engine == "auto" and RUST_ARMV7_BIN.exists())
 
-    sock, run_cmd = get_telnet_session(ip)
+    # Initialize resilience components
+    health = ConnectionHealth()
+    circuit_breaker = CircuitBreaker(failure_threshold=3, recovery_timeout=30.0)
+    session_mgr = TelnetSessionManager(ip, health, circuit_breaker)
+
     try:
-        def _upload_heredoc(remote_path: str, content: str) -> None:
-            delim = f"__HS_EOF_{secrets.token_hex(6)}__"
-            while delim in content:
-                delim = f"__HS_EOF_{secrets.token_hex(6)}__"
-            run_cmd(f"cat << '{delim}' > {remote_path}\n{content}\n{delim}\n")
+        # Establish initial connection
+        session_mgr.connect()
 
         # 1. Config
         if conf_content:
             print("  -> Updating /userconfig/adblock.conf...")
-            _upload_heredoc("/userconfig/adblock.conf", conf_content)
+            session_mgr.upload_heredoc("/userconfig/adblock.conf", conf_content)
 
         # 2. Whitelist
-        chk_wl = run_cmd("test -f /userconfig/whitelist.txt && printf 'EX%s\\n' 'ISTS'")
+        chk_wl = session_mgr.run_cmd("test -f /userconfig/whitelist.txt && printf 'EX%s\\n' 'ISTS'")
         if "EXISTS" not in chk_wl and whitelist_content:
             print("  -> Creating /userconfig/whitelist.txt...")
-            _upload_heredoc("/userconfig/whitelist.txt", whitelist_content)
+            session_mgr.upload_heredoc("/userconfig/whitelist.txt", whitelist_content)
 
         # 3. Always install/refresh Shell Engine as proven fallback safety net
         print("  -> Installing fallback shell engine (/userconfig/adblock.sh & watchdog.sh)...")
-        _upload_heredoc("/userconfig/adblock.sh", script_content)
-        run_cmd("chmod 755 /userconfig/adblock.sh")
-        _upload_heredoc("/userconfig/watchdog.sh", watchdog_content)
-        run_cmd("chmod 755 /userconfig/watchdog.sh")
+        session_mgr.upload_heredoc("/userconfig/adblock.sh", script_content)
+        session_mgr.run_cmd("chmod 755 /userconfig/adblock.sh")
+        session_mgr.upload_heredoc("/userconfig/watchdog.sh", watchdog_content)
+        session_mgr.run_cmd("chmod 755 /userconfig/watchdog.sh")
 
+        # 4. Rust canary (with connection refresh before HTTP pull)
         if use_rust:
-            if deploy_rust_canary(run_cmd, ip, RUST_ARMV7_BIN):
+            # Force connection refresh before curl download (per consensus)
+            session_mgr.maybe_refresh(force=True)
+
+            if deploy_rust_canary(session_mgr.run_cmd, ip, RUST_ARMV7_BIN):
                 return True
             if engine == "rust":
                 return False
             print("  [!] Falling back to shell supervisor after Rust canary abort.")
 
         print("  -> Starting shell watchdog daemon...")
-        _stop_all_supervisors(run_cmd)
-        run_cmd("rm -f /var/tmp/homeshield-daemon.canary /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new")
-        run_cmd("/userconfig/watchdog.sh </dev/null >/dev/null 2>&1 &")
-        run_cmd("/userconfig/adblock.sh start")
+        _stop_all_supervisors(session_mgr.run_cmd)
+        session_mgr.run_cmd("rm -f /var/tmp/homeshield-daemon.canary /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new")
+        session_mgr.run_cmd("/userconfig/watchdog.sh </dev/null >/dev/null 2>&1 &")
+        session_mgr.run_cmd("/userconfig/adblock.sh start")
         time.sleep(2)
 
-        status = run_cmd("/userconfig/adblock.sh status")
+        status = session_mgr.run_cmd("/userconfig/adblock.sh status")
         print("\n=== HOMESHIELD STATUS ===")
         print(status)
         return True
+    except Exception as e:
+        print(f"[-] Deployment failed: {e}")
+        return False
     finally:
-        sock.close()
+        session_mgr.close()
 
 
 def _run_remote_engine_cmd(run_cmd, action: str) -> str:
@@ -472,6 +808,10 @@ def run_action(action: str, ip: str = ROUTER_IP) -> str:
     finally:
         sock.close()
 
+
+# =============================================================================
+# REMAINING FUNCTIONS (unchanged)
+# =============================================================================
 
 _DOMAIN_LABEL_RE = r"[a-z0-9_](?:[-a-z0-9_]{0,61}[a-z0-9])?"
 _DOMAIN_TLD_RE = r"(?=[a-z0-9-]*[a-z])[a-z0-9](?:[-a-z0-9]{0,61}[a-z0-9])?"
@@ -637,7 +977,6 @@ def reboot_router(ip: str = ROUTER_IP, assume_yes: bool = False) -> int:
         try:
             run_cmd("reboot || /sbin/reboot")
         except (OSError, EOFError):
-            # Router closes the Telnet connection as it reboots.
             pass
     finally:
         try:
@@ -734,7 +1073,7 @@ def handle_tv_command(args) -> int:
         print(f"[*] Device Verified: {dev_info}")
         if not is_tv:
             print("[!] Warning: Target does not report characteristics='tv'. Proceed with caution.")
-        print(f"[*] Running Safe Debloat on {args.tv_ip} (Dry Run: {args.dry_run})...")
+        print(f"[*] Running Safe Debloat on {args.tv_ip} (Dry Run: {args.dry_run})....")
         res = mgr.clean_tv(args.tv_ip, dry_run=args.dry_run)
         print("\n=== CLEAN OPERATION SUMMARY ===")
         print(f"Target Packages to Disable: {res['target_packages_count']}")

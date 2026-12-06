@@ -79,7 +79,12 @@ def _validate_credential(val: str, label: str) -> str:
 
 
 def _recv_until(sock, predicate, timeout: float = 5.0, max_bytes: int = MAX_TELNET_BUFFER) -> bytes:
-    """Read from socket until predicate(_strip_iac(buf)) holds, deadline expires, or max_bytes reached."""
+    """Read from socket until predicate(_strip_iac(buf)) holds, deadline expires, or max_bytes reached.
+    
+    On socket.timeout, continue waiting instead of breaking - the overall deadline
+    is enforced by the `remaining <= 0` check at the top of the loop. This handles
+    slow routers (like ZTE F6107A) that send large heredoc responses in bursts with pauses.
+    """
     deadline = time.monotonic() + timeout
     buf = bytearray()
     while True:
@@ -90,8 +95,11 @@ def _recv_until(sock, predicate, timeout: float = 5.0, max_bytes: int = MAX_TELN
         try:
             chunk = sock.recv(4096)
         except socket.timeout:
-            break
+            # Socket timeout - no data received in this interval, but overall deadline
+            # may still have time. Continue waiting instead of returning partial buffer.
+            continue
         if not chunk:
+            # Connection closed by peer
             break
         if len(buf) + len(chunk) > max_bytes:
             raise RuntimeError(f"Telnet response exceeded {max_bytes} byte limit")
