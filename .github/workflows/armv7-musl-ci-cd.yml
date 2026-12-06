@@ -229,6 +229,11 @@ jobs:
           name: homeshield-daemon-armv7-signed
           path: release-assets
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.2.3'
+
       - name: Verify artifact integrity
         run: |
           set -euo pipefail
