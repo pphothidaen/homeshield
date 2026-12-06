@@ -325,6 +325,11 @@ jobs:
           name: homeshield-daemon-armv7-signed
           path: deploy
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.2.3'
+
       - name: Verify artifact before deploy
         id: verify
         run: |
