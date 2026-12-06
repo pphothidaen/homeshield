@@ -14,6 +14,7 @@ import struct
 import tempfile
 import zlib
 from hashlib import sha256
+from typing import Optional
 from xml.sax.saxutils import escape as xml_escape
 
 # Ensure Cryptodome compatibility
@@ -266,7 +267,7 @@ class ZteCrypto:
         return accounts
 
     @classmethod
-    def _decompress_zte_chunks(cls, stream_bytes: bytes, u_len: int, max_bytes: int | None = None):
+    def _decompress_zte_chunks(cls, stream_bytes: bytes, u_len: int, max_bytes: Optional[int] = None):
         """Decompress chunked ZTE zlib stream with strict length and decompression bomb caps."""
         if max_bytes is None:
             max_bytes = MAX_DECOMPRESSED_XML_SIZE

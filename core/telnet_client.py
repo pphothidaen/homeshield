@@ -47,6 +47,7 @@ def _strip_iac(buf: bytes) -> bytes:
                         i = n
                         break
                     if buf[i + 1] == _IAC:
+                        # IAC IAC inside subnegotiation -> escaped IAC in subneg data, but subneg is stripped entirely
                         i += 2
                         continue
                     if buf[i + 1] == _SE:
@@ -101,12 +102,43 @@ def _recv_until(sock, predicate, timeout: float = 5.0, max_bytes: int = MAX_TELN
 
 
 def _has_shell_prompt(buf: bytes) -> bool:
-    """Return True only when buffer ends at an interactive Unix shell prompt (not a login banner)."""
+    """Return True only when buffer ends at an interactive Unix shell prompt (not a login banner).
+    
+    Critical: A real shell prompt NEVER ends with a newline - it sits waiting for input.
+    Heredoc content lines always end with newlines, so this check prevents false positives
+    during file uploads via heredoc (e.g., watchdog.sh deployment).
+    """
     cleaned = _strip_iac(buf)
+    
+    # Real shell prompt never ends with newline - it's waiting for input
+    if cleaned.endswith(b"\n") or cleaned.endswith(b"\r"):
+        return False
+    
     lower = cleaned.lower()
     if b"login incorrect" in lower or lower.rstrip().endswith(b"login:"):
         return False
-    return bool(re.search(rb"(?:^|[\r\n])(?:root@[^:\r\n]+:[^\r\n]*[#\$][ \t]*|[^\r\n]{0,64}[#\$][ \t]*)\Z", cleaned))
+    
+    # Match shell prompt at end of buffer - must be at start of line (after \r\n or at start)
+    # Known prompt patterns on ZTE/BusyBox:
+    #   root@hostname:path# 
+    #   root@hostname:path$
+    #   user@hostname:path#
+    #   user@hostname:path$
+    #   # 
+    #   $
+    # All followed by optional whitespace, NO trailing newline
+    return bool(re.search(
+        rb"(?:^|[\r\n])"
+        rb"(?:"
+        rb"root@[^\r\n:]+:[^\r\n]*[#\$]"  # root@host:path# or $
+        rb"|"
+        rb"[^\r\n@\s]+@[^\r\n:]+:[^\r\n]*[#\$]"  # user@host:path# or $ (user can't have @ or space)
+        rb"|"
+        rb"[#\$]"  # bare # or $ at start of line
+        rb")"
+        rb"[ \t]*\Z",
+        cleaned
+    ))
 
 
 class TelnetClient:
