@@ -310,7 +310,7 @@ jobs:
       url: https://github.com/${{ github.repository }}/releases/tag/${{ github.ref_name }}
     permissions:
       contents: read
-      id-token: read
+      id-token: write
     steps:
       - name: Download release artifacts
         uses: actions/download-artifact@v4
