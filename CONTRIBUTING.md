@@ -74,6 +74,18 @@ A task or release **MUST NOT** be declared complete until all four criteria belo
 3. **Version Tagged:** A release version tag (`vX.Y.Z`) is created and pushed.
 4. **Production Deployed & Verified:** Production deployment succeeds and post-deploy verification confirms normal operation.
 
+### Required execution for every task
+
+DoD is an execution requirement, not a reporting-only checklist. For every task, the assignee must:
+
+1. Identify the applicable DoD checks at the start and carry out each relevant build, test, lint, security, documentation, and deployment check through its verified result.
+2. Update and commit all related implementation, version, changelog, configuration, and documentation files. Keep unrelated user changes intact.
+3. Create and push a version tag when the change is a release. For non-release tasks, record the existing release tag and do not create a new version solely to satisfy the release criterion.
+4. Deploy and verify production when the change affects production behavior. For documentation-only or other non-production changes, record why production deployment is not applicable; do not deploy unrelated changes merely to satisfy the checklist.
+5. If an applicable action is blocked by missing credentials, runner/environment setup, unavailable CI, or a required approval, finish all independent work first, then state the exact remaining action and its blocker. Never report the task as DoD-complete while an applicable criterion remains unverified.
+
+Before handoff, report each criterion as **PASS**, **N/A with reason**, or **BLOCKED with evidence**, and link the relevant CI run, tag, deployment confirmation, or local validation output. A clean worktree and completed record are required before claiming a release is complete.
+
 ## Appendix: Secrets & API Key Resolution
 
 When scripts, CI/CD checks, or operational tasks require API keys or secrets (e.g., `GITHUB_API_KEY`, `GH_TOKEN`, router credentials), resolve them in the following order of precedence:
