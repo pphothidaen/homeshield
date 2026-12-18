@@ -2,6 +2,11 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.1 (2026-12-18)
+
+### Governance & Release Discipline
+- **Definition of Done (DoD) Governance, Rule & Hook (`CONTRIBUTING.md`, `.gemini/rules/definition-of-done.md`, `.githooks/pre-push`):** Added formal DoD criteria (CI/CD pass, related files updated, version tagged, production deployed & verified) and a `pre-push` hook enforcing clean working tree and `CHANGELOG.md` version presence on `v*` tag pushes.
+
 ## 1.4.0 (2026-12-18)
 
 ### ARMv7 CI/CD Hardening & Independent `ip_forward` Recovery Guard
