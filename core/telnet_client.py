@@ -142,6 +142,8 @@ def _has_shell_prompt(buf: bytes) -> bool:
         rb"|"
         rb"[^\r\n@\s]+@[^\r\n:]+:[^\r\n]*[#\$]"  # user@host:path# or $ (user can't have @ or space)
         rb"|"
+        rb"(?:/[^\r\n\s]*|~)[ \t]+[#\$]"  # BusyBox path-prefixed prompt like '/ # ' or '~ $ '
+        rb"|"
         rb"[#\$]"  # bare # or $ at start of line
         rb")"
         rb"[ \t]*\Z",

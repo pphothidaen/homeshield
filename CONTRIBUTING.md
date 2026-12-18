@@ -1,45 +1,66 @@
 # Contributing to HomeShield
 
-Thanks for contributing! HomeShield runs directly inside resource-constrained broadband gateways and routers (such as ZTE ZXHN F6107A, Huawei, ASUS, and OpenWrt devices with 256 MB RAM and 8 MB Flash) and protects live home networks, so correctness, safety, and memory efficiency come first.
+Thanks for contributing! HomeShield runs on resource-constrained gateways and routers, so correctness, compatibility, memory use, and safe deployment come first. By contributing, you agree that your work is licensed under the [MIT License](LICENSE). Report security vulnerabilities privately via [SECURITY.md](SECURITY.md).
 
-By contributing, you agree that your work is licensed under the [MIT License](LICENSE). Please report security vulnerabilities privately via [SECURITY.md](SECURITY.md).
+## Development setup
 
-## Development Setup
-
-You need:
-- **Python 3.9+** (`pytest` for unit & E2E tests)
-- **Rust toolchain (`stable`)** with `clippy` for daemon development
-- **Docker Desktop** (for ARMv7 soft-float cross-compilation targeting `armv7-unknown-linux-musleabi`)
+You need Python 3.9+, a stable Rust toolchain, and POSIX shell utilities. ShellCheck is recommended for shell changes. A router is not required for unit tests; live deployment must use the canary and rollback procedure in [the operations playbook](docs/PLAYBOOK.md).
 
 ```bash
 git clone https://github.com/pphothidaen/homeshield.git
 cd homeshield
+python3 -m venv .venv
+. .venv/bin/activate
+python3 -m pip install --upgrade pip
+python3 -m pip install -e . pytest
 ```
 
-### Verification Commands
+## Local verification
 
-Run all checks locally before opening a pull request:
+Run the checks relevant to your changes before opening a pull request:
 
-| Command | What it runs |
+| Command | Coverage |
 | :--- | :--- |
-| `cd rust && cargo clippy --workspace -- -D warnings` | Strict Rust static analysis (`0` warnings required) |
-| `cd rust && cargo test --workspace` | Core parser, config, engine, and MockSystem supervisor tests |
-| `python3 -m pytest tests/ -v` | Full Python + Rust E2E CLI lifecycle, Canary rollback, shell & TV tests |
-| `./rust/build-armv7.sh` | Static ARMv7 soft-float (`musleabi`) release cross-compile |
-| `sh -n scripts/adblock.sh && sh -n scripts/watchdog.sh` | BusyBox POSIX shell compatibility syntax check |
+| `python3 -m pytest tests/ -v` | Full local Python suite. `test_rust_daemon.py` also runs Cargo tests, builds the native release binary, and exercises its CLI when Cargo is installed. |
+| `python3 -m pytest tests/ --ignore=tests/test_rust_daemon.py -v` | Python suite used by the current `rust-daemon.yml` workflow; Rust tests run in a separate job. |
+| `cargo fmt --manifest-path rust/Cargo.toml --all -- --check` | Rust formatting. |
+| `cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings` | Rust lint with warnings treated as errors. |
+| `cargo test --manifest-path rust/Cargo.toml --workspace` | Rust workspace unit and integration tests. |
+| `sh -n scripts/adblock.sh && sh -n scripts/watchdog.sh && shellcheck -s sh scripts/adblock.sh scripts/watchdog.sh` | POSIX shell syntax and lint. |
+| `bash rust/build-armv7.sh` | ARMv7 soft-float release build using a running Docker daemon, or `zig` plus `cargo-zigbuild`. |
 
-GitHub Actions ([`rust-daemon.yml`](.github/workflows/rust-daemon.yml)) enforces Clippy, workspace tests, and ARMv7 cross-compilation on every push and pull request.
+The target ABI for ZTE F6107A is `armv7-unknown-linux-musleabi` (soft-float). Do not use `armv7-unknown-linux-musleabihf`; the router's Cortex-A9 firmware is not compatible with that ABI. The ARMv7 build script does not use an already-installed Rust target by itself: it requires its Docker or Zig build path. For a hosted cross-build, use the artifact from [`rust-daemon.yml`](.github/workflows/rust-daemon.yml).
 
-## Embedded & Safety Rules
+## GitHub Actions workflows
 
-1. **Soft-Float ABI Only:** ZTE F6107A Cortex-A9 cores lack VFPv3/NEON hard-float (`armv7-unknown-linux-musleabihf` triggers `SIGILL`). Always target `armv7-unknown-linux-musleabi`.
-2. **BusyBox Compatibility:** Router BusyBox v1.17.2 omits `touch`, `wc`, `head`, `which`, `sort`, and `df -h`. Keep shell fallback scripts strictly POSIX/awk-safe (`: > file`, `awk 'END {print NR}'`, `df -k`).
-3. **Zero-Wear Flash Discipline:** Never write ephemeral or unchanged files to `/userconfig/`. Process temporary artifacts in `/var/tmp/` (`tmpfs`) and gate Flash backups behind checksum checks.
-4. **Fail-Closed Validation:** Never overwrite an active blocklist if upstream feeds return fewer unique valid domains than `min_valid_lines`.
-5. **Zero-Touch Client Guarantee:** Network-level rules must protect carrier-provided set-top boxes and smart media devices without sideloading apps or installing custom CA certificates, and must never break items in [`config/whitelist.txt`](config/whitelist.txt).
-6. **Commit Hygiene:** Never commit `.env`, router credentials, or `config/*.json` overrides.
+| Workflow | Trigger and purpose | Output / boundary |
+| :--- | :--- | :--- |
+| [`rust-daemon.yml`](.github/workflows/rust-daemon.yml) | Manual run, matching pushes, and pull requests; runs Rust format/Clippy/tests, cross-compiles ARMv7, and runs Python/shell checks. | Uploads a daemon and SHA-256 artifact; it does not sign a release or deploy to a router. |
+| [`compile-blocklist.yml`](.github/workflows/compile-blocklist.yml) | Daily schedule, manual run, and selected source/config pushes; compiles profiles, validates metadata, and publishes GitHub Pages. | Publishes blocklist/CDN outputs only; it does not deploy router firmware. |
+| [`armv7-musl-ci-cd.yml`](.github/workflows/armv7-musl-ci-cd.yml) | Version-tag push or manual dispatch; builds, attempts QEMU tests, signs/attests, releases, then requests a private-LAN deploy. | The deploy job requires a dedicated self-hosted runner labeled `self-hosted`, `linux`, `arm`, router secrets, and configured GitHub environments. |
 
-## Proposing Whitelist or Feed Changes
+### CI/CD readiness warning
 
-- Verify any new feed URL works with BusyBox `curl -skfL` and matches the universal parser (`0.0.0.0`, `||domain^`, or plain domain).
-- Test memory and `/var` tmpfs footprint (`< 50 MB` limit on ZTE F6107A) before adding large blocklists to [`config/adblock.conf`](config/adblock.conf) and [`scripts/compile_blocklist.py`](scripts/compile_blocklist.py).
+The ARMv7 workflow is hardened for safe build/test/sign validation, but unattended router deployment still requires repository-level runner and environment setup:
+
+- `test` (QEMU) now propagates the real `cargo test` exit status and fails if `test result: ok.` is missing.
+- `workflow_dispatch` defaults `deploy_to_router` to `false`, so a default manual run completes `build`, `test`, and `sign` without creating a release or deploying.
+- `release` is restricted to version tag pushes (`refs/tags/v*`) only.
+- `deploy` requires either a version tag push or `workflow_dispatch` with `deploy_to_router: true` on a trusted ref (`refs/heads/main` or `refs/tags/v*`), gated by the `canary` environment for manual dispatch.
+- The self-hosted deploy runner (`self-hosted`, `linux`, `arm`), its environment approvals, and required router secrets must be independently provisioned and verified. Never run pull-request code on a runner that can reach the router.
+
+Until the self-hosted LAN runner and environment protections are provisioned and verified, use `rust-daemon.yml` or a default `armv7-musl-ci-cd.yml` dispatch (`deploy_to_router: false`) for build/test/sign artifacts only. Do not describe the router deployment workflow as production-ready. Before any live canary, review [the current handoff](docs/HANDOFF.md), protect the `canary` environment, verify artifact integrity, back up the router's current daemon/scripts, and keep `AUTO_REBOOT=0`.
+
+## Embedded and safety rules
+
+1. **Soft-float ABI only:** Always target `armv7-unknown-linux-musleabi`.
+2. **BusyBox compatibility:** Keep router scripts POSIX-compatible and test their `awk` parsing. The ZTE F6107A firmware has a reduced command set; do not assume common applets such as `tail`, `wc`, or `head` exist. Prefer bounded `cat` output and tested `awk`/`grep` commands.
+3. **Zero-wear Flash discipline:** Do not write temporary or unchanged files to `/userconfig/`. Stage temporary artifacts in `/var/tmp/` and promote only after validation.
+4. **Fail-closed validation:** Never overwrite an active blocklist if feeds return fewer unique valid domains than `min_valid_lines`.
+5. **Zero-touch clients:** Network rules must preserve carrier set-top boxes and all entries in [`config/whitelist.txt`](config/whitelist.txt).
+6. **Commit hygiene:** Never commit `.env`, router credentials, or local `config/*.json` overrides.
+
+## Proposing whitelist or feed changes
+
+- Verify new feed URLs work with the router's BusyBox `curl -skfL` and match the supported parser formats (`0.0.0.0`, `||domain^`, or plain domains).
+- Test memory and `/var` tmpfs use on the target profile before adding large feeds to [`config/adblock.conf`](config/adblock.conf) or [`scripts/compile_blocklist.py`](scripts/compile_blocklist.py).

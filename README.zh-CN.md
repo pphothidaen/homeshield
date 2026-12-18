@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,10 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> * **`F6107A_PON_7.0` Protocol V3 与离线模拟器：** 新增 `re_rand=` Factory Mode V3 支持、BusyBox 路径前缀提示符匹配、`decode_bin()` 诊断提示以及脱敏离线 HTTP 模拟器（`tests/test_pon7_simulator.py`）。
+> * **独立 `ip_forward=0` 恢复保护：** 在 `watchdog.sh` 与 Rust `supervisor.rs` 中独立于 WAN 状态检测并恢复 `/proc/sys/net/ipv4/ip_forward=1`（带回读校验，严格遵守 `DRY_RUN` 与 Kill Switch）。
+> * **ARMv7 CI/CD 流水线加固：** 强制传递 QEMU 测试真实退出码、默认关闭 `deploy_to_router`（`false`）、仅限 `v*` 标签创建 Release，并限制手动部署仅可在受信任分支/标签通过 `canary` 审批执行。
 > * **ZTE F6107A 伪装模式卡死与 LAN 断网自愈（现网实测通过）：** 自动修复 WAN（`ppp0`）正常但固件遗留 `ip_forward=0` 及 3 条 `-m devwl` DNAT 劫持规则（`443`/`80`/`53` → `192.168.1.1`）导致的静默断网 —— **无需重启**即可恢复（`nat_for_if` `0 → 184` pkts，拦截 `175,004` 个域名，Rust 守护进程 `540 KB` RSS，空闲内存 `77 MB`，`/var` 占用 `21%`）。
 > * **ZTE 多行 `DEVWL` `--line-numbers` 解析器：** `scripts/watchdog.sh` 与 `rust/crates/daemon/src/supervisor.rs` 在 `-D <rule-spec>` 删除被拒时均自动回退至支持多行合并的 `--line-numbers` 解析（拼接折行的 `to:192.168.1.1`），按索引降序清理，并附带 `INPUT` ICMP 兜底。
 > * **`ip_forward=1` 守护、取证快照与重启护栏：** 将 `ip_forward=0` 视为 Deceive 信号并恢复为 `1`，Rust 端在修复后二次校验并把 `ip_forward` 写入 `/var/tmp/hs-forensics/`；默认 Stage 1 `AUTO_REBOOT=0`，可选 Stage 2 `AUTO_REBOOT=1`（连续 3 次修复失败且冷却 6 小时后触发）。
@@ -440,16 +443,12 @@ python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 ```
 *(HomeShield 会自动在 RAM 中运行金丝雀测试。若二进制验证失败，会无缝回退至 POSIX Shell 引擎。)*
 
-### 2a. 自动化 CI/CD 部署 (GitHub Actions)
-实现完全自动化、可审计且具备 SLSA Level 3 供应链安全的部署：
-1. **部署自托管 Runner** 至局域网设备（如 RPi 4 / 旧笔记本），打标签 `linux` 与 `arm`
-2. **配置 GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
-3. **触发部署**: Actions → ARMv7 musl CI/CD → `workflow_dispatch` → 选择 `canary` 环境
+### 2a. CI/CD 部署状态
+仓库包含用于测试、ARMv7 构建产物、blocklist 发布以及 Router 部署的 GitHub Actions workflow，但 **Router 部署 workflow 尚未验证为可无人值守用于生产的流程**：当前 QEMU 测试不能可靠地使 job 失败，`skip_canary` 输入尚未生效，而且手动触发也会进入 release job。
 
-Pipeline 流程：
-- **云端 Runner**: ARMv7 musl 交叉编译 → QEMU 测试 → Cosign Keyless 签名 → SLSA L3 产地证明 → GitHub Release
-- **自托管 Runner**: 原生 `homeshield.py deploy --engine rust` 经工厂模式 + 临时 HTTP → RAM 金丝雀 → 原子级 Flash 刷入 → 健康检查 → 自动回退 Shell 引擎
-- **零 SSH 密钥**、零持久网络暴露、完整审计追踪
+Router 部署还要求在 LAN 内配置专用 self-hosted runner（labels `self-hosted`、`linux`、`arm`）、受保护的 GitHub environments，以及 secrets `ROUTER_IP`、`ROUTER_FACTORY_USER`、`ROUTER_FACTORY_PASS`。能访问 Router 的 runner 不应执行不可信的 pull-request 代码。仓库中存在 workflow 并不代表 runner 已安装或部署流程已验证。
+
+本地检查、CI job 边界及待补齐的防护措施见 [CONTRIBUTING.md](CONTRIBUTING.md) 和 [工程交接文档](docs/HANDOFF.md)。[`rust-daemon.yml`](.github/workflows/rust-daemon.yml) 仅用于构建/测试 artifact，不会部署到 Router。
 
 ### 3. 查看运行状态
 ```bash

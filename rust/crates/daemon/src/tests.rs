@@ -21,11 +21,13 @@ struct MockState {
     recorded_commands: Vec<(String, Vec<String>)>,
     daemon_pids: Vec<u32>,
     wan_ip_route_stdout: String,
+    logread_stdout: String,
     ping_ok: bool,
     dns_probe_result: Option<Result<Option<String>, io::ErrorKind>>,
     reboot_succeeds: bool,
     df_stdout: String,
     reject_dnat_spec_delete: bool,
+    reassert_dnat_after_delete: bool,
 }
 
 #[derive(Clone)]
@@ -222,6 +224,13 @@ impl SystemOps for MockSystem {
                         stderr: String::new(),
                     });
                 }
+                if st.reassert_dnat_after_delete && arg_vec.iter().any(|a| a == "DNAT") {
+                    return Ok(CommandOutput {
+                        status_code: 0,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    });
+                }
                 let mut del_sig = vec![program.to_string(), table, chain];
                 del_sig.extend(arg_vec[d_pos + 2..].iter().cloned());
                 let status_code = if let Some(idx) = st
@@ -246,6 +255,13 @@ impl SystemOps for MockSystem {
             return Ok(CommandOutput {
                 status_code: if st.df_stdout.is_empty() { 1 } else { 0 },
                 stdout: st.df_stdout.clone(),
+                stderr: String::new(),
+            });
+        }
+        if program == "logread" {
+            return Ok(CommandOutput {
+                status_code: 0,
+                stdout: st.logread_stdout.clone(),
                 stderr: String::new(),
             });
         }
@@ -1255,6 +1271,9 @@ fn test_large_ram_hosts_reclaimed_when_backup_valid_on_start() {
 fn configure_test_supervisor(sup: &mut Supervisor<MockSystem>, ws: &TempWorkspace) {
     sup.deceive_conf_path = ws.dir.join("deceive.conf");
     sup.ip_forward_path = ws.dir.join("ip_forward");
+    if !sup.ip_forward_path.exists() {
+        fs::write(&sup.ip_forward_path, "1\n").unwrap();
+    }
     sup.heal_log_path = ws.dir.join("homeshield-heal.log");
     sup.last_autoreboot_path = ws.dir.join("homeshield.last_autoreboot");
     sup.kill_switch_path = ws.dir.join("homeshield.disable");
@@ -1480,6 +1499,7 @@ fn test_g4_s4_only_does_not_heal_hup_or_reboot_and_s3_alone_heals() {
 
     let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
     configure_test_supervisor(&mut sup, &ws);
+    sup.heal_fail_count = 2;
 
     // S4 alone (10.10.10.10) without S1/S2/S3 must NOT heal, HUP, increment fail count, or reboot
     for _ in 0..4 {
@@ -1536,9 +1556,10 @@ fn test_g4_s4_only_does_not_heal_hup_or_reboot_and_s3_alone_heals() {
 }
 
 #[test]
-fn test_g2_post_heal_dns_verification_updates_fail_count_and_logs() {
+fn test_g2_post_heal_dns_probe_warnings_do_not_mark_primary_repair_failed() {
     let ws = TempWorkspace::new("g2_post_heal_dns");
-    let cfg = ws.config();
+    let mut cfg = ws.config();
+    cfg.auto_reboot = true;
     let sys = MockSystem::new(1_750_000_000, true);
     {
         let mut st = sys.state.borrow_mut();
@@ -1549,26 +1570,33 @@ fn test_g2_post_heal_dns_verification_updates_fail_count_and_logs() {
     let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
     configure_test_supervisor(&mut sup, &ws);
 
-    // 1. Post-heal DNS returns 10.10.10.10 -> increments heal_fail_count and logs verification failure
+    // 1. A poisoned loopback probe is diagnostic only after the primary signals clear.
     sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
     fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
     sup.heal_deceive_mode();
     sup.heal_deceive_mode();
-    assert_eq!(sup.heal_fail_count, 1);
+    assert_eq!(sup.heal_fail_count, 0);
+    assert!(!sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
     let log1 = fs::read_to_string(&sup.heal_log_path).unwrap();
-    assert!(log1.contains("post-heal DNS verification failed"));
+    assert!(log1.contains("post-heal S4 DNS probe"));
     assert!(log1.contains("10.10.10.10"));
 
-    // 2. Post-heal DNS returns Err(TimedOut) -> increments heal_fail_count and logs failure
+    // 2. A loopback socket error is not treated as a failed firewall/forwarding repair.
     sys.state.borrow_mut().dns_probe_result = Some(Err(io::ErrorKind::TimedOut));
     fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
     sup.heal_deceive_mode();
     sup.heal_deceive_mode();
-    assert_eq!(sup.heal_fail_count, 2);
+    assert_eq!(sup.heal_fail_count, 0);
     let log2 = fs::read_to_string(&sup.heal_log_path).unwrap();
-    assert!(log2.contains("probe error"));
+    assert!(log2.contains("loopback DNS probe failed"));
 
-    // 3. Post-heal DNS returns valid non-10.10.10.10 IP -> resets heal_fail_count = 0
+    // 3. A healthy loopback probe leaves the primary recovery counter clear.
+    sup.heal_fail_count = 2;
     sys.state.borrow_mut().dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
     fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
     sup.heal_deceive_mode();
@@ -1597,6 +1625,22 @@ fn test_last_resort_autoreboot_respects_flag_threshold_and_6h_backoff() {
         st.ping_ok = true;
         st.dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
         st.reboot_succeeds = false; // also exercises /sbin/reboot fallback when enabled
+        st.reassert_dnat_after_delete = true;
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "443".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1:443".into(),
+        ]);
     }
 
     // 1. auto_reboot == false: even after 4 failed G4+G2 cycles, never reboots
@@ -1614,6 +1658,9 @@ fn test_last_resort_autoreboot_respects_flag_threshold_and_6h_backoff() {
         .recorded_commands
         .iter()
         .any(|(p, _)| p == "reboot" || p == "/sbin/reboot"));
+    assert!(fs::read_to_string(&sup.heal_log_path)
+        .unwrap()
+        .contains("manual approval is required"));
 
     // 2. auto_reboot == true: cycles 1 & 2 do not reboot; cycle 3 triggers reboot + fallback /sbin/reboot
     cfg.auto_reboot = true;
@@ -1624,6 +1671,22 @@ fn test_last_resort_autoreboot_respects_flag_threshold_and_6h_backoff() {
         st.ping_ok = true;
         st.dns_probe_result = Some(Ok(Some("10.10.10.10".to_string())));
         st.reboot_succeeds = false;
+        st.reassert_dnat_after_delete = true;
+        st.existing_iptables_rules.push(vec![
+            "iptables".into(),
+            "nat".into(),
+            "PREROUTING".into(),
+            "-i".into(),
+            "br0".into(),
+            "-p".into(),
+            "tcp".into(),
+            "--dport".into(),
+            "443".into(),
+            "-j".into(),
+            "DNAT".into(),
+            "--to-destination".into(),
+            "192.168.1.1:443".into(),
+        ]);
     }
     let mut sup2 = Supervisor::new(AdblockEngine::new(cfg, sys2.clone()));
     configure_test_supervisor(&mut sup2, &ws);
@@ -2214,6 +2277,7 @@ fn test_zte_f6107a_devwl_dnat_fallback_and_ip_forward_zero_incident_simulation()
         let mut st = sys.state.borrow_mut();
         st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0 src 100.98.119.195\n".to_string();
         st.ping_ok = true;
+        st.logread_stdout = "unrelated startup event\ncspd: Deceive state reasserted\n".to_string();
         st.dns_probe_result = Some(Ok(Some("142.250.204.238".to_string())));
         st.reject_dnat_spec_delete = true;
         // Exact ZTE F6107A -m devwl captive DNAT rules + HomeShield REDIRECT 53 rules
@@ -2319,6 +2383,57 @@ fn test_zte_f6107a_devwl_dnat_fallback_and_ip_forward_zero_incident_simulation()
 
     let snap1 = fs::read_to_string(sup.forensics_dir.join("snap-1")).unwrap();
     assert!(snap1.contains("=== ip_forward ==="));
+    assert!(snap1.contains("=== ip route ==="));
+    assert!(snap1.contains("=== iptables -L FORWARD -n -v ==="));
+    assert!(snap1.contains("=== iptables -t nat -L POSTROUTING -n -v ==="));
+    assert!(snap1.contains("=== DNS UDP sockets (:53) ==="));
+    assert!(snap1.contains("=== recent system logs (filtered) ==="));
+    assert!(snap1.contains("cspd: Deceive state reasserted"));
+    assert!(!snap1.contains("unrelated startup event"));
+}
+
+#[test]
+fn test_tick_restores_ip_forward_even_when_wan_is_down_and_honors_dry_run() {
+    let ws = TempWorkspace::new("tick_ip_forward_wan_down");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_750_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout.clear();
+        st.ping_ok = false;
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.deceive_conf_path, "Enable  0\n").unwrap();
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+    fs::write(&cfg.paused_file, "1\n").unwrap();
+    sup.tick_count = 1;
+    sup.firewall_tick_stride = 100;
+    sup.heal_tick_stride = 1;
+    sup.mem_tick_stride = 100;
+    sup.checked_once = true;
+
+    sup.tick();
+
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "1"
+    );
+    assert!(fs::read_to_string(&sup.heal_log_path)
+        .unwrap()
+        .contains("ip_forward self-heal verified: 0 -> 1"));
+
+    sup.engine.config.dry_run = true;
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+    sup.tick();
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    assert!(fs::read_to_string(&sup.heal_log_path)
+        .unwrap()
+        .contains("[DRY_RUN] ip_forward=0; would restore ip_forward=1"));
 }
 
 #[test]

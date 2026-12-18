@@ -2,6 +2,25 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.0 (2026-12-18)
+
+### ARMv7 CI/CD Hardening & Independent `ip_forward` Recovery Guard
+- **ARMv7 CI/CD Pipeline Hardening (`.github/workflows/armv7-musl-ci-cd.yml`):**
+  - Enforced real `cargo test` exit codes in the QEMU test job and added an explicit `test result: ok.` check so compile/test failures fail CI.
+  - Removed `skip_sign` and replaced unused `skip_canary` with opt-in `deploy_to_router` (default `false`); default `workflow_dispatch` runs `build`, `test`, and `sign` without creating a release or deploying.
+  - Restricted GitHub Release creation to `refs/tags/v*` pushes and gated manual `deploy` to trusted refs (`refs/heads/main`, `refs/tags/v*`) with `canary` environment approval.
+  - Updated `notify` to depend on `[build, test, sign, release, deploy]` and treat skipped `release`/`deploy` as non-failures; resolved all `actionlint` warnings/errors.
+- **Independent `ip_forward=0` Recovery Guard (`scripts/watchdog.sh`, `rust/crates/daemon/src/supervisor.rs`):** Added a targeted exact-`0` check that restores `/proc/sys/net/ipv4/ip_forward=1` and verifies read-back independently of WAN-up state, while respecting `DRY_RUN` and the Kill Switch.
+
+### `F6107A_PON_7.0` Protocol V3, Offline Simulator & Transport/Crypto Hardening
+- **Offline `F6107A_PON_7.0` HTTP Simulator & Snapshot (`tests/fixtures/f6107a_pon7_snapshot.json`, `tests/fixtures/f6107a_pon7_simulator.py`, `tests/test_pon7_simulator.py`):** Added a sanitized `F6107A_PON_7.0` firmware snapshot and local loopback HTTP simulator (`F6107APon7Simulator` supporting `pon7_default`, `malformed_re_rand`, `auth_rejected`, and `v2_compat` modes) with offline test coverage for `/webFac` handshakes, `/webFacEntry` rejection/E2E V3 negotiation, and failure-mode error guidance.
+- **Factory Mode Protocol V3 (`re_rand=`) Support (`core/factory_mode.py`):** Added `_parse_re_rand_response()` and Protocol V3 (`re_rand=<server_rand>&<seed>&<6-byte MAC>`) detection with actionable `unlock-config` / `--no-factory` guidance on `/webFacEntry` drops or rejections, while preserving backward compatibility for `PON_2.0` V1/V2 and `PON_6.0` V2 (`newrand=`).
+- **BusyBox Prompt, Crypto Diagnostics & Offline Test Isolation (`core/telnet_client.py`, `core/zte_crypto.py`, `tests/test_tier0_and_canary.py`):**
+  - Updated `_has_shell_prompt()` in `core/telnet_client.py` to match BusyBox path-prefixed prompts (such as `/ # ` and `~ $ `).
+  - Enhanced `decode_bin()` in `core/zte_crypto.py` to report an explicit `Unexpected payload_type=<pt>` diagnostic hint when decryption fails on unrecognized container formats.
+  - Isolated `TestCanaryDeployRollback` in `tests/test_tier0_and_canary.py` by patching `TelnetSessionManager.connect` so canary/shell deploy tests remain strictly offline.
+- **Pending Verification:** Live `PON_7.0` `config.bin` sample validation and physical `F6107A_PON_7.0` hardware deployment verification remain pending until a physical `PON_7.0` device or backup sample is available.
+
 ## 1.3.4 (2026-12-06)
 
 ### CI/CD Pipeline Fix — Native Deploy via Self-Hosted Runner (ARMv7)
@@ -9,10 +28,10 @@ All notable changes to **HomeShield** are documented here. Versions follow [Sema
 - **Solution:** Updated `.github/workflows/armv7-musl-ci-cd.yml` to use **native deploy** (`homeshield.py deploy --engine rust`) on a **self-hosted ARM runner** inside the LAN:
   - Build/Test/Sign/Release run on GitHub cloud runners (unchanged)
   - Deploy job runs on `runs-on: [self-hosted, linux, arm]` with native `python3 homeshield.py deploy --ip $ROUTER_IP --engine rust`
-  - Zero SSH keys, zero persistent network exposure, zero new infrastructure
+  - Zero SSH keys and no persistent router network exposure; deployment still requires a dedicated self-hosted runner inside the LAN
   - RAM-first canary → Atomic Flash promote → Health check → Auto rollback to shell engine
 - **Security:** SLSA Level 3 provenance + Cosign keyless (OIDC) preserved; Factory Mode credentials via `HOMESHIELD_FACTORY_USER` / `HOMESHIELD_FACTORY_PASS` GitHub Secrets
-- **Decision:** Option A1 from structured brainstorm review (9.25/10 weighted score) — trivial setup, zero maintenance, maximum security, high reliability
+- **Decision:** Option A1 from the approved review; see [`docs/router-deploy-fix-cross-functional-review.md`](docs/router-deploy-fix-cross-functional-review.md). Runner provisioning and CI gate hardening are still required before production use.
 - **Review Artifact:** `docs/router-deploy-fix-cross-functional-review.md` (APPROVED, VALID: True)
 
 ## 1.3.3 (2026-12-06)

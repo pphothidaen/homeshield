@@ -28,6 +28,9 @@ pub const AUTO_REBOOT_COOLDOWN_SECS: u64 = 21_600;
 pub const STALE_BLOCKLIST_AGE_SECS: u64 = 172_800;
 pub const STALE_WARN_RATE_LIMIT_SECS: u64 = 3_600;
 const MAX_HEAL_LOG_BYTES: usize = 32 * 1024;
+const MAX_FORENSIC_COMMAND_OUTPUT_CHARS: usize = 2048;
+const MAX_FORENSIC_LOG_LINES: usize = 40;
+const MAX_FORENSIC_LOG_LINE_CHARS: usize = 256;
 
 pub struct Supervisor<S: SystemOps> {
     pub engine: AdblockEngine<S>,
@@ -419,26 +422,26 @@ impl<S: SystemOps> Supervisor<S> {
             self.deceive_consecutive_hits = 0;
 
             if primary_ok {
-                if self.is_ip_forward_disabled() {
-                    self.heal_fail_count = self.heal_fail_count.saturating_add(1);
-                    self.append_heal_log("post-heal verification failed: ip_forward is still 0");
-                } else {
-                    match self.engine.sys.probe_local_dns_a("google.com") {
-                        Ok(Some(ip)) if ip == "10.10.10.10" => {
-                            self.heal_fail_count = self.heal_fail_count.saturating_add(1);
-                            self.append_heal_log(
-                                "post-heal DNS verification failed: 127.0.0.1:53 returned 10.10.10.10",
-                            );
+                match self.verify_primary_deceive_state() {
+                    Ok(()) => {
+                        self.heal_fail_count = 0;
+                        match self.engine.sys.probe_local_dns_a("google.com") {
+                            Ok(Some(ip)) if ip == "10.10.10.10" => {
+                                self.append_heal_log(
+                                    "[warn] post-heal S4 DNS probe at 127.0.0.1:53 returned 10.10.10.10; primary repair succeeded, not counted as a heal failure",
+                                );
+                            }
+                            Err(err) => {
+                                self.append_heal_log(&format!(
+                                    "[warn] post-heal S4 loopback DNS probe failed ({err}); primary repair succeeded, not counted as a heal failure"
+                                ));
+                            }
+                            Ok(Some(_)) | Ok(None) => {}
                         }
-                        Err(err) => {
-                            self.heal_fail_count = self.heal_fail_count.saturating_add(1);
-                            self.append_heal_log(&format!(
-                                "post-heal DNS verification failed: 127.0.0.1:53 probe error ({err})"
-                            ));
-                        }
-                        Ok(Some(_)) | Ok(None) => {
-                            self.heal_fail_count = 0;
-                        }
+                    }
+                    Err(reason) => {
+                        self.heal_fail_count = self.heal_fail_count.saturating_add(1);
+                        self.append_heal_log(&format!("post-heal verification failed: {reason}"));
                     }
                 }
             } else {
@@ -448,6 +451,7 @@ impl<S: SystemOps> Supervisor<S> {
             self.maybe_auto_reboot();
         } else {
             self.deceive_consecutive_hits = 0;
+            self.heal_fail_count = 0;
             match self.engine.sys.probe_local_dns_a("google.com") {
                 Ok(Some(ip)) if ip == "10.10.10.10" => {
                     self.append_heal_log(
@@ -539,11 +543,115 @@ impl<S: SystemOps> Supervisor<S> {
         }
     }
 
+    fn verify_primary_deceive_state(&self) -> Result<(), String> {
+        let mut remaining = Vec::new();
+
+        match fs::read_to_string(&self.deceive_conf_path) {
+            Ok(content) if is_deceive_conf_enabled(&content) => {
+                remaining.push("deceive.conf Enable=1".to_string());
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => remaining.push(format!("deceive.conf read error: {err}")),
+        }
+
+        match self
+            .engine
+            .sys
+            .run_command("iptables", &["-t", "nat", "-S", "PREROUTING"])
+        {
+            Ok(out) if out.status_code == 0 => {
+                let dnat_count = out
+                    .stdout
+                    .lines()
+                    .filter(|line| parse_deceive_prerouting_rule(line).is_some())
+                    .count();
+                if dnat_count > 0 {
+                    remaining.push(format!("{dnat_count} captive DNAT rule(s) remain"));
+                }
+            }
+            Ok(out) => remaining.push(format!(
+                "unable to verify captive DNAT rules (iptables status {})",
+                out.status_code
+            )),
+            Err(err) => remaining.push(format!("unable to verify captive DNAT rules: {err}")),
+        }
+
+        let iface = self.engine.config.lan_bridge_iface.as_str();
+        match self.engine.sys.run_command("iptables", &["-S", "INPUT"]) {
+            Ok(out) if out.status_code == 0 => {
+                let icmp_count = out
+                    .stdout
+                    .lines()
+                    .filter(|line| parse_deceive_input_icmp_drop(line, iface).is_some())
+                    .count();
+                if icmp_count > 0 {
+                    remaining.push(format!("{icmp_count} LAN ICMP DROP rule(s) remain"));
+                }
+            }
+            Ok(out) => remaining.push(format!(
+                "unable to verify LAN ICMP rules (iptables status {})",
+                out.status_code
+            )),
+            Err(err) => remaining.push(format!("unable to verify LAN ICMP rules: {err}")),
+        }
+
+        match fs::read_to_string(&self.ip_forward_path) {
+            Ok(value) if value.trim() == "1" => {}
+            Ok(value) => remaining.push(format!("ip_forward is not 1 ({})", value.trim())),
+            Err(err) => remaining.push(format!("unable to verify ip_forward: {err}")),
+        }
+
+        if remaining.is_empty() {
+            Ok(())
+        } else {
+            Err(remaining.join("; "))
+        }
+    }
+
     fn is_ip_forward_disabled(&self) -> bool {
         fs::read_to_string(&self.ip_forward_path)
             .ok()
             .map(|s| s.trim() == "0")
             .unwrap_or(false)
+    }
+
+    fn ensure_ip_forward_enabled(&mut self) {
+        if self.kill_switch_path.exists() {
+            return;
+        }
+
+        match fs::read_to_string(&self.ip_forward_path) {
+            Ok(value) if value.trim() == "0" => {}
+            Ok(_) => return,
+            Err(err) => {
+                self.append_heal_log(&format!("[warn] unable to inspect ip_forward: {err}"));
+                return;
+            }
+        }
+
+        if self.engine.config.dry_run {
+            self.append_heal_log("[DRY_RUN] ip_forward=0; would restore ip_forward=1");
+            return;
+        }
+
+        if let Err(err) = fs::write(&self.ip_forward_path, b"1") {
+            self.append_heal_log(&format!("[warn] unable to restore ip_forward=1: {err}"));
+            return;
+        }
+
+        match fs::read_to_string(&self.ip_forward_path) {
+            Ok(value) if value.trim() == "1" => {
+                self.append_heal_log("ip_forward self-heal verified: 0 -> 1");
+            }
+            Ok(value) => self.append_heal_log(&format!(
+                "[warn] ip_forward verification failed after write (observed {})",
+                value.trim()
+            )),
+            Err(err) => self.append_heal_log(&format!(
+                "[warn] unable to verify ip_forward after write: {err}"
+            )),
+        }
     }
 
     fn describe_planned_heal(
@@ -617,20 +725,110 @@ impl<S: SystemOps> Supervisor<S> {
         let conf_section = conf_raw.unwrap_or("<absent>");
         let ip_forward_section =
             fs::read_to_string(&self.ip_forward_path).unwrap_or_else(|_| "<absent>".to_string());
+        let route_state = self.forensic_command_output("ip", &["route"]);
+        let forward_rules =
+            self.forensic_command_output("iptables", &["-L", "FORWARD", "-n", "-v"]);
+        let postrouting_rules = self
+            .forensic_command_output("iptables", &["-t", "nat", "-L", "POSTROUTING", "-n", "-v"]);
+        let nat_for_if_rules = self
+            .forensic_command_output("iptables", &["-t", "nat", "-L", "nat_for_if", "-n", "-v"]);
+        let dns_udp_sockets = read_dns_udp_socket_state();
+        let system_logs = self.forensic_system_logs();
         let snapshot = format!(
-            "timestamp={ts} epoch={now}\n\
+            "timestamp_utc={ts} UTC epoch={now}\n\
              system_hosts_path={} {hosts_meta}\n\
+             dnsmasq_alive={}\n\
+             === DNS UDP sockets (:53) ===\n\
+             {dns_udp_sockets}\n\
+             === recent system logs (filtered) ===\n\
+             {system_logs}\n\
              === deceive.conf ===\n\
              {conf_section}\n\
              === iptables -t nat -S PREROUTING ===\n\
              {nat_prerouting_stdout}\n\
              === iptables -S INPUT ===\n\
              {input_stdout}\n\
+             === ip route ===\n\
+             {route_state}\n\
+             === iptables -L FORWARD -n -v ===\n\
+             {forward_rules}\n\
+             === iptables -t nat -L POSTROUTING -n -v ===\n\
+             {postrouting_rules}\n\
+             === iptables -t nat -L nat_for_if -n -v ===\n\
+             {nat_for_if_rules}\n\
              === ip_forward ===\n\
              {ip_forward_section}\n",
-            hosts_path.display()
+            hosts_path.display(),
+            self.engine.sys.is_dnsmasq_alive()
         );
         let _ = write_atomic(&snap1, snapshot.as_bytes());
+    }
+
+    fn forensic_system_logs(&self) -> String {
+        match self.engine.sys.run_command("logread", &["-l", "80"]) {
+            Ok(output) => {
+                let mut lines: Vec<String> = output
+                    .stdout
+                    .lines()
+                    .filter(|line| {
+                        let lower = line.to_ascii_lowercase();
+                        [
+                            "cspd",
+                            "deceive",
+                            "ip_forward",
+                            "iptables",
+                            "ppp0",
+                            "wan",
+                            "dnsmasq",
+                            "firewall",
+                        ]
+                        .iter()
+                        .any(|needle| lower.contains(needle))
+                    })
+                    .map(|line| line.chars().take(MAX_FORENSIC_LOG_LINE_CHARS).collect())
+                    .collect();
+                if lines.len() > MAX_FORENSIC_LOG_LINES {
+                    lines.drain(..lines.len() - MAX_FORENSIC_LOG_LINES);
+                }
+                if lines.is_empty() {
+                    if output.status_code == 0 {
+                        "no matching entries in the latest 80 system log lines".to_string()
+                    } else {
+                        let stderr: String = output
+                            .stderr
+                            .chars()
+                            .take(MAX_FORENSIC_COMMAND_OUTPUT_CHARS)
+                            .collect();
+                        format!("logread status={} stderr={stderr}", output.status_code)
+                    }
+                } else {
+                    format!("status={}\n{}", output.status_code, lines.join("\n"))
+                }
+            }
+            Err(err) => format!("logread unavailable: {err}"),
+        }
+    }
+
+    fn forensic_command_output(&self, program: &str, args: &[&str]) -> String {
+        match self.engine.sys.run_command(program, args) {
+            Ok(output) => {
+                let stdout: String = output
+                    .stdout
+                    .chars()
+                    .take(MAX_FORENSIC_COMMAND_OUTPUT_CHARS)
+                    .collect();
+                let stderr: String = output
+                    .stderr
+                    .chars()
+                    .take(MAX_FORENSIC_COMMAND_OUTPUT_CHARS)
+                    .collect();
+                format!(
+                    "status={}\nstdout:\n{}\nstderr:\n{}",
+                    output.status_code, stdout, stderr
+                )
+            }
+            Err(err) => format!("command error: {err}"),
+        }
     }
 
     fn delete_deceive_dnat_by_line_numbers(&self) -> Result<usize, ()> {
@@ -754,7 +952,15 @@ impl<S: SystemOps> Supervisor<S> {
     }
 
     fn maybe_auto_reboot(&mut self) {
-        if !self.engine.config.auto_reboot || self.heal_fail_count < 3 {
+        if self.heal_fail_count < 3 {
+            return;
+        }
+        if !self.engine.config.auto_reboot {
+            if self.heal_fail_count == 3 {
+                self.append_heal_log(
+                    "recovery failed after 3 consecutive heal cycles; auto-reboot is disabled, manual approval is required",
+                );
+            }
             return;
         }
         let now = self.engine.sys.now_epoch();
@@ -1014,6 +1220,7 @@ impl<S: SystemOps> Supervisor<S> {
         }
         #[allow(clippy::manual_is_multiple_of)]
         if self.heal_tick_stride <= 1 || self.tick_count % self.heal_tick_stride == 0 {
+            self.ensure_ip_forward_enabled();
             self.heal_deceive_mode();
         }
         #[allow(clippy::manual_is_multiple_of)]
@@ -1117,6 +1324,34 @@ fn ensure_sysfs_one(path: &Path) {
         if val.trim() != "1" {
             let _ = fs::write(path, b"1");
         }
+    }
+}
+
+fn read_dns_udp_socket_state() -> String {
+    let mut entries = Vec::new();
+    for path in ["/proc/net/udp", "/proc/net/udp6"] {
+        match fs::read_to_string(path) {
+            Ok(contents) => {
+                entries.extend(
+                    contents
+                        .lines()
+                        .filter(|line| {
+                            line.split_whitespace()
+                                .nth(1)
+                                .is_some_and(|local_addr| local_addr.ends_with(":0035"))
+                        })
+                        .map(|line| format!("{path}: {line}")),
+                );
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => entries.push(format!("{path}: read error: {err}")),
+        }
+    }
+
+    if entries.is_empty() {
+        "(no local UDP/53 socket entries found)".to_string()
+    } else {
+        entries.join("\n")
     }
 }
 

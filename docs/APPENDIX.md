@@ -14,7 +14,7 @@ flowchart LR
         direction TB
         Readme["📄 README.md\nOverview · Features · Quick Start"]
         Changelog["📋 CHANGELOG.md\nVersion History (SemVer)"]
-        Contributing["🤝 CONTRIBUTING.md\nContribution Guidelines"]
+        Contributing["🤝 CONTRIBUTING.md\nDevelopment · CI/CD"]
         Privacy["🔒 PRIVACY.md\nPrivacy Policy"]
         Security["🛡️ SECURITY.md\nSecurity Disclosure Policy"]
     end
@@ -26,6 +26,9 @@ flowchart LR
         Rollback["🔄 rollback-hierarchy.mermaid\n4-Tier Rollback & Checklist"]
         Lifecycle["⚡ update-lifecycle.mermaid\nDaily Sync & Design Patterns"]
         Appendix["🗂️ APPENDIX.md\nDocumentation Index (This File)"]
+        Handoff["📋 HANDOFF.md\nCurrent Engineering State"]
+        Recovery["🛠️ router-recovery-system-design.md\nRecovery & Rollout Criteria"]
+        Evidence["📊 router-internet-outage-2026-12-evidence.md\nEvidence & Lessons"]
     end
 
     subgraph ConfigDir["⚙️ config/ — Router Configuration"]
@@ -46,7 +49,7 @@ flowchart LR
 
     class Root root
     class CoreDocs,Readme,Changelog,Contributing,Privacy,Security core
-    class DocsDir,Playbook,Arch,Rollback,Lifecycle,Appendix docs
+    class DocsDir,Playbook,Arch,Rollback,Lifecycle,Appendix,Handoff,Recovery,Evidence docs
     class ConfigDir,AdblockConf,WhitelistTxt cfg
 ```
 
@@ -59,6 +62,9 @@ flowchart LR
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
 | [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.3.3) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
+| [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |
+| [docs/router-recovery-system-design.md](router-recovery-system-design.md) | Recovery policy, evidence requirements, and rollout acceptance criteria | Maintainers, operators |
+| [docs/router-internet-outage-2026-12-evidence.md](router-internet-outage-2026-12-evidence.md) | Router outage timeline, evidence, and lessons learned | Maintainers |
 | [PRIVACY.md](../PRIVACY.md) | Data handling and privacy guarantees | End users |
 | [SECURITY.md](../SECURITY.md) | Vulnerability disclosure process | Security researchers |
 | [docs/PLAYBOOK.md](PLAYBOOK.md) | Day-to-day operations: deploy, toggle, rollback | Operators |
@@ -185,22 +191,21 @@ Native Rust management CLI (`homeshield-cli`) providing workstation parity for `
 | [`rust/crates/daemon/src/main.rs`](../rust/crates/daemon/src/main.rs) | Binary entrypoint |
 | [`rust/crates/daemon/src/tests.rs`](../rust/crates/daemon/src/tests.rs) | Daemon integration tests |
 
-### Cloud CI Pipeline
+### GitHub Actions Workflows
 
-|| File | Purpose |
-||------|---------|
-|| [`scripts/compile_blocklist.py`](../scripts/compile_blocklist.py) | Tier 0 pre-compiler: fetch → deduplicate → whitelist → publish |
-|| [`.github/workflows/compile-blocklist.yml`](../.github/workflows/compile-blocklist.yml) | Daily CI: compile → health-check → deploy to GitHub Pages (Actions artifact) |
-|| [`.github/workflows/rust-daemon.yml`](../.github/workflows/rust-daemon.yml) | Cross-compile ARMv7 Rust binary + run tests |
-|| [`.github/workflows/armv7-musl-ci-cd.yml`](../.github/workflows/armv7-musl-ci-cd.yml) | **Full CI/CD Pipeline:** Build (ARMv7 musl) → Test (QEMU) → Sign (Cosign OIDC + SLSA L3) → Release → **Native Deploy** via self-hosted ARM runner (`runs-on: [self-hosted, linux, arm]`) using `homeshield.py deploy --engine rust` |
+| File | Purpose and boundary |
+|------|---------|
+| [`rust-daemon.yml`](../.github/workflows/rust-daemon.yml) | Rust format/Clippy/tests, ARMv7 cross-build artifact, Python tests, and POSIX shell checks. Does not sign or deploy to a router. |
+| [`compile-blocklist.yml`](../.github/workflows/compile-blocklist.yml) | Scheduled/manual/source-triggered blocklist compilation, metadata validation, and GitHub Pages publication. Does not deploy router firmware. |
+| [`armv7-musl-ci-cd.yml`](../.github/workflows/armv7-musl-ci-cd.yml) | ARMv7 build, QEMU attempt, signing/attestation, release, and self-hosted private-LAN deploy. **Not yet validated for unattended production use**; see [CONTRIBUTING.md](../CONTRIBUTING.md) and [HANDOFF.md](HANDOFF.md) for known gate and runner prerequisites. |
 
 ---
 
-## 📋 Architecture Decision Records (ADR)
+## 📋 Architecture Decisions & Reviews
 
-|| File | Subject |
-||------|---------|
-|| [`docs/router-deploy-fix-cross-functional-review.md`](router-deploy-fix-cross-functional-review.md) | **Cross-Functional Review:** Canary Deploy to Private LAN Router — Structured 4-phase review (Red/Blue/Worker/Research/Synthesis) with E3 gate validation. **Decision: Option A1 (Fix Workflow Only — Native Deploy via Self-Hosted Runner)** — 9.25/10 weighted score |
+| File | Subject |
+|------|---------|
+| [`docs/router-deploy-fix-cross-functional-review.md`](router-deploy-fix-cross-functional-review.md) | Historical approved review for native deploy via a LAN self-hosted runner. This is a review/decision record, not a formal numbered ADR; implementation readiness and current workflow gaps are tracked in [HANDOFF.md](HANDOFF.md). |
 
 ---
 
@@ -213,6 +218,7 @@ Native Rust management CLI (`homeshield-cli`) providing workstation parity for `
 | [`tests/test_tier0_and_canary.py`](../tests/test_tier0_and_canary.py) | Tier 0 CDN + canary domain logic |
 | [`tests/test_tv_manager.py`](../tests/test_tv_manager.py) | CleanYourTV manager |
 | [`tests/test_firmware_compat.py`](../tests/test_firmware_compat.py) | ZTE F6107A `PON_2.0`/`PON_6.0`/`PON_7.0+`, `unlock-config` (`RemoteAccess=0`, `0600`), Factory Mode & Telnet compatibility |
+| [`tests/test_pon7_simulator.py`](../tests/test_pon7_simulator.py) | Offline `PON_7.0` Protocol V3/Factory Mode simulator and failure cases |
 | Rust unit tests (via `cargo test`) | Config parser, URL normalizer, blocklist parser, whitelist parity, CLI subcommand & deploy/TV tests |
 
 ---

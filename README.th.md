@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,10 +29,13 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> * **รองรับ `F6107A_PON_7.0` Protocol V3 & Offline Simulator:** เพิ่มการจับคู่ `re_rand=` ของ Factory Mode V3, prompt แบบมี path ของ BusyBox, ข้อความวินิจฉัย `decode_bin()` และตัวจำลอง HTTP แบบออฟไลน์ (`tests/test_pon7_simulator.py`)
+> * **Guard กู้คืน `ip_forward=0` แบบอิสระ:** ตรวจจับและกู้คืน `/proc/sys/net/ipv4/ip_forward=1` พร้อมอ่านค่าทวนซ้ำโดยไม่ผูกกับสถานะ WAN ทั้งใน `watchdog.sh` และ Rust `supervisor.rs` (เคารพ `DRY_RUN` และ Kill Switch)
+> * **ยกระดับความปลอดภัย ARMv7 CI/CD:** บังคับส่งต่อ exit code จาก QEMU test, ใช้ `deploy_to_router` แบบ opt-in (ค่าเริ่มต้น `false`), สร้าง Release เฉพาะ tag `v*` และจำกัด manual deploy เฉพาะ ref ที่เชื่อถือได้ผ่าน `canary` approval
 > * **กู้คืนอาการเน็ต LAN ดับจาก Deceive Mode ค้างอัตโนมัติ (ทดสอบจริงบน ZTE F6107A):** แก้อาการ WAN (`ppp0`) ปกติแต่ LAN ออกเน็ตไม่ได้เพราะเฟิร์มแวร์ ZTE ทิ้ง `ip_forward=0` และกฎ DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) ค้างไว้ 3 รายการ — ฟื้นฟูได้ทันที**โดยไม่ต้องรีบูต** (`nat_for_if` `0 → 184` pkts, บล็อก `175,004` โดเมน, Rust daemon ใช้ `540 KB` RSS, RAM ว่าง `77 MB`, `/var` `21%`)
 > * **ตัวอ่าน `--line-numbers` แบบหลายบรรทัดสำหรับ ZTE `DEVWL`:** ทั้ง `scripts/watchdog.sh` และ `rust/crates/daemon/src/supervisor.rs` เปลี่ยนไปใช้ fallback `--line-numbers` ที่รวมบรรทัดต่อเนื่อง `to:192.168.1.1` เมื่อการลบแบบ `-D <rule-spec>` ถูกปฏิเสธ และลบย้อนลำดับจากมากไปน้อย พร้อมตัวสำรอง `INPUT` ICMP
-> * **การ์ดตรวจ `ip_forward=1`, Forensic Snapshot และเกณฑ์รีบูต:** นับ `ip_forward=0` เป็นสัญญาณ Deceive พร้อมกู้คืนเป็น `1`, ตรวจสอบซ้ำหลังเยียวยาใน Rust, บันทึก `ip_forward` ใน `/var/tmp/hs-forensics/` และใช้ค่าเริ่มต้น Stage 1 `AUTO_REBOOT=0` คู่กับ Stage 2 `AUTO_REBOOT=1` เมื่อเยียวยาพลาดติดกัน 3 ครั้ง (คูลดาวน์ 6 ชม.)
+> * **การ์ดตรวจ `ip_forward=1`, Forensic Snapshot และเกณฑ์รีบูต:** นับ `ip_forward=0`, captive DNAT และ LAN ICMP DROP เป็นสัญญาณ Deceive; ตรวจสัญญาณหลักซ้ำหลัง recovery และบันทึก DNS socket, route, ตัวนับ FORWARD/NAT รวมถึงพยายามบันทึก system logs ที่กรองแล้วเมื่อเฟิร์มแวร์รองรับ ส่วน loopback DNS probe เป็นข้อมูลวินิจฉัยเท่านั้น ค่าเริ่มต้น `AUTO_REBOOT=0`; หาก recovery หลักล้มเหลว 3 รอบจะแจ้งว่าต้องอนุมัติด้วยตนเอง ส่วน `AUTO_REBOOT=1` เป็น opt-in โดยมี cooldown 6 ชม.
 > * **ชุดทดสอบจำลองเหตุการณ์จริง & พื้นฐานจาก `v1.3.2`:** ผ่านครบ `120` Python + `87` Rust (รวมการจำลอง output จริงจาก ZTE ฝั่งละ 2 เคสที่เคารพ `DRY_RUN` และ Kill Switch) — ต่อยอดจากโปรไฟล์ CDN `P0–P4` ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash streaming, Memory/tmpfs Guards และ Kill Switch ใน `v1.3.2`
 
 ---
@@ -437,19 +440,19 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- deploy 
 
 # หรือสั่งผ่าน Python CLI:
 python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
+
+# สำหรับ ZTE F6107A (PON_6.0 / PON_7.0+) ที่ปิด Telnet หรือเปลี่ยน Factory Mode (re_rand= Protocol V3):
+python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
 ```
 *(HomeShield ทดสอบ Canary ใน RAM อัตโนมัติ หากล้มเหลวจะสลับไป Shell engine โดยไม่ต้องแทรกแซง)*
 
-### 2a. ติดตั้งอัตโนมัติผ่าน CI/CD (GitHub Actions)
-สำหรับการติดตั้งแบบอัตโนมัติ ตรวจสอบได้ และมี SLSA Level 3 provenance:
-1. **ติดตั้ง self-hosted runner** บนอุปกรณ์ใน LAN (RPi 4 / โน้ตบุ๊กเก่า) ที่มี label `linux` และ `arm`
-2. **เพิ่ม GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
-3. **เริ่มการติดตั้ง** ผ่าน Actions → ARMv7 musl CI/CD → `workflow_dispatch` → สภาพแวดล้อม `canary`
+### 2a. สถานะ CI/CD สำหรับการติดตั้ง
+Repository มี GitHub Actions สำหรับทดสอบ สร้าง ARMv7 artifact เผยแพร่ blocklist และเส้นทางติดตั้ง Router ที่เสนอไว้ แต่ **workflow ติดตั้ง Router ยังไม่ได้รับการยืนยันว่าปลอดภัยสำหรับ production แบบอัตโนมัติ**: QEMU test ยังไม่ส่งต่อ exit status อย่างน่าเชื่อถือ, input `skip_canary` ยังไม่ถูกใช้งาน และการสั่ง `workflow_dispatch` ยังเรียกขั้นตอน release ด้วย
 
-Pipeline จะทำงานดังนี้:
-- **Cloud runners**: Cross-compile ARMv7 musl → ทดสอบ QEMU → เซ็น Cosign keyless → SLSA L3 provenance → GitHub Release
-- **Self-hosted runner**: Native `homeshield.py deploy --engine rust` ผ่าน Factory Mode + HTTP ชั่วคราว → RAM canary → ส่งมอบ Flash แบบอะตอมิก → ตรวจสอบสุขภาพ → สลับกลับ Shell อัตโนมัติ
-- **ไม่มี SSH keys**, ไม่มีการเปิดเผยเครือข่ายถาวร, มีบันทึกตรวจสอบครบถ้วน
+การติดตั้งยังต้องใช้ self-hosted runner เฉพาะใน LAN (labels `self-hosted`, `linux`, `arm`), GitHub environments ที่ตั้งการป้องกัน และ secrets `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS` ห้ามให้ runner ที่เข้าถึง Router รันโค้ดจาก pull request ที่ไม่เชื่อถือ การมี workflow ใน repository ไม่ได้ยืนยันว่ามีการติดตั้ง runner หรือพร้อมใช้งานจริงแล้ว
+
+ดูคำสั่งทดสอบและข้อจำกัด CI/CD ใน [CONTRIBUTING.md](CONTRIBUTING.md) และ [engineering handoff](docs/HANDOFF.md) ใช้ [`rust-daemon.yml`](.github/workflows/rust-daemon.yml) สำหรับ artifact ทดสอบ/สร้างเท่านั้น ไม่ได้ติดตั้งลง Router
 
 ### 3. ตรวจสอบสถานะการทำงาน
 ```bash
@@ -545,12 +548,23 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- update 
 python3 homeshield.py update --ip 192.168.1.1
 
 # สำหรับรุ่นเฟิร์มแวร์ PON_6.0 / PON_7.0+ (ค่าเริ่มต้นปลดล็อกเฉพาะวง LAN: RemoteAccess=0 พร้อม RFC1918 whitelist และสิทธิ์ไฟล์ 0600; ใส่ --allow-remote-admin เฉพาะเมื่อต้องการเปิด WAN admin):
+python3 homeshield.py unlock-config --config config.bin --inspect
 python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+# กรณี Payload Type 5 ใช้คีย์เฉพาะของ ISP สามารถระบุคีย์แบบ hex (หรือตั้ง HOMESHIELD_CONFIG_KEY / HOMESHIELD_CONFIG_IV):
+python3 homeshield.py unlock-config --config config.bin --key hex:<64-hex> --iv hex:<32-hex>
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
+# หรือระบุรหัส Factory Mode โดยตรงเมื่อใช้งาน PON_7.0 (re_rand= Protocol V3):
+python3 homeshield.py deploy --ip 192.168.1.1 --factory-user <user> --factory-pass <pass>
 ```
 
 > [!NOTE]
-> **หมายเหตุเฟิร์มแวร์ ZTE F6107A:** รองรับการทำงานแบบ One-Click ทันทีบน **`PON_2.0`** สำหรับ **`PON_6.0` / `PON_7.0+`** ที่ปิดพอร์ต Telnet หรือเปลี่ยนรหัส Factory Mode สามารถใช้ `unlock-config` เพื่อแพตช์ไฟล์ `config.bin` แล้ว Restore ผ่าน Web UI (เสียบสาย LAN ช่อง 2–4) หรือใช้ `--factory-user` / `--factory-pass` / `--no-factory` ได้เลย (หากผู้ให้บริการเปลี่ยนคีย์ `config.bin` ใหม่ทั้งหมด แนะนำขอเปิด Bridge Mode แล้วใช้เร้าเตอร์รอง เช่น OpenWrt / ASUS / `PON_2.0`)
+> **หมายเหตุเฟิร์มแวร์ ZTE F6107A:** รองรับการทำงานแบบ One-Click ทันทีบน **`PON_2.0`** สำหรับ **`PON_6.0` / `PON_7.0+`** ที่ปิดพอร์ต Telnet หรือเปลี่ยนเป็น Factory Mode Protocol V3 (`re_rand=`) สามารถใช้ `unlock-config` (`--inspect` เพื่อตรวจ Payload Type 4/5 และ `--serial`/`--mac` หรือ `--key`/`--iv` เพื่อถอดรหัส `config.bin`) แล้ว Restore ผ่าน Web UI (เสียบสาย LAN ช่อง 2–4) หรือใช้ `--factory-user` / `--factory-pass` / `--no-factory` ได้เลย (สถานะ `PON_7.0+`: ตรวจจับ `re_rand=` และรองรับเชิงโครงสร้างผ่าน offline simulator แล้ว — ยังรอไฟล์ตัวอย่าง `config.bin` จริงจาก `PON_7.0`)
+
+| รุ่นอุปกรณ์ / เฟิร์มแวร์ | สภาพแวดล้อม | สถานะการรองรับ |
+| :--- | :--- | :--- |
+| **ZTE F6107A (`PON_2.0`)** | ARMv7 / BusyBox / dnsmasq | 🟢 **ยืนยันบนอุปกรณ์จริงแล้ว** (One-Click Factory Mode) |
+| **ZTE F6107A (`PON_6.0`)** | ARMv7 / BusyBox / dnsmasq | 🟢 **รองรับผ่าน `unlock-config`** + Web UI Restore / `--no-factory` |
+| **ZTE F6107A (`PON_7.0+`)** | ARMv7 / BusyBox / dnsmasq (`re_rand=`) | 🟡 **ยืนยันผ่าน Offline Simulator** (ตรวจจับ Protocol V3 + Payload Type 4/5 scaffolding; ยังรอทดสอบ `config.bin` จริง) |
 
 ---
 

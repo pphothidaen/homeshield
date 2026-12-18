@@ -230,7 +230,12 @@ class TestCanaryDeployRollback(unittest.TestCase):
             cmds.append(c)
             return "EXISTS"
 
-        with patch("homeshield.get_telnet_session", return_value=(DummySock(), fake_run_cmd)), \
+        def fake_connect(mgr_self, *args, **kwargs):
+            mgr_self.sock = DummySock()
+            mgr_self.run_cmd = fake_run_cmd
+            return mgr_self.sock, mgr_self.run_cmd
+
+        with patch.object(homeshield.TelnetSessionManager, "connect", fake_connect), \
              patch("homeshield.deploy_rust_canary") as mock_canary, \
              patch("homeshield.time.sleep"):
             ok = homeshield.deploy_homeshield("192.168.1.1", engine="shell")
@@ -387,7 +392,16 @@ class TestCanaryDeployRollback(unittest.TestCase):
             def close(self):
                 pass
 
-        with patch("homeshield.get_telnet_session", return_value=(DummySock(), lambda c: (shell_cmds.append(c), "EXISTS")[1])), \
+        def fake_shell_run(c):
+            shell_cmds.append(c)
+            return "EXISTS"
+
+        def fake_connect(mgr_self, *args, **kwargs):
+            mgr_self.sock = DummySock()
+            mgr_self.run_cmd = fake_shell_run
+            return mgr_self.sock, mgr_self.run_cmd
+
+        with patch.object(homeshield.TelnetSessionManager, "connect", fake_connect), \
              patch("homeshield.time.sleep"):
             ok_shell = homeshield.deploy_homeshield("192.168.1.1", engine="shell")
         self.assertTrue(ok_shell)

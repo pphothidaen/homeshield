@@ -432,9 +432,14 @@ class ZteCrypto:
 
         if not matched_key:
             sig_str = sig.rstrip(b"\x00").decode("ascii", errors="replace")
+            pt_hint = (
+                f" Unexpected payload_type={pt} (known: 0, 2, 4, 5) — firmware may use an unsupported container format."
+                if pt not in (0, 2, 4, 5)
+                else ""
+            )
             raise RuntimeError(
                 f"Could not decrypt {bin_path} with known/derived keys "
-                f"(signature={sig_str!r}, payload_type={pt}, little_endian={is_le}). "
+                f"(signature={sig_str!r}, payload_type={pt}, little_endian={is_le}).{pt_hint} "
                 "For PON_7.0+ Payload Type 5 backups, retry with --serial <SN> --mac <MAC> or --key <KEY> --iv <IV>."
             )
 

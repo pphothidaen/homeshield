@@ -2,7 +2,7 @@
 
 > **Carrier-Grade Operational Runbook, Disaster Recovery, and Fail-Safe Rollback Strategy**  
 > *Target Environments: GPON/EPON ONTs, OpenWrt Gateways, Asuswrt-Merlin Routers, and Managed L3 Switches.*  
-> 📚 **See also:** [HomeShield Documentation Appendix & Index](APPENDIX.md) • [Main README](../README.md)
+> 📚 **See also:** [HomeShield Documentation Appendix & Index](APPENDIX.md) • [Main README](../README.md) • [Development & CI/CD checks](../CONTRIBUTING.md) • [Current engineering handoff](HANDOFF.md)
 
 ---
 
@@ -22,6 +22,8 @@
 12. [Phase 2 Operations: Memory Guard, Blocklist Profiles, and 24h Observation](#12-phase-2-operations-memory-guard-blocklist-profiles-and-24h-observation)
 
 ---
+
+> **Development/CI note:** The ARMv7 router-deployment workflow is not yet validated for unattended production use. Review [CONTRIBUTING.md](../CONTRIBUTING.md) and [HANDOFF.md](HANDOFF.md) before using its self-hosted deploy job. Do not treat the QEMU step as a reliable test gate or assume `skip_canary` prevents a deployment.
 
 ## 1. Operational Overview & Safety Principles
 
@@ -249,7 +251,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 - **Manual Force-Fix:** Run `python3 homeshield.py update --ip 192.168.1.1`.
 
 ### Incident C: Out-Of-Memory (OOM) Alarm on Router
-1. Verify RAM footprint and Memory Guard telemetry: `python3 homeshield.py status` and `tail -n 20 /var/tmp/hs-mem.log` via Telnet.
+1. Verify RAM footprint and Memory Guard telemetry: `python3 homeshield.py status` and `cat /var/tmp/hs-mem.log` via Telnet (the log is capped at 288 lines).
 2. Check memory on router via Telnet: `cat /proc/meminfo | grep -E 'MemFree|MemAvailable'`.
 3. Under Phase 2, **Memory Guard** automatically pauses the sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB / ~12 MB) and resumes only once available RAM recovers to `>= MEM_GUARD_RECOVER_KB` (`20000` KB / ~20 MB) — see [Section 12.1](#121-memory-telemetry-and-memory-guard-hysteresis).
 4. If memory remains chronically tight (e.g., 218 MB ZTE F6107A), compile/deploy a `lite` or `medium` blocklist profile (`--profile lite`) or switch to shell engine: `python3 homeshield.py deploy --ip 192.168.1.1 --engine shell`.
@@ -263,11 +265,17 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 - **Read-Only Diagnosis Commands (Telnet `192.168.1.1`):**
   ```sh
   cat /proc/sys/net/ipv4/ip_forward
+  ip route
   iptables -t nat -L PREROUTING -n --line-numbers
+  iptables -L FORWARD -n -v
+  iptables -t nat -L POSTROUTING -n -v
   iptables -t nat -L nat_for_if -n -v
   cat /var/tmp/homeshield-heal-fail.count
   ```
-- **Autonomous Recovery (Auto-Heal, v1.3.3+):** Both `homeshield-daemon` and `watchdog.sh` check for Deceive/Captive mode every 60 seconds while WAN (`ppp0` + `8.8.8.8` reachability) is confirmed up. Since v1.3.3, `ip_forward=0` is treated as a Deceive signal and restored to `1`, rule-spec deletion falls back to multiline-aware `--line-numbers` deletion in descending order (joining wrapped `DEVWL match:LANDEV` / ` to:192.168.1.1` lines), `INPUT` ICMP `DROP` cleanup runs as a fallback, `ip_forward` is recorded in `/var/tmp/hs-forensics/`, and Rust post-heal verification fails if `ip_forward` remains `0`.
+  From a LAN client whose default gateway is `192.168.1.1`, separately test gateway reachability, DNS through `192.168.1.1`, and Internet access; record NAT/FORWARD counters immediately before and after the client probe. A successful router-originated WAN ping does not prove client forwarding.
+- **Autonomous Recovery (Auto-Heal, v1.3.3+):** Both `homeshield-daemon` and `watchdog.sh` check `ip_forward` every 60 seconds independently of WAN reachability. If the readable sysctl is exactly `0`, they restore it to `1` and verify the read-back; `DRY_RUN=1` logs the planned repair without writing. Deceive/Captive config, DNAT, and LAN ICMP `DROP` recovery remains gated on WAN (`ppp0` + `8.8.8.8` reachability) and the existing two-hit confirmation. Post-heal verification checks those primary signals again, so firmware re-assertion is counted as a failed repair. A `127.0.0.1:53` S4 probe error is logged separately and does not invalidate a successful primary repair or count toward reboot escalation. Forensic snapshots retain up to three copies and include filtered recent system logs when `logread` is available, DNS UDP sockets, WAN route, FORWARD and POSTROUTING counters, and the ZTE `nat_for_if` counter to help distinguish router health from client forwarding.
+- **Reboot Escalation:** `AUTO_REBOOT=0` remains the default. After three unresolved primary repair cycles, HomeShield logs that manual approval is required and does not reboot. Automatic reboot remains an explicit opt-in via `AUTO_REBOOT=1`; DNS loopback probe errors alone do not count as failed repair cycles.
+- **Safe Rollout:** Back up the current daemon, shell scripts, and config; deploy with `DRY_RUN=1` first and inspect the bounded forensic snapshots/logs through the 23:00–01:00 ICT window. Only after explicit operator approval, enable active repair with `DRY_RUN=0`, keep `AUTO_REBOOT=0`, and verify connectivity from both the router and a LAN client. Preserve `/userconfig/homeshield.disable` as the emergency kill switch.
 - **Manual Live Fix via Telnet (No Reboot):** Connect via Telnet (`telnet 192.168.1.1`) and run:
   ```sh
   # 1. Ensure /var/tmp/deceive.conf has Enable 0
@@ -344,8 +352,8 @@ grep -q '^DRY_RUN=' /userconfig/adblock.conf \
     || echo 'DRY_RUN=1' >> /userconfig/adblock.conf
 
 # Observe heal decisions, memory telemetry, and RAM-only forensic snapshots (zero Flash writes)
-tail -n 50 /var/tmp/homeshield-heal.log
-tail -n 30 /var/tmp/hs-mem.log
+cat /var/tmp/homeshield-heal.log
+cat /var/tmp/hs-mem.log
 ls -la /var/tmp/hs-forensics/
 
 # Disable DRY_RUN when returning to active remediation
@@ -673,18 +681,18 @@ df -k /userconfig /var/tmp
 Run these read-only checks periodically over Telnet (`telnet 192.168.1.1`) during the 24-hour soak:
 ```sh
 # 1. Inspect heal & dry-run decision log (check for [DRY_RUN] entries and false-positive triggers)
-tail -n 50 /var/tmp/homeshield-heal.log
-grep '\[DRY_RUN\]' /var/tmp/homeshield-heal.log | tail -n 30
+cat /var/tmp/homeshield-heal.log
+grep '\[DRY_RUN\]' /var/tmp/homeshield-heal.log
 
 # 2. Inspect memory telemetry log (logged every 300s, capped at 288 lines / 24h in tmpfs)
-wc -l /var/tmp/hs-mem.log
-head -n 5 /var/tmp/hs-mem.log
-tail -n 30 /var/tmp/hs-mem.log
+awk 'END { print NR+0 }' /var/tmp/hs-mem.log
+awk 'NR <= 5' /var/tmp/hs-mem.log
+cat /var/tmp/hs-mem.log
 
 # 3. Inspect RAM-only forensic snapshots (max 3 rotated snapshots, zero Flash writes)
 ls -la /var/tmp/hs-forensics/
 # View the most recent forensic snapshot if present:
-LATEST_FORENSICS=$(ls -t /var/tmp/hs-forensics/ 2>/dev/null | head -n 1)
+LATEST_FORENSICS=$(ls -t /var/tmp/hs-forensics/ 2>/dev/null | awk 'NR == 1 { print; exit }')
 [ -n "$LATEST_FORENSICS" ] && cat "/var/tmp/hs-forensics/$LATEST_FORENSICS"
 
 # 4. Confirm active processes and verify /userconfig Flash free space has not shrunk
@@ -711,7 +719,7 @@ rm -f /userconfig/homeshield.disable
 
 # 3. Reload/confirm daemon & watchdog pick up DRY_RUN=0
 ps | grep -E 'homeshield-daemon|watchdog\.sh' | grep -v grep
-tail -n 20 /var/tmp/homeshield-heal.log
+cat /var/tmp/homeshield-heal.log
 ```
 From your management workstation, run a final end-to-end verification:
 ```bash

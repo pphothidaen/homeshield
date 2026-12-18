@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,10 +29,13 @@
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Latest Release `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> * **`F6107A_PON_7.0` Protocol V3 & Offline Simulator:** Added `re_rand=` Factory Mode V3 support, BusyBox path-prefixed prompt matching, `decode_bin()` diagnostics, and a sanitized offline HTTP simulator (`tests/test_pon7_simulator.py`).
+> * **Independent `ip_forward=0` Recovery Guard:** Restores `/proc/sys/net/ipv4/ip_forward=1` with read-back verification independently of WAN status in both `watchdog.sh` and Rust `supervisor.rs` (respecting `DRY_RUN` and Kill Switch).
+> * **Hardened ARMv7 CI/CD Pipeline:** Enforced QEMU test failure gates, opt-in `deploy_to_router` (default `false`), tag-only GitHub Releases (`v*`), and trusted-ref + `canary` environment approval for manual router deploys.
 > * **Self-Healing Stuck Deceive Mode & LAN Recovery (Verified Live on ZTE F6107A):** Auto-heals silent LAN outages where WAN (`ppp0`) is up but ZTE firmware leaves `ip_forward=0` and 3 `-m devwl` DNAT hijack rules (`443`/`80`/`53` → `192.168.1.1`) behind — restored live **without reboot** (`nat_for_if` `0 → 184` pkts, `175,004` domains blocked, Rust daemon `540 KB` RSS, `77 MB` free RAM, `/var` `21%`).
 > * **ZTE Multiline `DEVWL` `--line-numbers` Parser:** Both `scripts/watchdog.sh` and `rust/crates/daemon/src/supervisor.rs` now fall back from rejected `-D <rule-spec>` deletes to a multiline-aware `--line-numbers` parser (joining wrapped `to:192.168.1.1` continuation lines) deleting in descending index order, plus an `INPUT` ICMP fallback.
-> * **`ip_forward=1` Guard, Forensics & Reboot Guardrails:** Treats `ip_forward=0` as a Deceive signal, restores `1`, verifies post-heal state in Rust, captures `ip_forward` in `/var/tmp/hs-forensics/`, and pairs default `AUTO_REBOOT=0` (Stage 1) with opt-in `AUTO_REBOOT=1` (Stage 2: 3 consecutive heal failures, 6h cooldown).
+> * **`ip_forward=1` Guard, Forensics & Reboot Guardrails:** Treats `ip_forward=0`, captive DNAT, and LAN ICMP DROP as Deceive signals; verifies those primary signals after recovery and captures forwarding/NAT counters, DNS socket state, and filtered system logs when the firmware provides them. Loopback DNS probe errors are diagnostic only. `AUTO_REBOOT=0` remains the default; after three unresolved primary repairs, HomeShield logs that manual approval is required. `AUTO_REBOOT=1` is an explicit opt-in with a 6h cooldown.
 > * **Incident-Simulation Test Coverage & `v1.3.2` Baseline:** `120` Python + `87` Rust tests passing (including 2 Python + 2 Rust exact ZTE-output simulations respecting `DRY_RUN` and Kill Switch) — building on `v1.3.2`'s P0–P4 CDN profiles ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash streaming, Memory/tmpfs Guards, and Kill Switch.
 
 ---
@@ -357,22 +360,23 @@ python3 homeshield.py deploy --ip 192.168.1.1 --engine rust
 
 # Hardened ZTE F6107A (PON_6.0 / PON_7.0+) or custom Telnet credentials:
 # (unlock-config defaults to LAN-only RemoteAccess=0 with RFC1918 whitelist & 0600 permissions; add --allow-remote-admin only if WAN access is required)
+python3 homeshield.py unlock-config --config config.bin --inspect
 python3 homeshield.py unlock-config --config config.bin --serial <GPON_SN> --mac <MAC>
+# If Payload Type 5 uses a custom ISP key, pass explicit hex keys (or HOMESHIELD_CONFIG_KEY / HOMESHIELD_CONFIG_IV):
+python3 homeshield.py unlock-config --config config.bin --key hex:<64-hex> --iv hex:<32-hex>
 # After restoring config_unlocked.bin via Web UI (LAN ports 2-4):
 python3 homeshield.py deploy --ip 192.168.1.1 --no-factory --telnet-user root --telnet-pass admin
+# Or pass custom Factory Mode credentials (when PON_7.0 re_rand= Protocol V3 / hardened webFac is active):
+python3 homeshield.py deploy --ip 192.168.1.1 --factory-user <user> --factory-pass <pass>
 ```
 *(HomeShield automatically runs a Canary test in volatile RAM. If the binary fails verification, it seamlessly rolls back to the POSIX shell engine.)*
 
-### 2a. Automated CI/CD Deploy (GitHub Actions)
-For fully automated, auditable deployments with SLSA Level 3 provenance:
-1. **Provision a self-hosted runner** on a LAN device (RPi 4 / old laptop) with `linux` and `arm` labels
-2. **Add GitHub Secrets**: `ROUTER_IP`, `ROUTER_FACTORY_USER`, `ROUTER_FACTORY_PASS`
-3. **Trigger deploy** via Actions → ARMv7 musl CI/CD → `workflow_dispatch` → `canary` environment
+### 2a. CI/CD deployment status
+The repository includes GitHub Actions workflows for tests, ARMv7 build artifacts, blocklist publication, and a proposed router deployment path. **The router deployment workflow is not yet validated for unattended production use.** Its QEMU test currently does not reliably fail the job, its `skip_canary` input is unused, and a manual dispatch also enters the release job.
 
-The pipeline:
-- **Cloud runners**: Cross-compile ARMv7 musl → QEMU test → Cosign keyless sign → SLSA L3 provenance → GitHub Release
-- **Self-hosted runner**: Native `homeshield.py deploy --engine rust` via Factory Mode + ephemeral HTTP → RAM canary → Atomic Flash promote → Health check → Auto rollback
-- **Zero SSH keys**, zero persistent network exposure, full audit trail
+The router deployment job additionally requires a dedicated self-hosted runner inside the LAN (`self-hosted`, `linux`, `arm` labels), protected GitHub environments, and the `ROUTER_IP`, `ROUTER_FACTORY_USER`, and `ROUTER_FACTORY_PASS` secrets. The runner must not execute untrusted pull-request code. No runner provisioning or production readiness is implied by the workflow files alone.
+
+For exact local checks, workflow boundaries, and outstanding CI/CD safeguards, see [CONTRIBUTING.md](CONTRIBUTING.md) and the [engineering handoff](docs/HANDOFF.md). Use [`rust-daemon.yml`](.github/workflows/rust-daemon.yml) for build/test artifacts only; it does not deploy to a router.
 
 ### 3. Check Live Status
 ```bash
@@ -617,7 +621,7 @@ HomeShield supports embedded network devices across four major hardware categori
 ### 1. Optical Network Terminals & Modems (GPON / EPON / XGS-PON)
 | Vendor & Series | Chipset & Architecture | Runtime Environment | Compatibility | Deployment Notes |
 | :--- | :--- | :--- | :---: | :--- |
-| **ZTE ZXHN F6107A** | ARMv7 Cortex-A9 Dual-Core (ZXIC) | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Reference testbed (`PON_2.0` one-click direct; `PON_6.0` / `PON_7.0+` via `unlock-config` Web UI restore, `--factory-user`/`--factory-pass`, or Bridge Mode + secondary router) |
+| **ZTE ZXHN F6107A** | ARMv7 Cortex-A9 Dual-Core (ZXIC) | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Reference testbed (`PON_2.0` one-click direct; `PON_6.0` via `unlock-config`; `PON_7.0+` `re_rand=` Protocol V3 detection & Payload Type 4/5 scaffolding verified via offline simulator — live `PON_7.0` `config.bin` sample pending, or use `--factory-user`/`--factory-pass` / Bridge Mode) |
 | **ZTE ZXHN F680 / F670L** | ARMv7 Cortex-A9 Dual-Core | Embedded Linux / BusyBox / dnsmasq | 🟢 **Grade S (10/10)** | Factory Mode Telnet handshake supported out of the box |
 | **ZTE ZXHN F6600 / F6600P** | ARMv7 / ARMv8 (32-bit compat mode) | Wi-Fi 6 AX3000 Embedded Linux | 🟢 **Grade A (9/10)** | High-throughput gateway; native daemon & shell fallback |
 | **Huawei EchoLife HG8145V5 / EG8145V5** | HiSilicon SD5115 ARMv7-A | Huawei V5 Embedded Linux | 🟡 **Grade B+ (8/10)** | Requires Telnet unlock via ONT maintenance utility |
@@ -660,16 +664,16 @@ We welcome community contributions, additional OEM TV filters, and hardware port
 # 1. Run full Python & Rust test suites + POSIX shell syntax/lint checks
 python3 -m pytest tests/ -v
 cargo test --manifest-path rust/Cargo.toml --workspace
-sh -n scripts/adblock.sh scripts/watchdog.sh && shellcheck -s sh scripts/adblock.sh scripts/watchdog.sh
+sh -n scripts/adblock.sh && sh -n scripts/watchdog.sh && shellcheck -s sh scripts/adblock.sh scripts/watchdog.sh
 
 # 2. Strict Rust formatting & static analysis (0 clippy warnings)
 cd rust && cargo fmt --all -- --check && cargo clippy --workspace --all-targets -- -D warnings
 
-# 3. Cross-compile ARMv7 binary via Docker
+# 3. Optional ARMv7 cross-build (requires Docker, or Zig + cargo-zigbuild)
 bash rust/build-armv7.sh
 ```
 
-Please review our [Contributing Guidelines](CONTRIBUTING.md) and [Security Policy](SECURITY.md) before submitting pull requests.
+For the CI-matching test commands and ARMv7 workflow details, review our [Contributing Guidelines](CONTRIBUTING.md) and [Security Policy](SECURITY.md) before submitting pull requests.
 
 ---
 

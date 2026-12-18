@@ -3,12 +3,8 @@ name: ARMv7 musl Cross-Compile CI/CD Pipeline
 on:
   workflow_dispatch:
     inputs:
-      skip_canary:
-        description: 'Skip canary deploy (for testing pipeline only)'
-        type: boolean
-        default: false
-      skip_sign:
-        description: 'Skip cosign signing (for testing pipeline only)'
+      deploy_to_router:
+        description: 'Opt-in to deploy to router via self-hosted LAN runner (requires trusted ref and canary approval)'
         type: boolean
         default: false
   push:
@@ -88,7 +84,7 @@ jobs:
         run: |
           BINARY="target/${{ env.TARGET }}/release/${{ env.CRATE }}"
           HASH=$(sha256sum "$BINARY" | cut -d' ' -f1)
-          echo "hash=$HASH" >> $GITHUB_OUTPUT
+          echo "hash=$HASH" >> "$GITHUB_OUTPUT"
           echo "$HASH" > "$BINARY.sha256"
           cat "$BINARY.sha256"
 
@@ -97,7 +93,7 @@ jobs:
         working-directory: rust
         run: |
           BINARY="target/${{ env.TARGET }}/release/${{ env.CRATE }}"
-          echo "path=$BINARY" >> $GITHUB_OUTPUT
+          echo "path=$BINARY" >> "$GITHUB_OUTPUT"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
@@ -140,21 +136,19 @@ jobs:
           echo "[!] KNOWN LIMITATION: Signal/PTY/FD tests may be flaky in QEMU."
           echo "[!] Canary deploy on real hardware is the authoritative validation."
           
-          cargo test --target ${{ env.TARGET }} -p ${{ env.CRATE }} -- --test-threads=1 2>&1 | tee test-output.log || true
-          
-          if grep -q "test result: FAILED" test-output.log; then
-            echo "[!] Some tests failed - review output above"
-            echo "[i] QEMU limitations: signal handling, PTY, network ioctl may differ from real hardware"
-          else
-            echo "[+] All tests passed in QEMU"
+          cargo test --target ${{ env.TARGET }} -p ${{ env.CRATE }} -- --test-threads=1 2>&1 | tee test-output.log
+
+          if ! grep -q "test result: ok\." test-output.log; then
+            echo "[-] Expected test result summary ('test result: ok.') not found in test-output.log"
+            exit 1
           fi
+          echo "[+] All tests passed in QEMU"
 
   sign:
     name: Sign Artifact + SLSA Provenance
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: [build, test]
-    if: ${{ !inputs.skip_sign }}
     permissions:
       id-token: write
       attestations: write
@@ -219,7 +213,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     needs: [build, test, sign]
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     permissions:
       contents: write
     steps:
@@ -264,14 +258,15 @@ jobs:
           set -euo pipefail
           TAG="${GITHUB_REF#refs/tags/}"
           PREV_TAG=$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || echo "")
+          ARTIFACT_SHA256=$(cat "release-assets/${{ env.CRATE }}.sha256")
           
-          cat <<'EOF' > release-notes.md
+          cat <<EOF > release-notes.md
           ## HomeShield Daemon ${{ env.TARGET }} - $TAG
           
-          **Binary:** `${{ env.CRATE }}` (statically linked ARMv7 musl)
+          **Binary:** \`${{ env.CRATE }}\` (statically linked ARMv7 musl)
           **Target:** ZTE F6107A / Huawei embedded routers
-          **Build SHA:** `${GITHUB_SHA::8}`
-          **Artifact SHA256:** `$(cat release-assets/${{ env.CRATE }}.sha256)`
+          **Build SHA:** \`${GITHUB_SHA::8}\`
+          **Artifact SHA256:** \`$ARTIFACT_SHA256\`
           
           ### Verification
           - Statically linked musl binary
@@ -310,8 +305,10 @@ jobs:
     name: Canary Deploy to Router
     runs-on: [self-hosted, linux, arm]
     timeout-minutes: 10
-    needs: [build, test, sign, release]
-    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || github.event_name == 'workflow_dispatch'
+    needs: [build, test, sign]
+    if: >-
+      (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
+      (github.event_name == 'workflow_dispatch' && inputs.deploy_to_router == true && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
     environment:
       name: ${{ github.event_name == 'push' && 'production' || 'canary' }}
       url: ${{ github.event_name == 'push' && format('https://github.com/{0}/releases/tag/{1}', github.repository, github.ref_name) || format('https://github.com/{0}/actions/runs/{1}', github.repository, github.run_id) }}
@@ -332,7 +329,7 @@ jobs:
 
       - name: Install Python dependencies
         run: |
-          python3 -m pip install --quiet pycryptodome>=3.19.0 requests>=2.31.0
+          python3 -m pip install --quiet 'pycryptodome>=3.19.0' 'requests>=2.31.0'
 
       - name: Verify artifact before deploy
         id: verify
@@ -355,7 +352,7 @@ jobs:
             "$BINARY"
 
           echo "[+] Artifact verified: $ACTUAL_HASH"
-          echo "hash=$ACTUAL_HASH" >> $GITHUB_OUTPUT
+          echo "hash=$ACTUAL_HASH" >> "$GITHUB_OUTPUT"
 
       - name: Native deploy to router (RAM-first canary via Telnet/Factory Mode)
         env:
@@ -380,13 +377,7 @@ jobs:
             --engine rust
           
           echo "[+] Native deploy completed successfully"
-          echo "passed=true" >> $GITHUB_OUTPUT
-
-      - name: No-op deploy (binary unchanged - handled by native deploy delta check)
-        # Native deploy handles flash wear prevention internally
-        if: false
-        run: |
-          echo "[i] Native deploy includes delta check - no separate step needed"
+          echo "passed=true" >> "$GITHUB_OUTPUT"
 
       - name: Emit deployment telemetry
         if: always()
@@ -407,19 +398,26 @@ jobs:
     name: Notify Deployment Status
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [deploy]
+    needs: [build, test, sign, release, deploy]
     if: always()
     steps:
       - name: Determine overall status
         id: status
         run: |
+          BUILD_RESULT="${{ needs.build.result }}"
+          TEST_RESULT="${{ needs.test.result }}"
+          SIGN_RESULT="${{ needs.sign.result }}"
+          RELEASE_RESULT="${{ needs.release.result }}"
           DEPLOY_RESULT="${{ needs.deploy.result }}"
-          if [ "$DEPLOY_RESULT" = "success" ]; then
-            echo "status=success" >> $GITHUB_OUTPUT
-            echo "message=ARMv7 musl CI/CD pipeline completed successfully" >> $GITHUB_OUTPUT
+
+          if [ "$BUILD_RESULT" = "success" ] && [ "$TEST_RESULT" = "success" ] && [ "$SIGN_RESULT" = "success" ] && \
+             { [ "$RELEASE_RESULT" = "success" ] || [ "$RELEASE_RESULT" = "skipped" ]; } && \
+             { [ "$DEPLOY_RESULT" = "success" ] || [ "$DEPLOY_RESULT" = "skipped" ]; }; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "message=ARMv7 musl CI/CD pipeline completed successfully" >> "$GITHUB_OUTPUT"
           else
-            echo "status=failure" >> $GITHUB_OUTPUT
-            echo "message=ARMv7 musl CI/CD pipeline failed" >> $GITHUB_OUTPUT
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "message=ARMv7 musl CI/CD pipeline failed" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Log final status

@@ -849,6 +849,10 @@ esac
                 self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="AUTO_REBOOT=0\n")
             self.assertFalse(reboot_log.exists())
             self.assertFalse(last_rb_file.exists())
+            self.assertIn(
+                "manual approval is required",
+                (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"),
+            )
 
             # Reset counters
             (tmp_path / "homeshield-deceive.count").unlink(missing_ok=True)
@@ -1035,6 +1039,11 @@ exit 0
             mock_bin = tmp_path / "bin"
             mock_bin.mkdir()
             self._write_mock_tool(mock_bin, "iptables", 'echo "-P PREROUTING ACCEPT"')
+            self._write_mock_tool(
+                mock_bin,
+                "logread",
+                "printf '%s\\n' 'unrelated startup event' 'cspd: Deceive state reasserted'",
+            )
 
             deceive_conf = tmp_path / "deceive.conf"
             hosts_file = tmp_path / "hosts"
@@ -1048,7 +1057,15 @@ exit 0
 
             entries = sorted(p.name for p in forensics_dir.iterdir())
             self.assertEqual(entries, ["snap-1", "snap-2", "snap-3"])
-            self.assertIn("Marker  snap-5", (forensics_dir / "snap-1").read_text(encoding="utf-8"))
+            snap1 = (forensics_dir / "snap-1").read_text(encoding="utf-8")
+            self.assertIn("Marker  snap-5", snap1)
+            self.assertIn("=== DNS UDP sockets (:53) ===", snap1)
+            self.assertIn("=== recent system logs (filtered) ===", snap1)
+            self.assertIn("cspd: Deceive state reasserted", snap1)
+            self.assertNotIn("unrelated startup event", snap1)
+            self.assertIn("=== ip route ===", snap1)
+            self.assertIn("=== iptables -L FORWARD -n -v ===", snap1)
+            self.assertIn("=== iptables -t nat -L nat_for_if -n -v ===", snap1)
             self.assertIn("Marker  snap-4", (forensics_dir / "snap-2").read_text(encoding="utf-8"))
             self.assertIn("Marker  snap-3", (forensics_dir / "snap-3").read_text(encoding="utf-8"))
 
@@ -1229,6 +1246,70 @@ echo "-P PREROUTING ACCEPT"
             self.assertFalse((tmp_path / "homeshield.last_autoreboot").exists())
             self.assertFalse(reboot_log.exists())
 
+    def test_watchdog_post_heal_loopback_dns_error_does_not_count_as_heal_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+
+            reboot_log = tmp_path / "reboot.log"
+            deceive_conf = tmp_path / "deceive.conf"
+            deceive_conf.write_text("Enable  1\nIPv4Addr 10.10.10.10\n", encoding="utf-8")
+            self._write_mock_tool(mock_bin, "ip", 'echo "default via 100.98.107.1 dev ppp0"')
+            self._write_mock_tool(mock_bin, "ping", "exit 0")
+            self._write_mock_tool(mock_bin, "iptables", 'echo "-P PREROUTING ACCEPT"')
+            self._write_mock_tool(mock_bin, "killall", "exit 0")
+            self._write_mock_tool(mock_bin, "nslookup", 'echo "connection refused"; exit 1')
+            self._write_mock_tool(mock_bin, "reboot", f'echo "REBOOT" >> "{reboot_log}"\nexit 0')
+
+            for _ in range(2):
+                res = self._run_watchdog_probe(
+                    tmp_path,
+                    "run_auto_heal",
+                    conf_text="AUTO_REBOOT=1\n",
+                )
+                self.assertEqual(res.returncode, 0, res.stderr)
+
+            self.assertEqual(deceive_conf.read_text(encoding="utf-8").splitlines()[0], "Enable  0")
+            self.assertFalse((tmp_path / "homeshield-heal-fail.count").exists())
+            self.assertFalse((tmp_path / "homeshield.last_autoreboot").exists())
+            self.assertFalse(reboot_log.exists())
+            self.assertIn(
+                "primary Deceive repair succeeded, not counted as a heal failure",
+                (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"),
+            )
+
+    def test_watchdog_detects_icmp_drop_as_deceive_signal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+            self._write_mock_tool(mock_bin, "ip", 'echo "default via 100.98.107.1 dev ppp0"')
+            self._write_mock_tool(mock_bin, "ping", "exit 0")
+            self._write_mock_tool(
+                mock_bin,
+                "iptables",
+                '''
+if [ "$1" = "-S" ] && [ "$2" = "INPUT" ]; then
+    exit 1
+elif [ "$1" = "-L" ] && [ "$2" = "INPUT" ]; then
+    echo "Chain INPUT (policy ACCEPT)"
+    echo "num   pkts bytes target prot opt in  out source      destination"
+    echo "1     0    0     DROP   icmp --  br0 *   0.0.0.0/0   0.0.0.0/0 icmptype 8"
+elif [ "$1" = "-t" ] && [ "$2" = "nat" ] && [ "$3" = "-S" ]; then
+    echo "-P PREROUTING ACCEPT"
+fi
+exit 0
+''',
+            )
+
+            res = self._run_watchdog_probe(tmp_path, "run_auto_heal")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(
+                (tmp_path / "homeshield-deceive.count").read_text(encoding="utf-8").strip(),
+                "1",
+            )
+
     def test_watchdog_zte_f6107a_devwl_dnat_and_ip_forward_zero_incident_simulation(self):
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
@@ -1295,11 +1376,11 @@ exit 1
 ''',
             )
 
-            # Cycle 1: detects stuck rules + ip_forward=0 without mutating yet
+            # Cycle 1: restores ip_forward immediately but waits to clean firewall rules
             res1 = self._run_watchdog_probe(tmp_path, "run_auto_heal")
             self.assertEqual(res1.returncode, 0, res1.stderr)
             self.assertEqual((tmp_path / "homeshield-deceive.count").read_text(encoding="utf-8").strip(), "1")
-            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
             self.assertFalse(killall_log.exists())
 
             # Cycle 2: -S spec deletion fails, falls back to descending --line-numbers (3, 2, 1), restores ip_forward=1
@@ -1329,6 +1410,9 @@ exit 1
             self.assertIn("Healed stuck Deceive Mode", (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"))
             snap1 = (tmp_path / "hs-forensics" / "snap-1").read_text(encoding="utf-8")
             self.assertIn("=== ip_forward", snap1)
+            self.assertIn("=== ip route ===", snap1)
+            self.assertIn("=== iptables -L FORWARD -n -v ===", snap1)
+            self.assertIn("=== iptables -t nat -L nat_for_if -n -v ===", snap1)
 
     def test_watchdog_ip_forward_zero_alone_heals_and_respects_dry_run(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1354,17 +1438,49 @@ exit 1
             self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
             self.assertIn("[DRY_RUN] Would heal stuck Deceive Mode", (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"))
 
-            # Reset counter from DRY_RUN and verify normal mode restores ip_forward=1 on 2nd cycle
+            # Reset counter from DRY_RUN and verify normal mode restores ip_forward=1 immediately
             (tmp_path / "homeshield-deceive.count").unlink(missing_ok=True)
             res1 = self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="DRY_RUN=0\n")
             self.assertEqual(res1.returncode, 0, res1.stderr)
-            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
 
             res2 = self._run_watchdog_probe(tmp_path, "run_auto_heal", conf_text="DRY_RUN=0\n")
             self.assertEqual(res2.returncode, 0, res2.stderr)
             self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
             self.assertFalse((tmp_path / "homeshield-deceive.count").exists())
             self.assertFalse((tmp_path / "homeshield-heal-fail.count").exists())
+
+    def test_watchdog_ip_forward_repair_is_independent_of_wan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            mock_bin = tmp_path / "bin"
+            mock_bin.mkdir()
+
+            ip_forward_file = tmp_path / "ip_forward"
+            ip_forward_file.write_text("0\n", encoding="utf-8")
+            self._write_mock_tool(mock_bin, "ip", "exit 1")
+            self._write_mock_tool(mock_bin, "ping", "exit 1")
+
+            res = self._run_watchdog_probe(
+                tmp_path,
+                "run_auto_heal",
+                conf_text="DRY_RUN=0\n",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "1")
+            self.assertIn(
+                "ip_forward self-heal verified: 0 -> 1",
+                (tmp_path / "homeshield-heal.log").read_text(encoding="utf-8"),
+            )
+
+            ip_forward_file.write_text("0\n", encoding="utf-8")
+            res = self._run_watchdog_probe(
+                tmp_path,
+                "run_auto_heal",
+                conf_text="DRY_RUN=1\n",
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(ip_forward_file.read_text(encoding="utf-8").strip(), "0")
 
     def test_watchdog_mem_guard_conf_loading(self):
         with tempfile.TemporaryDirectory() as tmp:

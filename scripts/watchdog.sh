@@ -349,6 +349,27 @@ has_deceive_dnat_rules() {
     return 1
 }
 
+has_deceive_icmp_drop_rules() {
+    _in_s=$(iptables -S INPUT 2>/dev/null)
+    if [ -n "$_in_s" ] && printf '%s\n' "$_in_s" | awk -v iface="$LAN_BRIDGE_IFACE" '
+        /^-A INPUT / && index($0, "-i " iface " ") && /(^| )-p icmp( |$)/ && /(^| )--icmp-type (8|echo-request)( |$)/ && /(^| )-j DROP( |$)/ {
+            found=1; exit;
+        }
+        END { exit !found }
+    ' 2>/dev/null; then
+        return 0
+    fi
+
+    _in_l=$(iptables -L INPUT -v -n --line-numbers 2>/dev/null)
+    [ -n "$_in_l" ] || return 1
+    printf '%s\n' "$_in_l" | awk -v iface="$LAN_BRIDGE_IFACE" '
+        /^[0-9]+[ \t]+([0-9]+[KMG]?[ \t]+[0-9]+[KMG]?[ \t]+)?DROP[ \t]+icmp[ \t]/ && index($0, iface) && /(icmptype 8|echo-request|type 8)/ {
+            found=1; exit;
+        }
+        END { exit !found }
+    ' 2>/dev/null
+}
+
 delete_deceive_dnat_by_line_numbers() {
     _nat_l=$(iptables -t nat -L PREROUTING -n --line-numbers 2>/dev/null)
     [ -n "$_nat_l" ] || return 0
@@ -380,6 +401,10 @@ is_deceive_active() {
         return 0
     fi
 
+    if has_deceive_icmp_drop_rules; then
+        return 0
+    fi
+
     if is_ip_forward_disabled; then
         return 0
     fi
@@ -396,8 +421,32 @@ capture_forensics() {
 
     _tmp_snap="${FORENSICS_DIR}/.snap.tmp.$$"
     {
-        _ts=$(date '+%Y-%m-%d %H:%M:%S' 2>/dev/null || date 2>/dev/null || echo "unknown")
+        _ts=$(date -u '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S (router clock)' 2>/dev/null || echo "unknown")
         printf 'timestamp: %s\nreason: %s\n' "$_ts" "$_reason"
+        printf '=== dnsmasq process ===\n'
+        ps 2>/dev/null | grep '[d]nsmasq' || true
+        printf '=== DNS UDP sockets (:53) ===\n'
+        awk '$2 ~ /:0035$/ { print FILENAME ": " $0 }' /proc/net/udp /proc/net/udp6 2>/dev/null || true
+        printf '=== recent system logs (filtered) ===\n'
+        if type logread >/dev/null 2>&1; then
+            _system_logs=$(logread -l 80 2>/dev/null)
+            if [ -n "$_system_logs" ]; then
+                printf '%s\n' "$_system_logs" | awk '
+                    /[Cc][Ss][Pp][Dd]|[Dd]eceive|ip_forward|iptables|ppp0|[Ww][Aa][Nn]|dnsmasq|[Ff]irewall/ {
+                        n++;
+                        lines[n % 40] = substr($0, 1, 256);
+                    }
+                    END {
+                        start = n > 40 ? n - 39 : 1;
+                        for (i = start; i <= n; i++) print lines[i % 40];
+                    }
+                '
+            else
+                printf '(logread unavailable or empty)\n'
+            fi
+        else
+            printf '(logread unavailable)\n'
+        fi
         printf '=== deceive.conf (%s) ===\n' "$DECEIVE_CONF"
         if [ -f "$DECEIVE_CONF" ]; then
             cat "$DECEIVE_CONF" 2>/dev/null
@@ -408,6 +457,14 @@ capture_forensics() {
         iptables -t nat -S PREROUTING 2>/dev/null || true
         printf '=== iptables -S INPUT ===\n'
         iptables -S INPUT 2>/dev/null || true
+        printf '=== ip route ===\n'
+        ip route 2>/dev/null || true
+        printf '=== iptables -L FORWARD -n -v ===\n'
+        iptables -L FORWARD -n -v 2>/dev/null || true
+        printf '=== iptables -t nat -L POSTROUTING -n -v ===\n'
+        iptables -t nat -L POSTROUTING -n -v 2>/dev/null || true
+        printf '=== iptables -t nat -L nat_for_if -n -v ===\n'
+        iptables -t nat -L nat_for_if -n -v 2>/dev/null || true
         printf '=== ip_forward (%s) ===\n' "$PROC_IP_FORWARD_FILE"
         if [ -r "$PROC_IP_FORWARD_FILE" ]; then
             cat "$PROC_IP_FORWARD_FILE" 2>/dev/null
@@ -539,8 +596,13 @@ maybe_auto_reboot() {
         return 0
     fi
     _fail_count="${1:-0}"
-    [ "$AUTO_REBOOT" = "1" ] || return 0
     [ "$_fail_count" -ge 3 ] || return 0
+    if [ "$AUTO_REBOOT" != "1" ]; then
+        if [ "$_fail_count" -eq 3 ]; then
+            heal_log "recovery failed after 3 consecutive heal cycles; auto-reboot is disabled, manual approval is required"
+        fi
+        return 0
+    fi
     is_wan_up || return 0
 
     _now=$(date +%s 2>/dev/null)
@@ -587,10 +649,47 @@ maybe_auto_reboot() {
     fi
 }
 
+ensure_ip_forward_enabled() {
+    if [ -e "$KILL_SWITCH_FILE" ]; then
+        return 0
+    fi
+    if [ ! -r "$PROC_IP_FORWARD_FILE" ]; then
+        heal_log "[warn] unable to inspect ip_forward: $PROC_IP_FORWARD_FILE is not readable"
+        return 0
+    fi
+
+    _ip_forward=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || {
+        heal_log "[warn] unable to inspect ip_forward: read failed"
+        return 0
+    }
+    [ "$_ip_forward" = "0" ] || return 0
+
+    if [ "$DRY_RUN" = "1" ]; then
+        heal_log "[DRY_RUN] ip_forward=0; would restore ip_forward=1"
+        return 0
+    fi
+    if ! printf '1\n' > "$PROC_IP_FORWARD_FILE" 2>/dev/null; then
+        heal_log "[warn] unable to restore ip_forward=1"
+        return 0
+    fi
+
+    _ip_forward_after=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || {
+        heal_log "[warn] unable to verify ip_forward after write"
+        return 0
+    }
+    if [ "$_ip_forward_after" = "1" ]; then
+        heal_log "ip_forward self-heal verified: 0 -> 1"
+    else
+        heal_log "[warn] ip_forward verification failed after write (observed $_ip_forward_after)"
+    fi
+}
+
 run_auto_heal() {
     if [ -e "$KILL_SWITCH_FILE" ]; then
         return 0
     fi
+
+    ensure_ip_forward_enabled
 
     if ! is_wan_up; then
         _write_uint_file "$HEAL_DETECT_COUNT_FILE" 0
@@ -630,12 +729,16 @@ run_auto_heal() {
         if [ "$HEAL_SETTLE_SECONDS" -gt 0 ] 2>/dev/null; then
             sleep "$HEAL_SETTLE_SECONDS"
         fi
-        if is_deceive_active || is_dns_broken; then
+        if is_deceive_active; then
             _fail_cnt=$(_read_uint_file "$HEAL_FAIL_COUNT_FILE")
             _fail_cnt=$(_add "$_fail_cnt" 1)
             _write_uint_file "$HEAL_FAIL_COUNT_FILE" "$_fail_cnt"
+            heal_log "post-heal verification failed: Deceive/forwarding signals remain"
             maybe_auto_reboot "$_fail_cnt"
         else
+            if is_dns_broken; then
+                heal_log "[warn] post-heal S4 loopback DNS probe failed; primary Deceive repair succeeded, not counted as a heal failure"
+            fi
             _write_uint_file "$HEAL_DETECT_COUNT_FILE" 0
             _write_uint_file "$HEAL_FAIL_COUNT_FILE" 0
         fi

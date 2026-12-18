@@ -5,6 +5,8 @@
 **Trigger**: Major Decision Point / Architectural Decision
 **Date**: 2026-12-06T13:18:31.001555+00:00
 
+> **Implementation status (updated 2026-12-18):** `armv7-musl-ci-cd.yml` has been hardened to enforce QEMU test failures, default `workflow_dispatch` to `deploy_to_router: false` (build/test/sign only), restrict `release` to `refs/tags/v*`, and gate manual `deploy` to trusted refs (`main`/`v*`) with `canary` environment approval. Operational readiness still requires provisioning and verifying the self-hosted LAN runner, environment approvals, and router secrets. See [`CONTRIBUTING.md`](../CONTRIBUTING.md) and [`HANDOFF.md`](HANDOFF.md) before any dispatch or live deployment.
+
 ---
 
 ## Phase 1: Hermes (Orchestrator) Framing
@@ -332,7 +334,7 @@ HomeShield employs a **defense-in-depth deployment architecture** with three eng
 | **4. Hybrid (Tailscale on LAN device + Self-hosted runner)** | N/A | N/A | **Best balance** — Tailscale on RPi/subnet router provides LAN access; self-hosted runner on same RPi executes deploy | ✅ Recommended |
 
 ### Key Insight
-**Current HomeShield deploy architecture ALREADY SOLVES the SSH problem** — it uses ephemeral HTTP transfer via Telnet/Factory Mode, not SSH. The GitHub Actions failure is because the workflow tries SSH/SCP, but the CLI has a superior native deploy path (`python3 homeshield.py deploy --ip 192.168.1.1 --engine rust`). The fix is to **update the CI/CD workflow to use the native deploy command**, not to add SSH infrastructure.
+At the time of this review, the original CI failure was caused by using SSH/SCP from a cloud runner that could not reach the private LAN. The selected design uses HomeShield's native deploy path (`python3 homeshield.py deploy --ip 192.168.1.1 --engine rust`) over Telnet/Factory Mode and ephemeral HTTP, avoiding SSH. The current workflow has adopted that deploy method, but still depends on a reachable self-hosted LAN runner and must pass the readiness checks in the implementation-status note above.
 
 ---
 
@@ -505,7 +507,7 @@ The native deploy path (`homeshield.py deploy --engine rust`) already implements
 **Owner**: Kim Leng Lim
 
 **Rollback Plan** (≥30 chars):
-If self-hosted runner fails: (1) Deploy job queues in GitHub Actions until runner recovers; (2) Manual trigger via `workflow_dispatch` on cloud runner with Tailscale tunnel as emergency fallback; (3) Full manual deploy via `homeshield.py deploy` from any LAN machine with binary artifact. All paths preserve SLSA provenance and canary verification.
+If the self-hosted runner fails: wait for it to recover or deploy manually from an authorized LAN workstation using a verified artifact and the documented canary/rollback procedure. A cloud-runner/Tailscale fallback is not currently configured and must not be assumed available.
 
 **Mitigations**:
 - Runner hardening: no SSH, auto-security-updates, firewall egress-only, tmpfs workspace

@@ -53,6 +53,32 @@ class _AuthRejectedError(RuntimeError):
     """Deterministic credential rejection in Factory Mode (no point retrying)."""
 
 
+def _parse_re_rand_response(body: bytes):
+    """Parse ZTE Protocol V3 `re_rand=<server_rand>&<seed>&<6-byte MAC>` payload."""
+    if not isinstance(body, (bytes, bytearray)):
+        raise ValueError("re_rand response must be bytes")
+    raw = bytes(body)
+    idx = raw.find(b"re_rand=")
+    if idx == -1:
+        raise ValueError(f"Missing re_rand= prefix in response: {raw!r}")
+    rest = raw[idx + len(b"re_rand="):]
+    parts = rest.split(b"&", 2)
+    if len(parts) != 3:
+        raise ValueError(f"Malformed re_rand response (expected 3 '&'-separated fields): {raw!r}")
+    rand_bytes, seed_bytes, mac_bytes = parts
+    try:
+        server_rand = int(rand_bytes.decode("ascii").strip())
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise ValueError(f"Invalid server_rand in re_rand response: {rand_bytes!r}") from exc
+    if not (0 <= server_rand <= 59):
+        raise ValueError(f"server_rand out of range (0-59): {server_rand}")
+    if not seed_bytes.strip():
+        raise ValueError("Empty seed field in re_rand response")
+    if len(mac_bytes) < 6:
+        raise ValueError(f"Truncated MAC in re_rand response ({len(mac_bytes)} bytes, expected >= 6)")
+    return server_rand, mac_bytes[:6]
+
+
 class FactoryModeClient:
     AES_KEY_POOL_V1 = [
         0x7B, 0x56, 0xB0, 0xF7, 0xDA, 0x0E, 0x68, 0x52, 0xC8, 0x19,
@@ -134,7 +160,18 @@ class FactoryModeClient:
                     if resp.status_code != 200:
                         raise RuntimeError(f"SendSq rejected with status {resp.status_code}")
 
-                    if "newrand=" in resp.text:
+                    raw_body = (
+                        bytes(resp.content)
+                        if isinstance(getattr(resp, "content", None), (bytes, bytearray))
+                        else (resp.text or "").encode("latin-1", errors="replace")
+                    )
+
+                    if b"re_rand=" in raw_body:
+                        newrand, _server_mac = _parse_re_rand_response(raw_body)
+                        index = ((0x1000193 * rand) & 0x3F ^ newrand) % 60
+                        key_pool = cls.AES_KEY_POOL_V2
+                        proto_ver = 3
+                    elif "newrand=" in resp.text:
                         newrand = int(resp.text.split("newrand=", 1)[1].strip().split()[0])
                         index = ((0x1000193 * rand) & 0x3F ^ newrand) % 60
                         key_pool = cls.AES_KEY_POOL_V2
@@ -150,6 +187,12 @@ class FactoryModeClient:
                     if proto_ver == 2:
                         session.post(f"{base_url}/webFacEntry",
                                      data=cipher.encrypt(pad(b'SendInfo.gch?info=6|')), timeout=timeout)
+                    elif proto_ver == 3:
+                        try:
+                            session.post(f"{base_url}/webFacEntry",
+                                         data=cipher.encrypt(pad(b'SendInfo.gch?info=6|')), timeout=timeout)
+                        except Exception:
+                            pass
 
                     authenticated = False
                     used_user = ""
@@ -174,12 +217,19 @@ class FactoryModeClient:
 
                     if not authenticated:
                         if saw_response:
+                            prefix = "PON_7.0 Protocol V3 (re_rand=) " if proto_ver == 3 else ""
                             raise _AuthRejectedError(
-                                "Authentication rejected for all candidate credentials. "
+                                f"{prefix}Authentication rejected for all candidate credentials. "
                                 "If this router runs hardened firmware (e.g. F6107A PON_7.0+): "
                                 "(1) pass --factory-user / --factory-pass if known, "
                                 "(2) unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin`, or "
                                 "(3) pass --no-factory --telnet-user <user> --telnet-pass <pass> if Telnet port 23 is already open."
+                            )
+                        if proto_ver == 3:
+                            raise RuntimeError(
+                                "PON_7.0 Protocol V3 (re_rand=) detected, but /webFacEntry dropped or rejected the session. "
+                                "Unlock Telnet via Web UI backup using `python3 homeshield.py unlock-config --config config.bin` "
+                                "or pass `--no-factory --telnet-user <user> --telnet-pass <pass>` if Telnet port 23 is already open."
                             )
                         raise RuntimeError("No valid response received during Factory Mode CheckLoginAuth")
 
