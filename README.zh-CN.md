@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **`F6107A_PON_7.0` Protocol V3 与离线模拟器：** 新增 `re_rand=` Factory Mode V3 支持、BusyBox 路径前缀提示符匹配、`decode_bin()` 诊断提示以及脱敏离线 HTTP 模拟器（`tests/test_pon7_simulator.py`）。
 > * **独立 `ip_forward=0` 恢复保护：** 在 `watchdog.sh` 与 Rust `supervisor.rs` 中独立于 WAN 状态检测并恢复 `/proc/sys/net/ipv4/ip_forward=1`（带回读校验，严格遵守 `DRY_RUN` 与 Kill Switch）。
 > * **ARMv7 CI/CD 流水线加固：** 强制传递 QEMU 测试真实退出码、默认关闭 `deploy_to_router`（`false`）、仅限 `v*` 标签创建 Release，并限制手动部署仅可在受信任分支/标签通过 `canary` 审批执行。

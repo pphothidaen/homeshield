@@ -7,5 +7,14 @@
         "timeout": 15
       }
     ]
+  },
+  "docs-sync-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": ".agents/scripts/check_docs_sync.sh",
+        "timeout": 10
+      }
+    ]
   }
 }

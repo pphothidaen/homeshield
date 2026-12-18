@@ -8,7 +8,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Основні зміни — Останній реліз `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Основні зміни — Останній реліз `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **Самовідновлення завислого режиму Deceive та LAN (перевірено наживо на ZTE F6107A):** Автоматично усуває тихі збої LAN, коли WAN (`ppp0`) працює, але прошивка ZTE залишає `ip_forward=0` і 3 правила DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) — відновлено наживо **без перезавантаження** (`nat_for_if` `0 → 184` пакетів, `175,004` заблокованих доменів, Rust-демон `540 KB` RSS, `77 MB` вільної RAM, `/var` `21%`).
 > * **Багаторядковий парсер ZTE `DEVWL` `--line-numbers`:** І `scripts/watchdog.sh`, і `rust/crates/daemon/src/supervisor.rs` у разі відмови `-D <rule-spec>` переходять до багаторядкового парсера `--line-numbers` (об'єднує перенесені рядки `to:192.168.1.1`) із видаленням за спаданням індексів, плюс резервний механізм `INPUT` ICMP.
 > * **Захист `ip_forward=1`, форензика та запобіжники перезавантаження:** Розцінює `ip_forward=0` як сигнал Deceive, відновлює `1`, перевіряє стан після відновлення в Rust, зберігає `ip_forward` у `/var/tmp/hs-forensics/` і поєднує `AUTO_REBOOT=0` (Етап 1, типово) з опційним `AUTO_REBOOT=1` (Етап 2: 3 невдачі поспіль, пауза 6 год).

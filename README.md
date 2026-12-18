@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
 
-[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Latest Release `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **`F6107A_PON_7.0` Protocol V3 & Offline Simulator:** Added `re_rand=` Factory Mode V3 support, BusyBox path-prefixed prompt matching, `decode_bin()` diagnostics, and a sanitized offline HTTP simulator (`tests/test_pon7_simulator.py`).
 > * **Independent `ip_forward=0` Recovery Guard:** Restores `/proc/sys/net/ipv4/ip_forward=1` with read-back verification independently of WAN status in both `watchdog.sh` and Rust `supervisor.rs` (respecting `DRY_RUN` and Kill Switch).
 > * **Hardened ARMv7 CI/CD Pipeline:** Enforced QEMU test failure gates, opt-in `deploy_to_router` (default `false`), tag-only GitHub Releases (`v*`), and trusted-ref + `canary` environment approval for manual router deploys.

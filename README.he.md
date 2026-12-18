@@ -9,7 +9,7 @@ For official support, please use the English version or contribute translations.
 # 🛡️ HomeShield
 ### מגן סייבר אוטונומי בקצה וגשר אנטי-הונאה לרשתות ביתיות
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -31,7 +31,7 @@ For official support, please use the English version or contribute translations.
 ---
 
 > [!TIP]
-> ### ✨ דגשים — גרסה אחרונה `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ דגשים — גרסה אחרונה `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **תיקון עצמי למצב Deceive תקוע ושחזור LAN (מאומת חי על ZTE F6107A):** מתקן אוטומטית ניתוקי LAN שקטים כאשר ה-WAN (`ppp0`) תקין אך קושחת ZTE משאירה `ip_forward=0` ו-3 חוקי DNAT מסוג `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) — משוחזר חי **ללא אתחול** (`nat_for_if` `0 → 184` חבילות, `175,004` דומיינים חסומים, Rust daemon `540 KB` RSS, `77 MB` זיכרון פנוי, `/var` `21%`).
 > * **מנתח `--line-numbers` רב-שורתי ל-`DEVWL` של ZTE:** גם `scripts/watchdog.sh` וגם `rust/crates/daemon/src/supervisor.rs` עוברים בעת דחיית מחיקת `-D <rule-spec>` למנתח `--line-numbers` רב-שורתי (המחבר שורות המשך `to:192.168.1.1`) ומוחקים בסדר יורד, בתוספת גיבוי `INPUT` ICMP.
 > * **שומר `ip_forward=1`, פורנזיקה ומעקות אתחול:** מתייחס ל-`ip_forward=0` כאות Deceive, משחזר ל-`1`, מאמת מצב לאחר התיקון ב-Rust, לוכד `ip_forward` ב-`/var/tmp/hs-forensics/` ומשלב `AUTO_REBOOT=0` כברירת מחדל (שלב 1) עם `AUTO_REBOOT=1` אופציונלי (שלב 2: 3 כשלים רצופים, המתנה של 6 שעות).

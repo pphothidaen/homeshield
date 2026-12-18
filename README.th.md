@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.4.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **รองรับ `F6107A_PON_7.0` Protocol V3 & Offline Simulator:** เพิ่มการจับคู่ `re_rand=` ของ Factory Mode V3, prompt แบบมี path ของ BusyBox, ข้อความวินิจฉัย `decode_bin()` และตัวจำลอง HTTP แบบออฟไลน์ (`tests/test_pon7_simulator.py`)
 > * **Guard กู้คืน `ip_forward=0` แบบอิสระ:** ตรวจจับและกู้คืน `/proc/sys/net/ipv4/ip_forward=1` พร้อมอ่านค่าทวนซ้ำโดยไม่ผูกกับสถานะ WAN ทั้งใน `watchdog.sh` และ Rust `supervisor.rs` (เคารพ `DRY_RUN` และ Kill Switch)
 > * **ยกระดับความปลอดภัย ARMv7 CI/CD:** บังคับส่งต่อ exit code จาก QEMU test, ใช้ `deploy_to_router` แบบ opt-in (ค่าเริ่มต้น `false`), สร้าง Release เฉพาะ tag `v*` และจำกัด manual deploy เฉพาะ ref ที่เชื่อถือได้ผ่าน `canary` approval

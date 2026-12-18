@@ -8,7 +8,7 @@ Spanish translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autónomo en el Edge & Gateway Anti-Scam para Redes Domésticas
 
-[![Release](https://img.shields.io/badge/version-v1.3.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Spanish translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Novedades — Última versión `v1.3.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Novedades — Última versión `v1.4.2` ([CHANGELOG](CHANGELOG.md))
 > * **Autorrecuperación del modo Deceive atascado y caída LAN (verificado en vivo en ZTE F6107A):** Repara automáticamente cortes silenciosos de LAN donde WAN (`ppp0`) funciona pero el firmware ZTE deja `ip_forward=0` y 3 reglas DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) — restaurado en vivo **sin reiniciar** (`nat_for_if` `0 → 184` pkts, `175,004` dominios bloqueados, daemon Rust `540 KB` RSS, `77 MB` RAM libre, `/var` `21%`).
 > * **Analizador multilínea ZTE `DEVWL` `--line-numbers`:** Tanto `scripts/watchdog.sh` como `rust/crates/daemon/src/supervisor.rs` recurren, cuando falla `-D <rule-spec>`, a un parser `--line-numbers` multilínea (uniendo líneas continuadas `to:192.168.1.1`) que elimina en orden descendente, más respaldo ICMP en `INPUT`.
 > * **Guardia `ip_forward=1`, forense y límites de reinicio:** Trata `ip_forward=0` como señal Deceive, restaura `1`, verifica el estado tras reparar en Rust, registra `ip_forward` en `/var/tmp/hs-forensics/` y combina `AUTO_REBOOT=0` (Fase 1, predeterminado) con `AUTO_REBOOT=1` opcional (Fase 2: tras 3 fallos seguidos, enfriamiento de 6 h).
