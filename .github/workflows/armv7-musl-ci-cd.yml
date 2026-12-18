@@ -123,7 +123,7 @@ jobs:
         run: |
           rustup target add armv7-unknown-linux-musleabi
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabi musl-tools qemu-user binfmt-support
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabi musl-tools qemu-user-static binfmt-support
           docker run --rm --privileged multiarch/qemu-user-static --reset -p yes || true
 
       - name: Run ARMv7 tests via QEMU
