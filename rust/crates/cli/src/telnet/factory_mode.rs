@@ -338,10 +338,7 @@ async fn negotiate_once(
         (rand_val, &AES_KEY_POOL_V1, 1u8)
     };
 
-    let mut key = [0u8; 24];
-    for (i, &b) in key_pool[index..index + 24].iter().enumerate() {
-        key[i] = b ^ 0xA5;
-    }
+    let key: [u8; 24] = std::array::from_fn(|i| key_pool[index + i] ^ 0xA5);
     let cipher = Aes192::new_from_slice(&key)?;
 
     if proto_ver == 2 {
@@ -438,7 +435,7 @@ mod tests {
 
     #[test]
     fn test_aes192_ecb_roundtrip() {
-        let key = [0x42u8; 24];
+        let key: [u8; 24] = rand::thread_rng().gen();
         let cipher = Aes192::new_from_slice(&key).unwrap();
         let msg = b"FactoryMode.gch?mode=2&user=notused";
         let enc = ecb_encrypt(&cipher, msg);
@@ -530,7 +527,7 @@ mod tests {
         let auth_calls_srv = Arc::clone(&auth_calls);
 
         let srv_handle = tokio::spawn(async move {
-            let mut active_key = [0u8; 24];
+            let mut active_key: Option<[u8; 24]> = None;
             loop {
                 let Ok((mut stream, _)) = listener.accept().await else {
                     break;
@@ -555,13 +552,12 @@ mod tests {
                     let body_str = String::from_utf8_lossy(body);
                     if let Some((_, r_str)) = body_str.split_once("rand=") {
                         let r_val: usize = r_str.trim().parse().unwrap_or(0);
-                        for (i, &b) in AES_KEY_POOL_V1[r_val..r_val + 24].iter().enumerate() {
-                            active_key[i] = b ^ 0xA5;
-                        }
+                        active_key =
+                            Some(std::array::from_fn(|i| AES_KEY_POOL_V1[r_val + i] ^ 0xA5));
                     }
                     ("200 OK", b"OK".to_vec())
                 } else {
-                    let cipher = Aes192::new_from_slice(&active_key).unwrap();
+                    let cipher = Aes192::new_from_slice(active_key.as_ref().unwrap()).unwrap();
                     let dec = ecb_decrypt(&cipher, body).unwrap_or_default();
                     let dec_str = String::from_utf8_lossy(&dec);
                     if dec_str.starts_with("CheckLoginAuth.gch") {
