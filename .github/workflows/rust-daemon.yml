@@ -23,6 +23,9 @@ on:
       - 'scripts/**'
       - '.github/workflows/rust-daemon.yml'
 
+permissions:
+  contents: read
+
 jobs:
   test-and-cross-compile:
     runs-on: ubuntu-latest

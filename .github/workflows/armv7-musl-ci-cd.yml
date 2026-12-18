@@ -310,105 +310,11 @@ jobs:
           prerelease: false
           generate_release_notes: false
 
-  deploy:
-    name: Canary Deploy to Router
-    runs-on: [self-hosted, linux, arm]
-    timeout-minutes: 10
-    needs: [build, test, sign]
-    if: >-
-      github.event_name == 'workflow_dispatch' &&
-      inputs.deploy_to_router == true &&
-      (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))
-    environment:
-      name: ${{ github.event_name == 'push' && 'production' || 'canary' }}
-      url: ${{ github.event_name == 'push' && format('https://github.com/{0}/releases/tag/{1}', github.repository, github.ref_name) || format('https://github.com/{0}/actions/runs/{1}', github.repository, github.run_id) }}
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - name: Download release artifacts
-        uses: actions/download-artifact@v4
-        with:
-          name: homeshield-daemon-armv7-signed
-          path: deploy
-
-      - name: Install cosign
-        uses: sigstore/cosign-installer@v3
-        with:
-          cosign-release: 'v2.2.3'
-
-      - name: Install Python dependencies
-        run: |
-          python3 -m pip install --quiet 'pycryptodome>=3.19.0' 'requests>=2.31.0'
-
-      - name: Verify artifact before deploy
-        id: verify
-        run: |
-          set -euo pipefail
-          BINARY="deploy/${{ env.CRATE }}"
-          EXPECTED_HASH=$(cat "$BINARY.sha256")
-          ACTUAL_HASH=$(sha256sum "$BINARY" | cut -d' ' -f1)
-
-          if [ "$EXPECTED_HASH" != "$ACTUAL_HASH" ]; then
-            echo "[-] Artifact hash mismatch - ABORTING DEPLOY"
-            exit 1
-          fi
-
-          cosign verify-blob \
-            --certificate "$BINARY.pem" \
-            --signature "$BINARY.sig" \
-            --certificate-identity-regexp "https://github.com/${{ github.repository }}/.github/workflows/.*" \
-            --certificate-oidc-issuer-regexp "https://token.actions.githubusercontent.com" \
-            "$BINARY"
-
-          echo "[+] Artifact verified: $ACTUAL_HASH"
-          echo "hash=$ACTUAL_HASH" >> "$GITHUB_OUTPUT"
-
-      - name: Native deploy to router (RAM-first canary via Telnet/Factory Mode)
-        env:
-          ROUTER_IP: ${{ secrets.ROUTER_IP }}
-          HOMESHIELD_FACTORY_USER: ${{ secrets.ROUTER_FACTORY_USER }}
-          HOMESHIELD_FACTORY_PASS: ${{ secrets.ROUTER_FACTORY_PASS }}
-        run: |
-          set -euo pipefail
-          BINARY="deploy/${{ env.CRATE }}"
-          EXPECTED_PATH="rust/target/armv7-unknown-linux-musleabi/release/${{ env.CRATE }}"
-          
-          echo "[*] Running native deploy to router ${ROUTER_IP}..."
-          echo "[*] Using RAM-first canary pipeline (Telnet/Factory Mode)"
-          
-          # Copy artifact to expected path for deploy_homeshield()
-          mkdir -p "$(dirname "$EXPECTED_PATH")"
-          cp "$BINARY" "$EXPECTED_PATH"
-          
-          # Native deploy command - uses ephemeral HTTP + RAM canary + atomic Flash promote
-          python3 homeshield.py deploy \
-            --ip "$ROUTER_IP" \
-            --engine rust
-          
-          echo "[+] Native deploy completed successfully"
-          echo "passed=true" >> "$GITHUB_OUTPUT"
-
-      - name: Emit deployment telemetry
-        if: always()
-        run: |
-          set -euo pipefail
-          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-          BUILD_SHA="${GITHUB_SHA::8}"
-          ARTIFACT_HASH="${{ steps.verify.outputs.hash }}"
-          CANARY_PASSED="true"
-          
-          cat <<EOF | tee deploy-telemetry.jsonl
-          {"timestamp":"$TIMESTAMP","event":"deploy","build_sha":"$BUILD_SHA","artifact_hash":"$ARTIFACT_HASH","canary_passed":$CANARY_PASSED,"deploy_skipped":false,"tag":"${GITHUB_REF_NAME}","repo":"${{ github.repository }}","workflow":"${{ github.workflow }}","run_id":"${{ github.run_id }}"}
-          EOF
-          
-          cat deploy-telemetry.jsonl
-
   notify:
     name: Notify Deployment Status
     runs-on: ubuntu-latest
     timeout-minutes: 2
-    needs: [build, test, sign, release, deploy]
+    needs: [build, test, sign, release]
     if: always()
     steps:
       - name: Determine overall status
@@ -418,7 +324,7 @@ jobs:
           TEST_RESULT="${{ needs.test.result }}"
           SIGN_RESULT="${{ needs.sign.result }}"
           RELEASE_RESULT="${{ needs.release.result }}"
-          DEPLOY_RESULT="${{ needs.deploy.result }}"
+          DEPLOY_RESULT="skipped"
 
           if [ "$BUILD_RESULT" = "success" ] && [ "$TEST_RESULT" = "success" ] && [ "$SIGN_RESULT" = "success" ] && \
              { [ "$RELEASE_RESULT" = "success" ] || [ "$RELEASE_RESULT" = "skipped" ]; } && \
@@ -437,4 +343,4 @@ jobs:
           echo "Test: ${{ needs.test.result }}"
           echo "Sign: ${{ needs.sign.result }}"
           echo "Release: ${{ needs.release.result }}"
-          echo "Deploy: ${{ needs.deploy.result }}"
+          echo "Deploy: skipped"
