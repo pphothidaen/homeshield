@@ -1,24 +1,51 @@
 #!/usr/bin/env bash
+# Keep release-facing documentation aligned with the newest CHANGELOG release.
 set -euo pipefail
 
-if [ ! -f "CHANGELOG.md" ]; then
-  exit 0
+repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)
+cd "$repo_root"
+
+if [ ! -f CHANGELOG.md ]; then
+  echo "[docs-sync-hook] Missing CHANGELOG.md." >&2
+  exit 1
 fi
 
-LATEST_VER=$(grep -m1 -E '^## [0-9]+\.[0-9]+\.[0-9]+' CHANGELOG.md | sed -E 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
-if [ -z "$LATEST_VER" ]; then
-  exit 0
+latest_ver=$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+).*/\1/p' CHANGELOG.md | head -n 1)
+if [ -z "$latest_ver" ]; then
+  echo "[docs-sync-hook] Cannot determine the latest release from CHANGELOG.md." >&2
+  exit 1
 fi
 
-MISMATCHES=0
-for f in README*.md; do
-  [ -f "$f" ] || continue
-  if ! grep -q "version-v${LATEST_VER}-blue\.svg" "$f" || ! grep -q "\`v${LATEST_VER}\` (\[CHANGELOG\](CHANGELOG\.md))" "$f"; then
-    echo "[docs-sync-hook] Out-of-sync: $f does not match CHANGELOG.md (v${LATEST_VER})"
-    MISMATCHES=$((MISMATCHES + 1))
-  fi
+failures=0
+fail() {
+  echo "[docs-sync-hook] $*" >&2
+  failures=$((failures + 1))
+}
+
+for readme in README*.md; do
+  [ -f "$readme" ] || continue
+  grep -Fq "version-v${latest_ver}-blue.svg" "$readme" || fail "$readme: release badge is not v${latest_ver}."
+  grep -Eq "^> ### .*\`v${latest_ver}\` \(\[CHANGELOG\]\(CHANGELOG\.md\)\)" "$readme" \
+    || fail "$readme: Latest Release highlight does not link to CHANGELOG.md for v${latest_ver}."
+  highlight_count=$(sed -n '/^> ### .*`v'"$latest_ver"'`/,/^$/p' "$readme" | grep -c '^> \* ' || true)
+  [ "$highlight_count" -ge 5 ] || fail "$readme: expected at least 5 current-release highlight bullets, found $highlight_count."
 done
 
-if [ "$MISMATCHES" -gt 0 ]; then
-  echo "[docs-sync-hook] Warning: $MISMATCHES README file(s) out of sync with CHANGELOG.md v${LATEST_VER}."
+for release_feature in 'PON 7.0 Compatibility' 'Safer ARMv7 Releases and Router Deploys' 'Independent LAN Forwarding Recovery' 'Release Security and Governance' 'Localized Release Highlights'; do
+  grep -Fq "$release_feature" README.md \
+    || fail "README.md: English highlights are missing '$release_feature'."
+done
+
+# These documents present the current release to maintainers and must not lag
+# behind the localized README highlights. Historical release notes are excluded.
+grep -Fq "HomeShield v${latest_ver}" docs/APPENDIX.md \
+  || fail "docs/APPENDIX.md: current-release footer is not v${latest_ver}."
+grep -Fq "Current release: v${latest_ver}" docs/HANDOFF.md \
+  || fail "docs/HANDOFF.md: current-release summary is not v${latest_ver}."
+
+if [ "$failures" -gt 0 ]; then
+  echo "[docs-sync-hook] Release documentation is out of sync with CHANGELOG.md v${latest_ver}." >&2
+  exit 1
 fi
+
+echo "[docs-sync-hook] Release documentation matches CHANGELOG.md v${latest_ver}."

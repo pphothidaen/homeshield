@@ -32,10 +32,11 @@ For official support, please use the English version or contribute translations.
 
 > [!TIP]
 > ### ✨ דגשים — גרסה אחרונה `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **תיקון עצמי למצב Deceive תקוע ושחזור LAN (מאומת חי על ZTE F6107A):** מתקן אוטומטית ניתוקי LAN שקטים כאשר ה-WAN (`ppp0`) תקין אך קושחת ZTE משאירה `ip_forward=0` ו-3 חוקי DNAT מסוג `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) — משוחזר חי **ללא אתחול** (`nat_for_if` `0 → 184` חבילות, `175,004` דומיינים חסומים, Rust daemon `540 KB` RSS, `77 MB` זיכרון פנוי, `/var` `21%`).
-> * **מנתח `--line-numbers` רב-שורתי ל-`DEVWL` של ZTE:** גם `scripts/watchdog.sh` וגם `rust/crates/daemon/src/supervisor.rs` עוברים בעת דחיית מחיקת `-D <rule-spec>` למנתח `--line-numbers` רב-שורתי (המחבר שורות המשך `to:192.168.1.1`) ומוחקים בסדר יורד, בתוספת גיבוי `INPUT` ICMP.
-> * **שומר `ip_forward=1`, פורנזיקה ומעקות אתחול:** מתייחס ל-`ip_forward=0` כאות Deceive, משחזר ל-`1`, מאמת מצב לאחר התיקון ב-Rust, לוכד `ip_forward` ב-`/var/tmp/hs-forensics/` ומשלב `AUTO_REBOOT=0` כברירת מחדל (שלב 1) עם `AUTO_REBOOT=1` אופציונלי (שלב 2: 3 כשלים רצופים, המתנה של 6 שעות).
-> * **כיסוי בדיקות סימולציית תקלות ובסיס `v1.3.2`:** `120` בדיקות Python + `87` בדיקות Rust עברו (כולל 2 סימולציות Python + 2 Rust מדויקות לפלט ZTE תוך כיבוד `DRY_RUN` ו-Kill Switch) — בהמשך לפרופילי CDN `P0–P4` ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), הזרמת Direct-Flash, שומרי זיכרון/`tmpfs` ו-Kill Switch מ-`v1.3.2`.
+> * **תאימות PON 7.0:** נוספו Factory Mode Protocol V3 (`re_rand=`), סימולטור HTTP לא מקוון, זיהוי prompt של BusyBox ואבחון הצפנה ברור יותר. אימות בחומרת PON 7.0 אמיתית עדיין ממתין.
+> * **גרסאות ARMv7 ופריסות נתב בטוחות יותר:** CI מעביר כשלי בדיקות QEMU, יוצר GitHub Releases רק עבור תגיות `v*` ומגן על פריסת נתב אופציונלית באמצעות refs מהימנים ואישור canary.
+> * **שחזור עצמאי של העברת LAN:** מפקחי Shell ו-Rust משחזרים `ip_forward=1` כאשר הערך הוא בדיוק `0`, ללא תלות במצב WAN, עם בדיקת קריאה והגנות `DRY_RUN`/Kill Switch. שחזור Deceive תקוע אומת בזמן אמת ללא אתחול.
+> * **אבטחה וממשל של releases:** נוספו הרשאות workflow מצומצמות, הוסר fallback קשיח של `admin` לנתב, ונקבעו בדיקות DoD ודחיפת תגיות וכן Stop hook להתראות Code Scanning פתוחות.
+> * **Highlights בכל השפות:** כל 16 קובצי README מסכמים את הגרסה הנוכחית; hook סנכרון בודק badges, highlights, Appendix ו-Handoff מול `CHANGELOG.md`.
 
 ---
 

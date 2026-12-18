@@ -30,13 +30,11 @@
 
 > [!TIP]
 > ### ✨ 最新版本亮点 `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **`F6107A_PON_7.0` Protocol V3 与离线模拟器：** 新增 `re_rand=` Factory Mode V3 支持、BusyBox 路径前缀提示符匹配、`decode_bin()` 诊断提示以及脱敏离线 HTTP 模拟器（`tests/test_pon7_simulator.py`）。
-> * **独立 `ip_forward=0` 恢复保护：** 在 `watchdog.sh` 与 Rust `supervisor.rs` 中独立于 WAN 状态检测并恢复 `/proc/sys/net/ipv4/ip_forward=1`（带回读校验，严格遵守 `DRY_RUN` 与 Kill Switch）。
-> * **ARMv7 CI/CD 流水线加固：** 强制传递 QEMU 测试真实退出码、默认关闭 `deploy_to_router`（`false`）、仅限 `v*` 标签创建 Release，并限制手动部署仅可在受信任分支/标签通过 `canary` 审批执行。
-> * **ZTE F6107A 伪装模式卡死与 LAN 断网自愈（现网实测通过）：** 自动修复 WAN（`ppp0`）正常但固件遗留 `ip_forward=0` 及 3 条 `-m devwl` DNAT 劫持规则（`443`/`80`/`53` → `192.168.1.1`）导致的静默断网 —— **无需重启**即可恢复（`nat_for_if` `0 → 184` pkts，拦截 `175,004` 个域名，Rust 守护进程 `540 KB` RSS，空闲内存 `77 MB`，`/var` 占用 `21%`）。
-> * **ZTE 多行 `DEVWL` `--line-numbers` 解析器：** `scripts/watchdog.sh` 与 `rust/crates/daemon/src/supervisor.rs` 在 `-D <rule-spec>` 删除被拒时均自动回退至支持多行合并的 `--line-numbers` 解析（拼接折行的 `to:192.168.1.1`），按索引降序清理，并附带 `INPUT` ICMP 兜底。
-> * **`ip_forward=1` 守护、取证快照与重启护栏：** 将 `ip_forward=0` 视为 Deceive 信号并恢复为 `1`，Rust 端在修复后二次校验并把 `ip_forward` 写入 `/var/tmp/hs-forensics/`；默认 Stage 1 `AUTO_REBOOT=0`，可选 Stage 2 `AUTO_REBOOT=1`（连续 3 次修复失败且冷却 6 小时后触发）。
-> * **故障复现测试覆盖与 `v1.3.2` 基线：** `120` 项 Python + `87` 项 Rust 测试全部通过（含各 2 组严格复现 ZTE 输出并遵守 `DRY_RUN` 与 Kill Switch 的模拟测试）—— 在 `v1.3.2` 的 `P0–P4` 分级 CDN 配置（[`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)）、Direct-Flash 流式写入、内存/tmpfs 保护及 Kill Switch 基础上进一步加固。
+> * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。
+> * **更安全的 ARMv7 发布与路由器部署：** CI 传递 QEMU 测试失败状态，仅对 `v*` 标签创建 GitHub Release；可选路由器部署须通过可信 ref 和 canary 审批。
+> * **独立 LAN 转发恢复：** Shell 与 Rust supervisor 在 `ip_forward` 值严格为 `0` 时恢复为 `1`，不依赖 WAN 状态，并进行回读校验、遵守 `DRY_RUN`/Kill Switch。ZTE Deceive 卡死恢复已通过现场验证且无需重启。
+> * **发布安全与治理：** 限制 workflow 权限，移除硬编码的路由器 `admin` fallback，加入 DoD/tag push 检查和针对未解决 Code Scanning 警报的 Stop hook。
+> * **所有语言的发布亮点：** 16 份 README 均总结当前版本；同步 hook 对照 `CHANGELOG.md` 检查徽章、亮点、Appendix 和 Handoff。
 
 ---
 

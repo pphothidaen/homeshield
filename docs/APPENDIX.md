@@ -60,7 +60,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
-| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.3.3) | Maintainers, contributors |
+| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.4.2) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |
 | [docs/router-recovery-system-design.md](router-recovery-system-design.md) | Recovery policy, evidence requirements, and rollout acceptance criteria | Maintainers, operators |
@@ -244,10 +244,14 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.3.3)
+## ✅ Recent Engineering Improvements (v1.4.2)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
+| PON 7.0 Factory Mode | **Protocol V3 (`re_rand=`) and offline simulator** with sanitized firmware snapshot and compatibility coverage; live hardware validation remains pending | **Implemented; hardware verification pending** |
+| Release Documentation | **Multi-language release alignment**: all 16 localized README badges and “Latest Release” highlights link to the newest `CHANGELOG.md` entry; the enforced docs-sync hook prevents drift | **Implemented** |
+| CI/CD & Router Recovery | **v1.4.0 hardening**: ARMv7 pipeline propagates QEMU test failures, limits releases to version tags, and protects opt-in router deployment; watchdog and Rust supervisor independently restore exact `ip_forward=0` | **Implemented** |
+| Governance & Code Scanning | **v1.4.1–v1.4.2 release discipline**: formal DoD and clean-worktree/tag checks, least-privilege workflow permissions, removal of the hard-coded router `admin` fallback, and a Stop hook for open Code Scanning alerts | **Implemented** |
 | Watchdog & Rust Supervisor | **Stuck Deceive & `ip_forward=0` Auto-Heal**: `ip_forward=0` signal & restore, multiline `--line-numbers` descending `DNAT` removal (`DEVWL match:LANDEV`), `INPUT` ICMP fallback, `ip_forward` forensics (`v1.3.3`) | **Implemented** |
 | Tier 0 Compiler & Daemon | **Builder & Flyweight Patterns**: `with_capacity(300k+)` + `Arc<HashSet<String>>` whitelist sharing | **Implemented** |
 | Hosts I/O & FNV-1a Hashing | **Buffer Reuse Pattern + 128 KB streaming buffers** eliminating 600k+ heap allocations | **Implemented** |
@@ -256,4 +260,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-06 | HomeShield v1.3.3*
+*Updated: 2026-12-18 | HomeShield v1.4.2*

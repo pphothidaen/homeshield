@@ -30,13 +30,11 @@
 
 > [!TIP]
 > ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **รองรับ `F6107A_PON_7.0` Protocol V3 & Offline Simulator:** เพิ่มการจับคู่ `re_rand=` ของ Factory Mode V3, prompt แบบมี path ของ BusyBox, ข้อความวินิจฉัย `decode_bin()` และตัวจำลอง HTTP แบบออฟไลน์ (`tests/test_pon7_simulator.py`)
-> * **Guard กู้คืน `ip_forward=0` แบบอิสระ:** ตรวจจับและกู้คืน `/proc/sys/net/ipv4/ip_forward=1` พร้อมอ่านค่าทวนซ้ำโดยไม่ผูกกับสถานะ WAN ทั้งใน `watchdog.sh` และ Rust `supervisor.rs` (เคารพ `DRY_RUN` และ Kill Switch)
-> * **ยกระดับความปลอดภัย ARMv7 CI/CD:** บังคับส่งต่อ exit code จาก QEMU test, ใช้ `deploy_to_router` แบบ opt-in (ค่าเริ่มต้น `false`), สร้าง Release เฉพาะ tag `v*` และจำกัด manual deploy เฉพาะ ref ที่เชื่อถือได้ผ่าน `canary` approval
-> * **กู้คืนอาการเน็ต LAN ดับจาก Deceive Mode ค้างอัตโนมัติ (ทดสอบจริงบน ZTE F6107A):** แก้อาการ WAN (`ppp0`) ปกติแต่ LAN ออกเน็ตไม่ได้เพราะเฟิร์มแวร์ ZTE ทิ้ง `ip_forward=0` และกฎ DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) ค้างไว้ 3 รายการ — ฟื้นฟูได้ทันที**โดยไม่ต้องรีบูต** (`nat_for_if` `0 → 184` pkts, บล็อก `175,004` โดเมน, Rust daemon ใช้ `540 KB` RSS, RAM ว่าง `77 MB`, `/var` `21%`)
-> * **ตัวอ่าน `--line-numbers` แบบหลายบรรทัดสำหรับ ZTE `DEVWL`:** ทั้ง `scripts/watchdog.sh` และ `rust/crates/daemon/src/supervisor.rs` เปลี่ยนไปใช้ fallback `--line-numbers` ที่รวมบรรทัดต่อเนื่อง `to:192.168.1.1` เมื่อการลบแบบ `-D <rule-spec>` ถูกปฏิเสธ และลบย้อนลำดับจากมากไปน้อย พร้อมตัวสำรอง `INPUT` ICMP
-> * **การ์ดตรวจ `ip_forward=1`, Forensic Snapshot และเกณฑ์รีบูต:** นับ `ip_forward=0`, captive DNAT และ LAN ICMP DROP เป็นสัญญาณ Deceive; ตรวจสัญญาณหลักซ้ำหลัง recovery และบันทึก DNS socket, route, ตัวนับ FORWARD/NAT รวมถึงพยายามบันทึก system logs ที่กรองแล้วเมื่อเฟิร์มแวร์รองรับ ส่วน loopback DNS probe เป็นข้อมูลวินิจฉัยเท่านั้น ค่าเริ่มต้น `AUTO_REBOOT=0`; หาก recovery หลักล้มเหลว 3 รอบจะแจ้งว่าต้องอนุมัติด้วยตนเอง ส่วน `AUTO_REBOOT=1` เป็น opt-in โดยมี cooldown 6 ชม.
-> * **ชุดทดสอบจำลองเหตุการณ์จริง & พื้นฐานจาก `v1.3.2`:** ผ่านครบ `120` Python + `87` Rust (รวมการจำลอง output จริงจาก ZTE ฝั่งละ 2 เคสที่เคารพ `DRY_RUN` และ Kill Switch) — ต่อยอดจากโปรไฟล์ CDN `P0–P4` ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash streaming, Memory/tmpfs Guards และ Kill Switch ใน `v1.3.2`
+> * **รองรับ PON 7.0:** เพิ่ม Factory Mode Protocol V3 (`re_rand=`), ตัวจำลอง HTTP แบบ offline, การตรวจจับ prompt ของ BusyBox และคำวินิจฉัย crypto ที่ชัดเจนขึ้น การทดสอบบนฮาร์ดแวร์ PON 7.0 จริงยังรอดำเนินการ
+> * **Release ARMv7 และ deploy router ที่ปลอดภัยขึ้น:** CI ส่งต่อผลทดสอบ QEMU ที่ล้มเหลว สร้าง GitHub Release เฉพาะ tag `v*` และป้องกัน router deploy ที่เปิดเลือกได้ด้วย trusted ref และการอนุมัติ canary
+> * **กู้คืนการส่งต่อ LAN แบบอิสระ:** ตัว supervisor ของ Shell และ Rust กู้ `ip_forward=1` เมื่อค่าเป็น `0` ตรงตัว โดยไม่ขึ้นกับ WAN พร้อมอ่านค่าตรวจซ้ำและเคารพ `DRY_RUN`/Kill Switch การกู้ Deceive ที่ค้างบน ZTE ผ่านการตรวจสอบจริงโดยไม่ต้องรีบูต
+> * **ความปลอดภัยและ governance ของ release:** จำกัดสิทธิ์ workflow, เอา fallback `admin` แบบ hard-code ของ router ออก, เพิ่มเกณฑ์ DoD และตรวจ tag push พร้อม Stop hook สำหรับ Code Scanning alert ที่ยังเปิด
+> * **ไฮไลต์ release ครบทุกภาษา:** README ทั้ง 16 ภาษาสรุป release ปัจจุบัน และ sync hook ตรวจ badge, highlights, Appendix และ Handoff เทียบกับ `CHANGELOG.md`
 
 ---
 

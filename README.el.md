@@ -30,10 +30,11 @@ Greek translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **Αυτόματη αποκατάσταση κολλημένου Deceive Mode & LAN (Επαληθευμένο live σε ZTE F6107A):** Επιδιορθώνει σιωπηλές διακοπές LAN όπου το WAN (`ppp0`) είναι ενεργό αλλά το firmware της ZTE αφήνει `ip_forward=0` και 3 κανόνες `-m devwl` DNAT (`443`/`80`/`53` → `192.168.1.1`) — αποκατάσταση **χωρίς επανεκκίνηση** (`nat_for_if` `0 → 184` pkts, `175,004` αποκλεισμένα domains, Rust daemon `540 KB` RSS, `77 MB` ελεύθερη RAM, `/var` `21%`).
-> * **Πολυγραμμικός αναλυτής ZTE `DEVWL` `--line-numbers`:** Τόσο το `scripts/watchdog.sh` όσο και το `rust/crates/daemon/src/supervisor.rs` μεταβαίνουν από απορριφθείσες διαγραφές `-D <rule-spec>` σε πολυγραμμικό `--line-numbers` (ενώνοντας τις γραμμές συνέχειας `to:192.168.1.1`) με διαγραφή σε φθίνουσα σειρά, συν εναλλακτική `INPUT` ICMP.
-> * **Προστασία `ip_forward=1`, Forensics & όρια επανεκκίνησης:** Αντιμετωπίζει το `ip_forward=0` ως σήμα Deceive, επαναφέρει σε `1`, επαληθεύει μετά την αποκατάσταση στο Rust, καταγράφει το `ip_forward` στο `/var/tmp/hs-forensics/` και συνδυάζει `AUTO_REBOOT=0` (Στάδιο 1, προεπιλογή) με προαιρετικό `AUTO_REBOOT=1` (Στάδιο 2: 3 διαδοχικές αποτυχίες, 6 ώρες cooldown).
-> * **Κάλυψη δοκιμών προσομοίωσης συμβάντων & βάση `v1.3.2`:** Επιτυχία σε `120` Python + `87` Rust δοκιμές (συμπεριλαμβανομένων 2 Python + 2 Rust ακριβών προσομοιώσεων εξόδου ZTE με σεβασμό σε `DRY_RUN` και Kill Switch) — στηριζόμενο στα προφίλ CDN P0–P4 ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash streaming, Memory/tmpfs Guards και Kill Switch της `v1.3.2`.
+> * **Συμβατότητα PON 7.0:** Προστέθηκαν Factory Mode Protocol V3 (`re_rand=`), offline HTTP simulator, αναγνώριση BusyBox prompts και σαφέστερες διαγνωστικές πληροφορίες κρυπτογράφησης. Η επικύρωση σε φυσικό PON 7.0 παραμένει σε εκκρεμότητα.
+> * **Ασφαλέστερες ARMv7 εκδόσεις και deploy router:** Το CI μεταφέρει τις αποτυχίες QEMU, δημιουργεί GitHub Releases μόνο για tags `v*` και προστατεύει το προαιρετικό router deploy με έμπιστα refs και έγκριση canary.
+> * **Ανεξάρτητη ανάκτηση προώθησης LAN:** Οι supervisors Shell και Rust επαναφέρουν `ip_forward=1` όταν η τιμή είναι ακριβώς `0`, ανεξάρτητα από την κατάσταση WAN, με επαλήθευση ανάγνωσης και προστασίες `DRY_RUN`/Kill Switch. Η ανάκτηση κολλημένου Deceive σε ZTE επαληθεύτηκε live χωρίς επανεκκίνηση.
+> * **Ασφάλεια release και διακυβέρνηση:** Προστέθηκαν περιορισμένα δικαιώματα workflow, αφαιρέθηκε το hard-coded router `admin` fallback και καθιερώθηκαν DoD/tag-push έλεγχοι και Stop hook για ανοιχτές ειδοποιήσεις Code Scanning.
+> * **Highlights release σε όλες τις γλώσσες:** Και τα 16 README συνοψίζουν την τρέχουσα έκδοση· hook συγχρονισμού ελέγχει badges, highlights, Appendix και Handoff με βάση το `CHANGELOG.md`.
 
 ---
 

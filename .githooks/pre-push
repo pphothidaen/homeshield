@@ -19,6 +19,23 @@ while read -r local_ref local_sha remote_ref remote_sha; do
         echo "DoD Gate Failed: CHANGELOG.md does not mention version $version for tag $tag_name." >&2
         exit 1
       fi
+
+      if ! .agents/scripts/check_docs_sync.sh; then
+        echo "DoD Gate Failed: release-facing documentation is not synchronized." >&2
+        exit 1
+      fi
+
+      for readme in README*.md; do
+        [ -f "$readme" ] || continue
+        if ! grep -q "version-v${version}-" "$readme"; then
+          echo "DoD Gate Failed: $readme version badge is not updated to v$version." >&2
+          exit 1
+        fi
+        if ! grep "CHANGELOG.md" "$readme" | grep -v "badge/version" | grep -q "v${version}"; then
+          echo "DoD Gate Failed: $readme Highlights — Latest Release is not updated to v$version." >&2
+          exit 1
+        fi
+      done
       ;;
   esac
 done

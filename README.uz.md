@@ -30,10 +30,11 @@ Uzbek translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **Qotib qolgan Deceive rejimi va LAN tiklanishini o‘z-o‘zidan davolash (ZTE F6107A’da jonli tekshirilgan):** WAN (`ppp0`) ishlab turgan, biroq ZTE proshivkasi `ip_forward=0` va 3 ta `-m devwl` DNAT qoidasini (`443`/`80`/`53` → `192.168.1.1`) qoldirgan yashirin LAN uzilishlarini avtomatik tuzatadi — **qayta yuklamasdan** jonli tiklandi (`nat_for_if` `0 → 184` paket, `175,004` bloklangan domen, Rust daemon `540 KB` RSS, `77 MB` bo‘sh RAM, `/var` `21%`).
-> * **Ko‘p qatorli ZTE `DEVWL` `--line-numbers` tahlilchisi:** `scripts/watchdog.sh` ham, `rust/crates/daemon/src/supervisor.rs` ham `-D <rule-spec>` rad etilganda ko‘p qatorli `--line-numbers` parserga o‘tadi (ajratilgan `to:192.168.1.1` davom qatorlarini birlashtirib, kamayish tartibida o‘chiradi) va `INPUT` ICMP zaxirasini qo‘llaydi.
-> * **`ip_forward=1` himoyasi, forensika va qayta yuklash cheklovlari:** `ip_forward=0` holatini Deceive signali deb hisoblaydi, `1` ga tiklaydi, Rust’da tiklashdan keyin qayta tekshiradi, `/var/tmp/hs-forensics/` ichiga `ip_forward` ni yozadi hamda standart `AUTO_REBOOT=0` (1-bosqich) va ixtiyoriy `AUTO_REBOOT=1` (2-bosqich: ketma-ket 3 muvaffaqiyatsizlik, 6 soat tanaffus) ni birlashtiradi.
-> * **Hodisa simulyatsiyasi test qamrovi va `v1.3.2` bazasi:** `120` ta Python + `87` ta Rust testi muvaffaqiyatli o‘tdi (`DRY_RUN` va Kill Switch’ga amal qiladigan 2 ta Python + 2 ta Rust aniq ZTE chiqish simulyatsiyasi bilan) — `v1.3.2` dagi P0–P4 CDN profillari ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash oqimi, xotira/`tmpfs` himoyalari va Kill Switch asosida.
+> * **PON 7.0 bilan moslik:** Factory Mode Protocol V3 (`re_rand=`), offline HTTP simulyatori, BusyBox promptlarini aniqlash va aniqroq kripto diagnostikasi qo‘shildi. Haqiqiy PON 7.0 qurilmasida tekshirish hali kutilmoqda.
+> * **Xavfsizroq ARMv7 relizlari va router deploy:** CI QEMU test xatolarini uzatadi, GitHub Release faqat `v*` teglari uchun yaratiladi va ixtiyoriy router deploy ishonchli ref hamda canary tasdig‘i bilan himoyalangan.
+> * **LAN yo‘naltirishini mustaqil tiklash:** Shell va Rust supervisorlari qiymat aynan `0` bo‘lganda, WAN holatidan qat’i nazar `ip_forward=1` ni tiklaydi; qayta o‘qib tekshiradi va `DRY_RUN`/Kill Switch’ni hurmat qiladi. ZTE Deceive holatini qayta yuklamasdan tiklash jonli tekshirilgan.
+> * **Reliz xavfsizligi va boshqaruvi:** Workflow ruxsatlari cheklangan, router uchun qattiq yozilgan `admin` fallback olib tashlangan, DoD/tag push tekshiruvlari hamda ochiq Code Scanning ogohlantirishlariga Stop hook qo‘shilgan.
+> * **Barcha tillarda reliz yangiliklari:** 16 ta README joriy versiyani qisqacha bayon qiladi; sync hook badge, highlights, Appendix va Handoff’ni `CHANGELOG.md` bilan tekshiradi.
 
 ---
 

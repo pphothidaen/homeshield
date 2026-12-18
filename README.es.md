@@ -30,10 +30,11 @@ Spanish translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Novedades — Última versión `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **Autorrecuperación del modo Deceive atascado y caída LAN (verificado en vivo en ZTE F6107A):** Repara automáticamente cortes silenciosos de LAN donde WAN (`ppp0`) funciona pero el firmware ZTE deja `ip_forward=0` y 3 reglas DNAT `-m devwl` (`443`/`80`/`53` → `192.168.1.1`) — restaurado en vivo **sin reiniciar** (`nat_for_if` `0 → 184` pkts, `175,004` dominios bloqueados, daemon Rust `540 KB` RSS, `77 MB` RAM libre, `/var` `21%`).
-> * **Analizador multilínea ZTE `DEVWL` `--line-numbers`:** Tanto `scripts/watchdog.sh` como `rust/crates/daemon/src/supervisor.rs` recurren, cuando falla `-D <rule-spec>`, a un parser `--line-numbers` multilínea (uniendo líneas continuadas `to:192.168.1.1`) que elimina en orden descendente, más respaldo ICMP en `INPUT`.
-> * **Guardia `ip_forward=1`, forense y límites de reinicio:** Trata `ip_forward=0` como señal Deceive, restaura `1`, verifica el estado tras reparar en Rust, registra `ip_forward` en `/var/tmp/hs-forensics/` y combina `AUTO_REBOOT=0` (Fase 1, predeterminado) con `AUTO_REBOOT=1` opcional (Fase 2: tras 3 fallos seguidos, enfriamiento de 6 h).
-> * **Cobertura con simulaciones de incidente y base `v1.3.2`:** `120` pruebas Python + `87` Rust aprobadas (incluyendo 2 simulaciones Python + 2 Rust exactas de la salida ZTE respetando `DRY_RUN` y Kill Switch) — sobre la base `v1.3.2` de perfiles CDN P0–P4 ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), streaming Direct-Flash, guardias de memoria/`tmpfs` y Kill Switch.
+> * **Compatibilidad con PON 7.0:** Añade Factory Mode Protocol V3 (`re_rand=`), simulador HTTP sin conexión, detección de prompts BusyBox y diagnósticos criptográficos más claros. La validación en hardware PON 7.0 real sigue pendiente.
+> * **Versiones ARMv7 y despliegues al router más seguros:** CI propaga fallos de pruebas QEMU, crea GitHub Releases solo para tags `v*` y protege el despliegue opcional al router con refs confiables y aprobación canary.
+> * **Recuperación independiente del reenvío LAN:** Los supervisores Shell y Rust restauran `ip_forward=1` cuando el valor es exactamente `0`, sin depender del estado WAN, con verificación de lectura y protecciones `DRY_RUN`/Kill Switch. La recuperación del Deceive atascado de ZTE se verificó en vivo sin reiniciar.
+> * **Seguridad y gobernanza de releases:** Se añadieron permisos mínimos a los workflows, se eliminó el fallback fijo `admin` del router y se establecieron controles DoD/de etiquetas y un hook Stop para alertas abiertas de Code Scanning.
+> * **Highlights de release en todos los idiomas:** Los 16 README resumen la versión actual; un hook de sincronización comprueba badges, highlights, Appendix y Handoff frente a `CHANGELOG.md`.
 
 ---
 

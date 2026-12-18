@@ -30,10 +30,11 @@ Dutch translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Hoogtepunten — Nieuwste release `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **Zelfherstellende vastgelopen Deceive-modus & LAN-herstel (live geverifieerd op ZTE F6107A):** Herstelt automatisch stille LAN-storingen waarbij WAN (`ppp0`) actief is maar ZTE-firmware `ip_forward=0` en 3 `-m devwl` DNAT-regels (`443`/`80`/`53` → `192.168.1.1`) achterlaat — live hersteld **zonder herstart** (`nat_for_if` `0 → 184` pkts, `175,004` geblokkeerde domeinen, Rust-daemon `540 KB` RSS, `77 MB` vrij RAM, `/var` `21%`).
-> * **Meerregelige ZTE `DEVWL` `--line-numbers`-parser:** Zowel `scripts/watchdog.sh` als `rust/crates/daemon/src/supervisor.rs` schakelen bij geweigerde `-D <rule-spec>`-verwijdering over op een meerregelige `--line-numbers`-parser (voegt doorlopende `to:192.168.1.1`-regels samen) die aflopend verwijdert, plus een `INPUT` ICMP-fallback.
-> * **`ip_forward=1`-bewaking, forensiek & herstartbeveiliging:** Behandelt `ip_forward=0` als Deceive-signaal, herstelt `1`, controleert na herstel in Rust, legt `ip_forward` vast in `/var/tmp/hs-forensics/` en combineert standaard `AUTO_REBOOT=0` (Fase 1) met optionele `AUTO_REBOOT=1` (Fase 2: na 3 opeenvolgende mislukkingen, 6 uur cooldown).
-> * **Testdekking met incidentsimulaties & `v1.3.2`-basis:** `120` Python- + `87` Rust-tests geslaagd (waaronder 2 Python- + 2 Rust-simulaties van exacte ZTE-uitvoer met behoud van `DRY_RUN` en Kill Switch) — voortbouwend op `v1.3.2` met P0–P4 CDN-profielen ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)), Direct-Flash-streaming, Memory/tmpfs Guards en Kill Switch.
+> * **PON 7.0-compatibiliteit:** Factory Mode Protocol V3 (`re_rand=`), een offline HTTP-simulator, BusyBox-promptdetectie en duidelijkere cryptodiagnostiek. Validatie op echte PON 7.0-hardware staat nog open.
+> * **Veiligere ARMv7-releases en routerdeploys:** CI geeft QEMU-testfouten door, maakt GitHub Releases alleen voor `v*`-tags en beschermt optionele routerdeploys met vertrouwde refs en canary-goedkeuring.
+> * **Onafhankelijk herstel van LAN-forwarding:** Shell- en Rust-supervisors herstellen `ip_forward=1` wanneer de waarde precies `0` is, onafhankelijk van WAN-status, met terugleescontrole en `DRY_RUN`-/Kill-Switch-beveiliging. Herstel van vastgelopen ZTE Deceive is live zonder herstart bevestigd.
+> * **Releasebeveiliging en governance:** Minimale workflowrechten toegevoegd, vaste router-`admin`-fallback verwijderd en DoD/tagpush-controles plus een Stop-hook voor open Code Scanning-meldingen ingesteld.
+> * **Release-highlights in alle talen:** Alle 16 README's vatten de huidige release samen; een synchronisatiehook controleert badges, highlights, Appendix en Handoff tegen `CHANGELOG.md`.
 
 ---
 

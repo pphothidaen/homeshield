@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-18 (updated 11:44 ICT)
 **Repository:** `/Users/kimlenglim/Project/HomeShield`
+**Current release: v1.4.2** — Release-facing docs are synchronized to the latest `CHANGELOG.md` entry: v1.4.0 delivered ARMv7 CI/CD hardening and the independent `ip_forward=0` recovery guard; v1.4.1 added DoD governance; v1.4.2 added code-scanning enforcement. All 16 localized README highlights and the Appendix are checked by `.agents/scripts/check_docs_sync.sh`.
 **Branch / Git State:** `main` matches `origin/main` (0 commits ahead/behind), but the worktree has uncommitted and untracked changes. It is **not clean**; review and commit explicitly before any push.
 **Latest Router Read-Only Status:** At 11:42:46 ICT, `ip_forward=1`, default route via `ppp0`, router ping to `8.8.8.8` succeeded, Deceive is disabled, no matching captive DNAT/ICMP DROP was found, Rust daemon is running (`PID 1530`), `DRY_RUN=0`, `AUTO_REBOOT=0`. No router settings or services were changed during the latest follow-up.
 **Recovery Guard Status:** The new independent `ip_forward` guard is implemented and tested locally, but **not deployed**. This Mac cannot perform the configured Docker/Zig ARMv7 build (target `std` is missing, `rustup` is unavailable, and Docker is not running). The hosted cross-build is configured in `rust-daemon.yml`, but a successful run/artifact has not been verified. A separate, protected LAN runner is required for router deployment and is not confirmed. Do not reuse the stale December 6 binary.

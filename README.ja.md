@@ -30,10 +30,11 @@ Japanese translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ ハイライト — 最新リリース `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **Deceive モード固着と LAN 通信断の自己修復（ZTE F6107A 実機検証済み）：** WAN（`ppp0`）は正常ながら ZTE ファームウェアが `ip_forward=0` と 3 件の `-m devwl` DNAT ルール（`443`/`80`/`53` → `192.168.1.1`）を残すサイレントな LAN 障害を自動修復 — **再起動なし**で復旧（`nat_for_if` `0 → 184` pkts、`175,004` ドメインブロック、Rust デーモン `540 KB` RSS、空き RAM `77 MB`、`/var` `21%`）。
-> * **ZTE 複数行 `DEVWL` `--line-numbers` パーサー：** `scripts/watchdog.sh` と `rust/crates/daemon/src/supervisor.rs` の双方で、`-D <rule-spec>` 削除が拒否された場合に折り返された継続行 `to:192.168.1.1` を結合する複数行対応 `--line-numbers` 削除（降順）へフォールバックし、`INPUT` ICMP フォールバックも追加。
-> * **`ip_forward=1` ガード・フォレンジック・再起動ガードレール：** `ip_forward=0` を Deceive シグナルとして `1` へ復元し、Rust で修復後検証を実施、`/var/tmp/hs-forensics/` に `ip_forward` を記録。Stage 1 は `AUTO_REBOOT=0`（既定）、Stage 2 は連続 3 回失敗・6 時間クールダウンでのオプトイン `AUTO_REBOOT=1` に対応。
-> * **インシデント再現テスト網羅と `v1.3.2` 基盤：** Python `120` 件 + Rust `87` 件のテスト全通過（`DRY_RUN` と Kill Switch を尊重する ZTE 出力完全再現シミュレーション各 2 件を含む）— `v1.3.2` の P0–P4 CDN プロファイル（[`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt)）、Direct-Flash ストリーミング、メモリ/`tmpfs` ガード、Kill Switch を継承。
+> * **PON 7.0 対応：** Factory Mode Protocol V3（`re_rand=`）、オフライン HTTP シミュレーター、BusyBox プロンプト検出、暗号診断の改善を追加。実機 PON 7.0 での検証は保留中です。
+> * **より安全な ARMv7 リリースとルーター展開：** CI が QEMU テスト失敗を反映し、`v*` タグのみで GitHub Release を作成。ルーター展開は既定で無効とし、信頼できる ref と canary 承認で保護します。
+> * **LAN 転送の独立復旧：** Shell と Rust の監視処理は、値が厳密に `0` の場合に WAN 状態と独立して `ip_forward=1` に戻し、読み戻し検証と `DRY_RUN`/Kill Switch 保護を行います。ZTE の Deceive 固着からの復旧は再起動なしで実機確認済みです。
+> * **リリースのセキュリティとガバナンス：** ワークフロー権限を最小化し、固定のルーター `admin` フォールバックを削除。DoD とタグ push 検査、未解決 Code Scanning アラート用 Stop hook を追加しました。
+> * **全言語のリリースハイライト：** 16 言語の README が現行リリースを要約し、同期 hook がバッジ、ハイライト、Appendix、Handoff を `CHANGELOG.md` と照合します。
 
 ---
 

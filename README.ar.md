@@ -32,10 +32,11 @@ For official localized versions, consider contributing native translations.
 
 > [!TIP]
 > ### ✨ أبرز المستجدات — أحدث إصدار `v1.4.2` ([CHANGELOG](CHANGELOG.md))
-> * **التعافي التلقائي من تعليق وضع الخداع (Deceive) وانقطاع LAN (تم التحقق ميدانيًا على ZTE F6107A):** معالجة الانقطاعات الصامتة عندما يكون WAN (`ppp0`) سليمًا بينما يترك برنامج ZTE الثابت `ip_forward=0` و3 قواعد `-m devwl` DNAT (`443`/`80`/`53` → `192.168.1.1`) — استعادة فورية **دون إعادة تشغيل** (`nat_for_if` `0 → 184` pkts، حظر `175,004` نطاقًا، Rust daemon `540 KB` RSS، ذاكرة متاحة `77 MB`، `/var` `21%`).
-> * **محلل `--line-numbers` متعدد الأسطر لقواعد ZTE `DEVWL`:** ينتقل كل من `scripts/watchdog.sh` و`rust/crates/daemon/src/supervisor.rs` عند رفض حذف `-D <rule-spec>` إلى الحذف عبر `--line-numbers` متعدد الأسطر (يدمج سطر التكملة `to:192.168.1.1`) بترتيب تنازلي، مع مسار بديل لـ `INPUT` ICMP.
-> * **حارس `ip_forward=1`، لقطات التحليل الجنائي وضوابط إعادة التشغيل:** يعامل `ip_forward=0` كإشارة Deceive ويعيده إلى `1`، ويتحقق Rust بعد الإصلاح، ويسجل `ip_forward` في `/var/tmp/hs-forensics/`، مع `AUTO_REBOOT=0` افتراضيًا (المرحلة 1) و`AUTO_REBOOT=1` اختياريًا (المرحلة 2: بعد 3 إخفاقات متتالية مع تهدئة 6 ساعات).
-> * **تغطية اختبارات محاكاة الحوادث وأساس `v1.3.2`:** نجاح `120` اختبار Python + `87` اختبار Rust (تشمل محاكاتين في Python و2 في Rust لمخرجات ZTE الفعلية مع احترام `DRY_RUN` وKill Switch) — استكمالًا لملفات CDN `P0–P4` في `v1.3.2` ([`hosts-lite.txt`](https://pphothidaen.github.io/homeshield/hosts-lite.txt) / [`hosts-balanced.txt`](https://pphothidaen.github.io/homeshield/hosts-balanced.txt) / [`hosts-medium.txt`](https://pphothidaen.github.io/homeshield/hosts-medium.txt))، والبث المباشر إلى Flash، وحراس الذاكرة/`tmpfs`، وKill Switch.
+> * **توافق PON 7.0:** إضافة Factory Mode Protocol V3 (`re_rand=`) ومحاكي HTTP غير متصل ومطابقة مطالبات BusyBox وتشخيصات تشفير أوضح. ما زال التحقق على جهاز PON 7.0 فعليًا معلقًا.
+> * **إصدارات ARMv7 ونشر الراوتر بأمان:** يمرر CI إخفاقات اختبارات QEMU، وينشئ GitHub Release لوسوم `v*` فقط، ويجعل نشر الراوتر اختياريًا خلف فحوص المرجع الموثوق وموافقة canary.
+> * **استعادة مستقلة لتمرير LAN:** يعيد مشرفا Shell وRust قيمة `ip_forward=1` عندما تكون القيمة `0` تمامًا، بصرف النظر عن حالة WAN، مع تحقق القراءة وضوابط `DRY_RUN` وKill Switch. وتم التحقق ميدانيًا من استعادة تعليق Deceive وقواعد DNAT في ZTE F6107A دون إعادة تشغيل.
+> * **أمن الإصدار والحوكمة:** أضيفت صلاحيات سير عمل محدودة، وأزيلت القيمة الاحتياطية الثابتة `admin` للراوتر، ووُضعت معايير DoD وفحوص دفع الوسوم وخطاف Stop للتنبيهات المفتوحة في Code Scanning.
+> * **أبرز المستجدات للغات المحلية:** تلخص ملفات README الستة عشر الإصدار الحالي؛ ويتحقق خطاف مزامنة الوثائق من شارات الإصدار والملخصات وملفي Appendix وHandoff مقابل `CHANGELOG.md`.
 
 ---
 
