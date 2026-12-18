@@ -102,7 +102,7 @@ pub async fn connect_router_with_options(
     let explicit_telnet = opts.telnet_user.is_some() || opts.telnet_pass.is_some();
     let allow_default_fallbacks = !explicit_telnet;
     let t_user = opts.telnet_user.as_deref().unwrap_or("root");
-    let t_pass = opts.telnet_pass.as_deref().unwrap_or("admin");
+    let t_pass = opts.telnet_pass.as_deref().unwrap_or_default();
 
     if opts.skip_factory || explicit_telnet {
         match TelnetSession::connect_with_options(ip, t_user, t_pass, allow_default_fallbacks).await

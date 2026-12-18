@@ -4,6 +4,9 @@ on:
   repository_dispatch:
     types: [router-deployed]
 
+permissions:
+  contents: read
+
 jobs:
   confirm-deploy:
     name: Confirm Router Deployment

@@ -1,0 +1,11 @@
+{
+  "code-scanning-check": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": ".agents/scripts/check_code_scanning.sh",
+        "timeout": 15
+      }
+    ]
+  }
+}
