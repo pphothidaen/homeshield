@@ -324,13 +324,16 @@ jobs:
           TEST_RESULT="${{ needs.test.result }}"
           SIGN_RESULT="${{ needs.sign.result }}"
           RELEASE_RESULT="${{ needs.release.result }}"
-          DEPLOY_RESULT="skipped"
+          if [ "$RELEASE_RESULT" = "success" ]; then
+            DEPLOY_RESULT="awaiting_pull"
+          else
+            DEPLOY_RESULT="skipped"
+          fi
 
           if [ "$BUILD_RESULT" = "success" ] && [ "$TEST_RESULT" = "success" ] && [ "$SIGN_RESULT" = "success" ] && \
-             { [ "$RELEASE_RESULT" = "success" ] || [ "$RELEASE_RESULT" = "skipped" ]; } && \
-             { [ "$DEPLOY_RESULT" = "success" ] || [ "$DEPLOY_RESULT" = "skipped" ]; }; then
+             { [ "$RELEASE_RESULT" = "success" ] || [ "$RELEASE_RESULT" = "skipped" ]; }; then
             echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "message=ARMv7 musl CI/CD pipeline completed successfully" >> "$GITHUB_OUTPUT"
+            echo "message=ARMv7 musl CI/CD pipeline completed (deploy: $DEPLOY_RESULT)" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
             echo "message=ARMv7 musl CI/CD pipeline failed" >> "$GITHUB_OUTPUT"
@@ -343,4 +346,8 @@ jobs:
           echo "Test: ${{ needs.test.result }}"
           echo "Sign: ${{ needs.sign.result }}"
           echo "Release: ${{ needs.release.result }}"
-          echo "Deploy: skipped"
+          if [ "${{ needs.release.result }}" = "success" ]; then
+            echo "Deploy: awaiting_pull (run scripts/deploy-to-router.sh to apply & trigger deploy-confirm.yml)"
+          else
+            echo "Deploy: skipped"
+          fi

@@ -1,0 +1,47 @@
+name: Router Deploy Confirmation
+
+on:
+  repository_dispatch:
+    types: [router-deployed]
+
+jobs:
+  confirm-deploy:
+    name: Confirm Router Deployment
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate dispatch payload
+        id: payload
+        run: |
+          VERSION="${{ github.event.client_payload.version }}"
+          STATUS="${{ github.event.client_payload.status }}"
+          SHA256="${{ github.event.client_payload.sha256 }}"
+          ROUTER_IP="${{ github.event.client_payload.router_ip || '192.168.1.1' }}"
+          HEALTHCHECK="${{ github.event.client_payload.healthcheck || 'unknown' }}"
+
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "status=$STATUS" >> "$GITHUB_OUTPUT"
+          echo "sha256=$SHA256" >> "$GITHUB_OUTPUT"
+          echo "router_ip=$ROUTER_IP" >> "$GITHUB_OUTPUT"
+          echo "healthcheck=$HEALTHCHECK" >> "$GITHUB_OUTPUT"
+
+          if [ -z "$VERSION" ] || [ -z "$STATUS" ]; then
+            echo "::error::Missing required client_payload fields (version, status)"
+            exit 1
+          fi
+
+      - name: Record deployment status
+        run: |
+          echo "### Router Deployment Report" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Version**: \`${{ steps.payload.outputs.version }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Target**: \`${{ steps.payload.outputs.router_ip }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Status**: \`${{ steps.payload.outputs.status }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **Healthcheck**: \`${{ steps.payload.outputs.healthcheck }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- **SHA256**: \`${{ steps.payload.outputs.sha256 }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+          if [ "${{ steps.payload.outputs.status }}" != "success" ]; then
+            echo "::error::Router deployment reported failure for ${{ steps.payload.outputs.version }}"
+            exit 1
+          fi
+
+          echo "Router deployment confirmed for ${{ steps.payload.outputs.version }}"

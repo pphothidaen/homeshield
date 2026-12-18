@@ -424,6 +424,7 @@ capture_forensics() {
         _ts=$(date -u '+%Y-%m-%d %H:%M:%S UTC' 2>/dev/null || date '+%Y-%m-%d %H:%M:%S (router clock)' 2>/dev/null || echo "unknown")
         printf 'timestamp: %s\nreason: %s\n' "$_ts" "$_reason"
         printf '=== dnsmasq process ===\n'
+        # shellcheck disable=SC2009
         ps 2>/dev/null | grep '[d]nsmasq' || true
         printf '=== DNS UDP sockets (:53) ===\n'
         awk '$2 ~ /:0035$/ { print FILENAME ": " $0 }' /proc/net/udp /proc/net/udp6 2>/dev/null || true

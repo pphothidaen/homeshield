@@ -10,6 +10,9 @@ All notable changes to **HomeShield** are documented here. Versions follow [Sema
   - Removed `skip_sign` and replaced unused `skip_canary` with opt-in `deploy_to_router` (default `false`); default `workflow_dispatch` runs `build`, `test`, and `sign` without creating a release or deploying.
   - Restricted GitHub Release creation to `refs/tags/v*` pushes and gated manual `deploy` to trusted refs (`refs/heads/main`, `refs/tags/v*`) with `canary` environment approval.
   - Updated `notify` to depend on `[build, test, sign, release, deploy]` and treat skipped `release`/`deploy` as non-failures; resolved all `actionlint` warnings/errors.
+- **Decoupled Pull-Based Router Deploy Loop (`.github/workflows/deploy-confirm.yml`, `scripts/deploy-to-router.sh`, `.github/workflows/armv7-musl-ci-cd.yml`):**
+  - Added `scripts/deploy-to-router.sh` to pull signed GitHub Releases, verify SHA256/minisign, deploy to `192.168.1.1`, run healthchecks, and signal completion via `repository_dispatch` (`router-deployed`).
+  - Added `.github/workflows/deploy-confirm.yml` to receive `router-deployed` dispatches and record deployment confirmation in GitHub Actions, while `armv7-musl-ci-cd.yml` reports `awaiting_pull` upon release.
 - **Independent `ip_forward=0` Recovery Guard (`scripts/watchdog.sh`, `rust/crates/daemon/src/supervisor.rs`):** Added a targeted exact-`0` check that restores `/proc/sys/net/ipv4/ip_forward=1` and verifies read-back independently of WAN-up state, while respecting `DRY_RUN` and the Kill Switch.
 
 ### `F6107A_PON_7.0` Protocol V3, Offline Simulator & Transport/Crypto Hardening

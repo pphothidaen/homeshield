@@ -1,0 +1,26 @@
+#!/usr/bin/env sh
+# HomeShield DoD pre-push hook
+# Enforces clean working tree and CHANGELOG entry when pushing a release tag (v*).
+
+set -eu
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+  case "$remote_ref" in
+    refs/tags/v*)
+      tag_name="${remote_ref#refs/tags/}"
+      version="${tag_name#v}"
+
+      if [ -n "$(git status --porcelain)" ]; then
+        echo "DoD Gate Failed: Working tree is not clean. Commit or stash all changes before pushing tag $tag_name." >&2
+        exit 1
+      fi
+
+      if [ -f CHANGELOG.md ] && ! grep -q "$version" CHANGELOG.md; then
+        echo "DoD Gate Failed: CHANGELOG.md does not mention version $version for tag $tag_name." >&2
+        exit 1
+      fi
+      ;;
+  esac
+done
+
+exit 0

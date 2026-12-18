@@ -23,7 +23,7 @@
 
 ---
 
-> **Development/CI note:** The ARMv7 router-deployment workflow is not yet validated for unattended production use. Review [CONTRIBUTING.md](../CONTRIBUTING.md) and [HANDOFF.md](HANDOFF.md) before using its self-hosted deploy job. Do not treat the QEMU step as a reliable test gate or assume `skip_canary` prevents a deployment.
+> **Development/CI note:** ARMv7 releases use a **decoupled pull-based deployment loop**: `.github/workflows/armv7-musl-ci-cd.yml` builds, tests, signs, and publishes the release (`awaiting_pull`), then `scripts/deploy-to-router.sh` pulls and verifies the release on `192.168.1.1` from your local workstation and signals completion back to `.github/workflows/deploy-confirm.yml` via `repository_dispatch` (`router-deployed`).
 
 ## 1. Operational Overview & Safety Principles
 

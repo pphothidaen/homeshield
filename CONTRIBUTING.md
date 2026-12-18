@@ -64,3 +64,12 @@ Until the self-hosted LAN runner and environment protections are provisioned and
 
 - Verify new feed URLs work with the router's BusyBox `curl -skfL` and match the supported parser formats (`0.0.0.0`, `||domain^`, or plain domains).
 - Test memory and `/var` tmpfs use on the target profile before adding large feeds to [`config/adblock.conf`](config/adblock.conf) or [`scripts/compile_blocklist.py`](scripts/compile_blocklist.py).
+
+## Definition of Done (DoD)
+
+A task or release **MUST NOT** be declared complete until all four criteria below are satisfied and verified:
+
+1. **CI/CD Passes Completely:** All build, test, lint, and pipeline jobs succeed without errors or skipped gates.
+2. **All Related Files Updated:** Version numbers, `CHANGELOG.md`, configurations, and relevant documentation are updated and committed.
+3. **Version Tagged:** A release version tag (`vX.Y.Z`) is created and pushed.
+4. **Production Deployed & Verified:** Production deployment succeeds and post-deploy verification confirms normal operation.
