@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.2 (2026-12-18)
+
+### Security & Workflow Standard
+- **GitHub Code Scanning Fixes (`.github/workflows/deploy-confirm.yml`, `rust/crates/cli/src/commands/router.rs`):** Added `permissions: contents: read` to `deploy-confirm.yml`, removed hard-coded `"admin"` fallback in `connect_router_with_options`, and triaged protocol-mandated/test-only `AES.MODE_ECB` alerts.
+- **Automated Code Scanning & DoD Standard (`.agents/hooks.json`, `.agents/scripts/check_code_scanning.sh`, `.gemini/rules/definition-of-done.md`):** Added `Stop` hook to verify 0 open GitHub Code Scanning alerts and updated DoD as the mandatory standard workflow for every task.
+
 ## 1.4.1 (2026-12-18)
 
 ### Governance & Release Discipline

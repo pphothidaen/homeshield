@@ -73,3 +73,10 @@ A task or release **MUST NOT** be declared complete until all four criteria belo
 2. **All Related Files Updated:** Version numbers, `CHANGELOG.md`, configurations, and relevant documentation are updated and committed.
 3. **Version Tagged:** A release version tag (`vX.Y.Z`) is created and pushed.
 4. **Production Deployed & Verified:** Production deployment succeeds and post-deploy verification confirms normal operation.
+
+## Appendix: Secrets & API Key Resolution
+
+When scripts, CI/CD checks, or operational tasks require API keys or secrets (e.g., `GITHUB_API_KEY`, `GH_TOKEN`, router credentials), resolve them in the following order of precedence:
+
+1. **Primary — Doppler:** Use `doppler run -- <command>` or `doppler secrets get <KEY> --plain` when Doppler CLI is configured.
+2. **Fallback — `.env`:** If Doppler is unavailable or unconfigured in the current environment, load from the project's local `.env` file (`set -a && . ./.env && set +a`). Never commit `.env` to version control.
