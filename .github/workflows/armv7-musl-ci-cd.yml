@@ -123,17 +123,25 @@ jobs:
         run: |
           rustup target add armv7-unknown-linux-musleabi
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabi musl-tools qemu-user-static binfmt-support
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabi musl-tools binfmt-support
+          sudo apt-get install -y -qq qemu-user-static || sudo apt-get install -y -qq qemu-user qemu-user-binfmt
           docker run --rm --privileged multiarch/qemu-user-static --reset -p yes || true
 
       - name: Run ARMv7 tests via QEMU
         working-directory: rust
         env:
           CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_LINKER: arm-linux-gnueabi-gcc
-          CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUNNER: qemu-arm-static
         run: |
           set -euo pipefail
-          echo "[*] Running tests for ${{ env.TARGET }} via QEMU user-mode..."
+          if command -v qemu-arm-static >/dev/null 2>&1; then
+            export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUNNER=qemu-arm-static
+          elif command -v qemu-arm >/dev/null 2>&1; then
+            export CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUNNER=qemu-arm
+          else
+            echo "[-] Neither qemu-arm-static nor qemu-arm found"
+            exit 1
+          fi
+          echo "[*] Running tests for ${{ env.TARGET }} via QEMU user-mode ($CARGO_TARGET_ARMV7_UNKNOWN_LINUX_MUSLEABI_RUNNER)..."
           echo "[!] KNOWN LIMITATION: Signal/PTY/FD tests may be flaky in QEMU."
           echo "[!] Canary deploy on real hardware is the authoritative validation."
           
