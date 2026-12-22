@@ -187,6 +187,27 @@ enum Commands {
         #[command(subcommand)]
         action: TvCommands,
     },
+    /// Run native Rust 24/7 LAN outage monitor with DVR ring-buffer & Axiom cloud shipper
+    Monitor {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long)]
+        ip: Option<String>,
+        /// Probe interval in seconds
+        #[arg(long, default_value_t = 30)]
+        interval: u64,
+        /// Axiom heartbeat interval in seconds (0 = incidents only)
+        #[arg(long, default_value_t = 900)]
+        heartbeat: u64,
+        /// Local JSONL log file path
+        #[arg(long, default_value = "homeshield-outage.jsonl")]
+        log: PathBuf,
+        /// Local store-and-forward queue directory for offline resilience
+        #[arg(long, default_value = ".homeshield-axiom-queue")]
+        queue_dir: PathBuf,
+        /// Run a single probe cycle and exit
+        #[arg(long)]
+        once: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -298,6 +319,25 @@ async fn main() -> Result<()> {
                 other => other,
             };
             commands::tv::run(action).await?;
+        }
+        Commands::Monitor {
+            ip,
+            interval,
+            heartbeat,
+            log,
+            queue_dir,
+            once,
+        } => {
+            let router_ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::monitor::run(commands::monitor::MonitorOptions {
+                router_ip,
+                interval_secs: interval,
+                heartbeat_secs: heartbeat,
+                log_path: log,
+                queue_dir,
+                once,
+            })
+            .await?;
         }
     }
 

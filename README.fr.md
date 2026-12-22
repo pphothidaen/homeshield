@@ -8,7 +8,7 @@ French translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autonome en Edge & Passerelle Anti-Arnaque pour Réseaux Domestiques
 
-[![Release](https://img.shields.io/badge/version-v1.4.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ French translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Points forts — Dernière version `v1.4.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Points forts — Dernière version `v1.4.5` ([CHANGELOG](CHANGELOG.md))
 > * **Stabilité RAM, Quota 60/25/5/5/5 et Enregistreur Rust (`v1.4.3`):** Profil par défaut passé à `hosts-balanced.txt` (175k domaines) avec `MEM_GUARD` 20/30 Mo (`MemFree` 3,3 → 37,8 Mo, `/var` 59 % → 16 % sur ZTE F6107A), quota par sévérité 60/25/5/5/5 + compression de sous-domaines et `IncidentRecorder` DVR Rust + moniteur LAN 72 h.
 > * **Compatibilité PON 7.0 :** Ajout du Factory Mode Protocol V3 (`re_rand=`), d'un simulateur HTTP hors ligne, de la détection des invites BusyBox et de diagnostics crypto plus clairs. La validation sur matériel PON 7.0 réel reste en attente.
 > * **Releases ARMv7 et déploiements routeur plus sûrs :** Le CI transmet les échecs des tests QEMU, crée les GitHub Releases uniquement pour les tags `v*` et protège le déploiement routeur optionnel avec des refs de confiance et une approbation canary.

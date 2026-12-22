@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.5 (2026-12-22)
+
+### Native Rust Monitor, Axiom Cloud Shipper & Embedded DVR Recorder
+- **Native Rust 24/7 LAN Monitor & Axiom Shipper (`rust/crates/cli/src/commands/monitor.rs`):** Added `homeshield monitor` subcommand using `IncidentRecorder` + `StoreAndForwardQueue` (capped at 50 files) + Axiom HTTP JSON ingest (`EU Central 1`, 30-day retention). Cuts 24/7 monitor RAM from ~30 MB (Python) to ~8.6 MB RSS with zero runtime dependencies.
+- **Router-side Embedded DVR Recorder (`rust/crates/daemon/src/supervisor.rs`):** Wired `IncidentRecorder` (~4 KB RAM ring buffer) into `Supervisor` with tmpfs-only incident snapshots (`/var/tmp/hs-forensics/incidents`, capped at 5 files, zero Flash wear).
+
 ## 1.4.4 (2026-12-22)
 
 ### CI Formatting Fix

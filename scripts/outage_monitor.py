@@ -17,10 +17,12 @@ Usage: ROUTER_USER=... ROUTER_PASS=... python3 scripts/outage_monitor.py [--log 
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import hashlib
 import http.cookiejar
 import json
 import os
+from pathlib import Path
 import random
 import re
 import socket
@@ -147,13 +149,75 @@ def router_snapshot() -> dict:
     return out
 
 
+def axiom_endpoint() -> tuple[str, str] | None:
+    token = (os.environ.get("AXIOM_TOKEN") or "").strip()
+    if not token:
+        return None
+    url = (os.environ.get("AXIOM_INGEST_URL") or "").strip()
+    if not url:
+        ds = (os.environ.get("AXIOM_DATASET") or "homeshield").strip()
+        url = f"https://eu-central-1.aws.edge.axiom.co/v1/ingest/{ds}"
+    return url, token
+
+
+def ship_to_axiom(events: list[dict]) -> bool:
+    """POST a JSON array of events to Axiom. Returns True on HTTP 2xx."""
+    cfg = axiom_endpoint()
+    if not cfg or not events:
+        return False
+    url, token = cfg
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(events).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "HomeShield-Recorder/1.4",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            return 200 <= resp.status < 300
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def enqueue_or_ship(rec: dict, queue_dir: Path) -> str:
+    """Ship event to Axiom; on failure persist to store-and-forward queue."""
+    if not axiom_endpoint():
+        return "disabled"
+    queue_dir.mkdir(parents=True, exist_ok=True)
+    # First flush any previously queued offline incidents in chronological order
+    for pending in sorted(queue_dir.glob("*.json")):
+        try:
+            payload = json.loads(pending.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            pending.unlink(missing_ok=True)
+            continue
+        if ship_to_axiom([payload]):
+            pending.unlink(missing_ok=True)
+        else:
+            break
+    if ship_to_axiom([rec]):
+        return "shipped"
+    name = f"{int(time.time() * 1000)}.json"
+    tmp = queue_dir / f".{name}.tmp"
+    tmp.write_text(json.dumps(rec), encoding="utf-8")
+    tmp.replace(queue_dir / name)
+    return "queued"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--log", default=os.path.expanduser("~/homeshield-outage.jsonl"))
+    ap.add_argument("--queue-dir", default=os.path.expanduser("~/.homeshield-axiom-queue"))
     ap.add_argument("--interval", type=int, default=30)
     ap.add_argument("--snapshot-every", type=int, default=900, help="periodic router snapshot (s); 0=off")
     ap.add_argument("--once", action="store_true")
     a = ap.parse_args()
+    queue_dir = Path(a.queue_dir)
+    ring: deque[dict] = deque(maxlen=20)
     last_ok = None
     last_snap = 0.0
     while True:
@@ -165,7 +229,12 @@ def main() -> int:
             rec["event"] = "PERIODIC"
         if "event" in rec:
             rec["router"] = router_snapshot()
+            if rec["event"] in ("OUTAGE", "RECOVERED") and ring:
+                rec["pre_context"] = list(ring)
+            rec["axiom"] = enqueue_or_ship(rec, queue_dir)
             last_snap = time.monotonic()
+        else:
+            ring.append(rec)
         with open(a.log, "a") as f:
             f.write(json.dumps(rec) + "\n")
         if a.once:

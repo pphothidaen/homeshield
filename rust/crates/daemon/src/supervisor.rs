@@ -3,6 +3,7 @@ use crate::engine::{
     MIN_VALID_NTP_EPOCH,
 };
 use crate::system::SystemOps;
+use homeshield_core::recorder::{IncidentRecorder, StoreAndForwardQueue, TelemetrySample};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -54,6 +55,7 @@ pub struct Supervisor<S: SystemOps> {
     pub deceive_consecutive_hits: u8,
     pub heal_fail_count: u8,
     pub last_stale_warn_epoch: u64,
+    pub incident_recorder: IncidentRecorder,
 }
 
 impl<S: SystemOps> Supervisor<S> {
@@ -80,6 +82,7 @@ impl<S: SystemOps> Supervisor<S> {
             deceive_consecutive_hits: 0,
             heal_fail_count: 0,
             last_stale_warn_epoch: 0,
+            incident_recorder: IncidentRecorder::new(12, 20, 3),
         }
     }
 
@@ -1118,6 +1121,33 @@ impl<S: SystemOps> Supervisor<S> {
         let _ = write_atomic(&self.mem_log_path, body.as_bytes());
     }
 
+    /// Record a lightweight DVR telemetry sample in RAM; flush to tmpfs (`forensics_dir/incidents`,
+    /// capped at 5 files, zero Flash wear) only when an incident completes.
+    pub fn record_dvr_sample(&mut self) {
+        let ip_fwd = fs::read_to_string(&self.ip_forward_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok());
+        let mem_avail_kb = fs::read_to_string(&self.meminfo_path)
+            .ok()
+            .and_then(|s| parse_meminfo_kb(&s).1);
+        let dns_ok = self.engine.sys.is_dnsmasq_alive();
+        let sample = TelemetrySample {
+            epoch_secs: self.engine.sys.now_epoch(),
+            gw_ok: true,
+            dns_ok,
+            wan_ok: ip_fwd != Some(0),
+            https_ok: ip_fwd != Some(0),
+            mem_avail_kb,
+            mem_usage_pct: None,
+            ip_forward: ip_fwd,
+            note: None,
+        };
+        if let Some(snapshot) = self.incident_recorder.record(sample) {
+            let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
+            let _ = queue.enqueue(&snapshot);
+        }
+    }
+
     /// Enforce low-memory guard with hysteresis (`mem_guard_low_kb` -> `mem_guard_recover_kb`).
     pub fn check_mem_guard(&mut self) {
         if self.kill_switch_path.exists() {
@@ -1229,6 +1259,7 @@ impl<S: SystemOps> Supervisor<S> {
                 self.log_mem_telemetry();
             }
             self.check_mem_guard();
+            self.record_dvr_sample();
         }
         self.tick_count = self.tick_count.wrapping_add(1);
 
