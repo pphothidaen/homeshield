@@ -88,8 +88,8 @@ impl Default for HomeShieldConfig {
             tls_verify: "auto".to_string(),
             auto_reboot: false,
             dry_run: false,
-            mem_guard_low_kb: 12_000,
-            mem_guard_recover_kb: 20_000,
+            mem_guard_low_kb: 20_000,
+            mem_guard_recover_kb: 30_000,
         }
     }
 }
@@ -492,8 +492,8 @@ TLS_VERIFY=1
     #[test]
     fn test_mem_guard_config_parsing() {
         let defaults = HomeShieldConfig::default();
-        assert_eq!(defaults.mem_guard_low_kb, 12_000);
-        assert_eq!(defaults.mem_guard_recover_kb, 20_000);
+        assert_eq!(defaults.mem_guard_low_kb, 20_000);
+        assert_eq!(defaults.mem_guard_recover_kb, 30_000);
 
         let cfg = HomeShieldConfig::from_conf_str(
             "MEM_GUARD_LOW_KB=8192\nMEM_GUARD_RECOVER_KB=\"24576\" # inline\n",
@@ -506,11 +506,11 @@ TLS_VERIFY=1
                 "MEM_GUARD_LOW_KB={invalid}\nMEM_GUARD_RECOVER_KB={invalid}\n"
             ));
             assert_eq!(
-                c.mem_guard_low_kb, 12_000,
+                c.mem_guard_low_kb, 20_000,
                 "expected MEM_GUARD_LOW_KB={invalid:?} to be ignored"
             );
             assert_eq!(
-                c.mem_guard_recover_kb, 20_000,
+                c.mem_guard_recover_kb, 30_000,
                 "expected MEM_GUARD_RECOVER_KB={invalid:?} to be ignored"
             );
         }

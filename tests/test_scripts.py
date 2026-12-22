@@ -130,8 +130,8 @@ class TestRouterScripts(unittest.TestCase):
         self.assertIn("ENABLE_LEGACY_SUBNET_BRIDGE=0", content)
         self.assertIn("AUTO_REBOOT=0", content)
         self.assertIn("DRY_RUN=0", content)
-        self.assertIn("MEM_GUARD_LOW_KB=12000", content)
-        self.assertIn("MEM_GUARD_RECOVER_KB=20000", content)
+        self.assertIn("MEM_GUARD_LOW_KB=20000", content)
+        self.assertIn("MEM_GUARD_RECOVER_KB=30000", content)
 
     def test_universal_awk_parser_regression(self):
         # Test awk logic extracted from adblock.sh (including tightened domain/hyphen/length validation)
@@ -1486,10 +1486,10 @@ exit 1
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
             cases = (
-                ("", "12000|20000"),
+                ("", "20000|30000"),
                 ("MEM_GUARD_LOW_KB=8000 # low\nMEM_GUARD_RECOVER_KB=16000 # recover\n", "8000|16000"),
                 ('MEM_GUARD_LOW_KB="10000"\nMEM_GUARD_RECOVER_KB=\'18000\'\n', "10000|18000"),
-                ("MEM_GUARD_LOW_KB=bad\nMEM_GUARD_RECOVER_KB=also_bad\n", "12000|20000"),
+                ("MEM_GUARD_LOW_KB=bad\nMEM_GUARD_RECOVER_KB=also_bad\n", "20000|30000"),
                 ("MEM_GUARD_LOW_KB=15000\nMEM_GUARD_RECOVER_KB=10000\n", "15000|15000"),
             )
             for conf_text, expected in cases:
@@ -1616,14 +1616,14 @@ exit 1
             self.assertFalse(killall_log.exists())
             self.assertIn("[DRY_RUN] Memory Guard triggered", heal_log_file.read_text(encoding="utf-8"))
 
-            # 3. At exactly MEM_GUARD_LOW_KB (12000), does NOT trigger
-            meminfo_file.write_text("MemAvailable: 12000 kB\n", encoding="utf-8")
+            # 3. At exactly MEM_GUARD_LOW_KB (20000), does NOT trigger
+            meminfo_file.write_text("MemAvailable: 20000 kB\n", encoding="utf-8")
             res_edge = self._run_watchdog_probe(tmp_path, "check_mem_guard")
             self.assertEqual(res_edge.returncode, 0, res_edge.stderr)
             self.assertFalse(guard_flag.exists())
 
-            # 4. Below 12000 (11999) -> triggers guard, stops sinkhole, HUPs dnsmasq
-            meminfo_file.write_text("MemAvailable: 11999 kB\n", encoding="utf-8")
+            # 4. Below 20000 (19999) -> triggers guard, stops sinkhole, HUPs dnsmasq
+            meminfo_file.write_text("MemAvailable: 19999 kB\n", encoding="utf-8")
             res_trig = self._run_watchdog_probe(tmp_path, "check_mem_guard")
             self.assertEqual(res_trig.returncode, 0, res_trig.stderr)
             self.assertTrue(guard_flag.exists())
@@ -1632,8 +1632,8 @@ exit 1
             self.assertNotIn("0.0.0.0", system_hosts.read_text(encoding="utf-8"))
             self.assertIn("Memory Guard triggered", heal_log_file.read_text(encoding="utf-8"))
 
-            # 5. Hysteresis band (12000 and 19999) -> stays guarded (no start/stop calls)
-            for avail in (12000, 15000, 19999):
+            # 5. Hysteresis band (20000 and 29999) -> stays guarded (no start/stop calls)
+            for avail in (20000, 25000, 29999):
                 meminfo_file.write_text(f"MemAvailable: {avail} kB\n", encoding="utf-8")
                 res_band = self._run_watchdog_probe(tmp_path, "check_mem_guard")
                 self.assertEqual(res_band.returncode, 0, res_band.stderr)
@@ -1687,15 +1687,15 @@ exit 1
             self.assertEqual(adblock_calls.read_text(encoding="utf-8").splitlines(), ["stop"])
             self.assertTrue((tmp_path / "hs-mem.log").exists())
 
-            # 7. DRY_RUN=1 recovery at >= 20000 logs [DRY_RUN] without removing flag or calling start
-            meminfo_file.write_text("MemAvailable: 20000 kB\n", encoding="utf-8")
+            # 7. DRY_RUN=1 recovery at >= 30000 logs [DRY_RUN] without removing flag or calling start
+            meminfo_file.write_text("MemAvailable: 30000 kB\n", encoding="utf-8")
             res_dry_rec = self._run_watchdog_probe(tmp_path, "check_mem_guard", conf_text="DRY_RUN=1\n")
             self.assertEqual(res_dry_rec.returncode, 0, res_dry_rec.stderr)
             self.assertTrue(guard_flag.exists())
             self.assertEqual(adblock_calls.read_text(encoding="utf-8").splitlines(), ["stop"])
             self.assertIn("[DRY_RUN] Memory Guard recovered", heal_log_file.read_text(encoding="utf-8"))
 
-            # 8. Live recovery at >= 20000 removes flag, calls adblock.sh start, HUPs dnsmasq
+            # 8. Live recovery at >= 30000 removes flag, calls adblock.sh start, HUPs dnsmasq
             res_rec = self._run_watchdog_probe(tmp_path, "check_mem_guard")
             self.assertEqual(res_rec.returncode, 0, res_rec.stderr)
             self.assertFalse(guard_flag.exists())

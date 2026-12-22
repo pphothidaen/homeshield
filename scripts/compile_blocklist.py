@@ -74,27 +74,31 @@ PROFILE_SETTINGS: dict[str, dict[str, int | None]] = {
     "lite": {"max_feeds": 10, "max_domains": 100_000},
 }
 
-# 5-tier severity taxonomy (lower tier = higher priority; P0-P3 always outrank P4):
-#   P0 (0): Malware / Phishing / TIF / Fake
-#   P1 (1): DoH / VPN / Proxy / Canary Bypass
-#   P2 (2): Thai / SEA Regional Ads & Gambling
-#   P3 (3): Smart TV / IoT / OEM Telemetry (incl. YouTube Ads)
-#   P4 (4): General Ads / Trackers (ranked by multi-feed consensus strictly within P4)
+# 5-tier severity taxonomy with Per-Tier Quota (Thailand/SEA Threat Model):
+#   P0 (0): Thai / SEA Regional Scam & Gambling (60% — assumes minimal ISP filtering)
+#   P1 (1): Malware / Phishing / TIF / Fake (25% — defense-in-depth gap closure)
+#   P2 (2): Smart TV / IoT / OEM Telemetry (incl. YouTube Ads) (5%)
+#   P3 (3): Anti-Bypass DoH / VPN / Proxy / Canary (5%)
+#   P4 (4): High-Consensus General Ads / Trackers (5%)
+TIER_QUOTAS: dict[int, float] = {
+    0: 0.60,
+    1: 0.25,
+    2: 0.05,
+    3: 0.05,
+    4: 0.05,
+}
 _P0_FEED_MARKERS = (
-    "fake.txt",
-    "tif.mini.txt",
-)
-_P1_FEED_MARKERS = (
-    "doh-vpn-proxy-bypass.txt",
-)
-_P2_FEED_MARKERS = (
     "fakenews-gambling",
     "gambling.medium",
     "hostsvn",
     "thai-adblock-list",
     "adblock-thai-filters",
 )
-_P3_FEED_MARKERS = (
+_P1_FEED_MARKERS = (
+    "fake.txt",
+    "tif.mini.txt",
+)
+_P2_FEED_MARKERS = (
     "native.samsung",
     "native.lgwebos",
     "native.xiaomi",
@@ -108,6 +112,9 @@ _P3_FEED_MARKERS = (
     "native.roku",
     "native.winoffice",
     "windowsspyblocker",
+)
+_P3_FEED_MARKERS = (
+    "doh-vpn-proxy-bypass.txt",
 )
 _P4_FEED_MARKERS = (
     "multi.txt",
@@ -345,12 +352,14 @@ def _feed_priority(url: str) -> int:
     if any(marker in low for marker in _HEAVY_FEED_MARKERS):
         return 6
     tier = _feed_tier(low)
-    if tier <= 2:
+    if tier <= 1:
         return tier
-    # Keep multi.txt prioritized right after P0-P2 so lite's 10-feed cap retains baseline coverage.
+    # Keep Anti-Bypass (P3) and multi.txt prioritized in lite's 10-feed cap.
+    if tier == 3:
+        return 2
     if "multi.txt" in low:
         return 3
-    if tier == 3:
+    if tier == 2:
         return 4
     return 5
 
@@ -383,12 +392,17 @@ def cap_domains_for_profile(
     domain_feed_hits: dict[str, int] | None = None,
     max_domains_override: int | None = None,
 ) -> list[str]:
-    """Enforce deterministic domain budget using P0->P3 retention and P4-only multi-feed consensus."""
+    """Enforce deterministic domain budget using Per-Tier Quotas (60/25/5/5/5) + subdomain dedup."""
     if profile not in PROFILE_SETTINGS:
         raise ValueError(f"Unsupported profile {profile!r}; expected one of {PROFILE_CHOICES}")
     max_domains = max_domains_override if max_domains_override is not None else PROFILE_SETTINGS[profile]["max_domains"]
-    if max_domains is None or len(domains) <= max_domains:
+    if max_domains is None:
         return domains
+
+    # Collapse redundant subdomains whose parent domain is already present.
+    deduped = collapse_redundant_subdomains(domains)
+    if len(deduped) <= max_domains:
+        return deduped
 
     active_canaries: Set[str] = set()
     if block_canary_doh:
@@ -400,38 +414,56 @@ def cap_domains_for_profile(
     hits_map = domain_feed_hits if domain_feed_hits is not None else {}
     for canary in active_canaries:
         prev = tier_map.get(canary)
-        tier_map[canary] = 1 if prev is None else min(prev, 1)
+        tier_map[canary] = 3 if prev is None else min(prev, 3)
 
     buckets: dict[int, list[str]] = {0: [], 1: [], 2: [], 3: [], 4: []}
-    for dom in domains:
+    for dom in deduped:
         tier = tier_map.get(dom, 4)
         buckets.get(tier, buckets[4]).append(dom)
 
-    selected: list[str] = []
-    remaining = max_domains
+    for tier in (0, 1, 2, 3, 4):
+        buckets[tier].sort(key=lambda d: (-hits_map.get(d, 1), d))
 
-    # Step 1: Strictly retain P0 -> P1 -> P2 -> P3 in severity order before admitting P4.
-    for tier in (0, 1, 2, 3):
+    selected: list[str] = []
+    leftover: dict[int, list[str]] = {0: [], 1: [], 2: [], 3: [], 4: []}
+
+    # Pass 1: Allocate each tier's guaranteed severity quota (60/25/5/5/5).
+    for tier in (0, 1, 2, 3, 4):
+        quota = int(max_domains * TIER_QUOTAS[tier])
         tier_domains = buckets[tier]
+        take = min(len(tier_domains), quota)
+        selected.extend(tier_domains[:take])
+        if take < len(tier_domains):
+            leftover[tier] = tier_domains[take:]
+
+    # Pass 2: Redistribute unused budget in priority order P0 -> P1 -> P2 -> P3 -> P4.
+    remaining = max_domains - len(selected)
+    for tier in (0, 1, 2, 3, 4):
         if remaining <= 0:
             break
-        if len(tier_domains) <= remaining:
-            selected.extend(tier_domains)
-            remaining -= len(tier_domains)
-        else:
-            tier_domains.sort(key=lambda d: (-hits_map.get(d, 1), d))
-            selected.extend(tier_domains[:remaining])
-            remaining = 0
-
-    # Step 2: Rank P4 strictly within P4 by (multi-feed consensus DESC, domain ASC).
-    if remaining > 0 and buckets[4]:
-        p4_ranked = sorted(
-            buckets[4],
-            key=lambda d: (-hits_map.get(d, 1), d),
-        )
-        selected.extend(p4_ranked[:remaining])
+        extra = leftover[tier]
+        if extra:
+            take = min(len(extra), remaining)
+            selected.extend(extra[:take])
+            remaining -= take
 
     return sorted(selected)
+
+
+def collapse_redundant_subdomains(domains: Iterable[str]) -> list[str]:
+    """Remove subdomains when an ancestor parent domain is already in the set."""
+    domain_set = set(domains)
+    kept: list[str] = []
+    for dom in sorted(domain_set):
+        parts = dom.split(".")
+        redundant = False
+        for i in range(1, len(parts) - 1):
+            if ".".join(parts[i:]) in domain_set:
+                redundant = True
+                break
+        if not redundant:
+            kept.append(dom)
+    return kept
 
 
 def _atomic_write_text(target: Path, content: str) -> None:

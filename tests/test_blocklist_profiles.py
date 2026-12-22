@@ -316,3 +316,36 @@ class TestBlocklistProfiles(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_per_tier_quota_60_25_5_5_5_and_subdomain_collapse():
+    # Collapse redundant subdomains when parent is present
+    deduped = compile_blocklist.collapse_redundant_subdomains([
+        "ads.example.com",
+        "sub.ads.example.com",
+        "example.com",
+        "other.net",
+    ])
+    assert deduped == ["example.com", "other.net"]
+
+    # With cap=100 and 70 domains in every tier, each tier gets exact 60/25/5/5/5 quota
+    domains = []
+    min_tier = {}
+    for t in range(5):
+        for i in range(70):
+            d = f"t{t}-{i:02d}.example{t}.com"
+            domains.append(d)
+            min_tier[d] = t
+
+    selected = compile_blocklist.cap_domains_for_profile(
+        domains,
+        profile="balanced",
+        whitelist=set(),
+        block_canary_doh=False,
+        block_apple_private_relay=False,
+        domain_min_tier=min_tier,
+        max_domains_override=100,
+    )
+    assert len(selected) == 100
+    counts = {t: sum(1 for d in selected if min_tier[d] == t) for t in range(5)}
+    assert counts == {0: 60, 1: 25, 2: 5, 3: 5, 4: 5}
