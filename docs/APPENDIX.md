@@ -60,7 +60,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
-| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.5.2) | Maintainers, contributors |
+| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.5.3) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |
 | [docs/zte-f6107a-third-party-research.md](zte-f6107a-third-party-research.md) | Assessment of three F6107A community repositories: provenance, claims, contradictions, and safety rules | Maintainers, operators |
@@ -255,7 +255,7 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.5.2)
+## ✅ Recent Engineering Improvements (v1.5.3)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
@@ -274,4 +274,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-22 | HomeShield v1.5.2*
+*Updated: 2026-12-22 | HomeShield v1.5.3*

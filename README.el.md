@@ -8,7 +8,7 @@ Greek translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Αυτόνομο Cyber-Shield στην ακμή & Πύλη Αντι-Scam για οικιακά δίκτυα
 
-[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Greek translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.5.3` ([CHANGELOG](CHANGELOG.md))
 > * **Πακέτο Απόδοσης Αυτόνομου Router (`v1.5.x` — επαληθευμένο σε ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, μηδενική διαρροή IPv6 AAAA) + `hosts-balanced.txt` (175k domains) + αυτόματη αποδέσμευση heap `dnsmasq` (48 MB) + ρύθμιση Kernel VM: μείωση `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** και αύξηση `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
 > * **Ποσόστωση Απειλών 60/25/5/5/5 & Layer 2 Security DNS:** Προτεραιότητα κινδύνου (P0 Απάτες/Τζόγος 60%, P1 Malware/Phishing 25%, P2 Τηλεμετρία TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 Διαφημίσεις 5%) + συμπίεση υποτομέων + προαιρετικό Layer 2 DNS (`1.1.1.2` + `9.9.9.9` με εφεδρικό ISP).
 > * **100% Αυτόνομη Παρατηρησιμότητα & Rust DVR Recorder:** Άμεση αποστολή Router → Axiom Cloud χωρίς αύξηση ROM (`560 KB` RSS, `0 B` φθορά Flash, HTTP 200 E2E) + Rust LAN Monitor (`8.6 MB` RSS) + αυτόματη ανάκαμψη `ip_forward=0 -> 1` σε 53.36 δευτ.

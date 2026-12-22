@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.5.3` ([CHANGELOG](CHANGELOG.md))
 > * **แพ็กเกจประสิทธิภาพ Standalone Router (`v1.5.x` — พิสูจน์จริงบน ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, ปิด IPv6 AAAA leak 100%) + `hosts-balanced.txt` (175k โดเมน) + ระบบคืน RAM `dnsmasq` อัตโนมัติ (`48 MB`) + Kernel VM Tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) ลด `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, `/userconfig` Flash **77% → 33% (-57%)** และเพิ่ม `MemAvailable` **24.7 → 97.1 MB (+3.9×)**
 > * **โควตาภัยคุกคาม 60/25/5/5/5 & Layer 2 Security DNS:** จัดลำดับความเสี่ยงตามผลลัพธ์จริง — P0 เว็บพนัน/สแกมไทย-SEA (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 Ads ความเห็นพ้องสูง (5%) + บีบ subdomain ซ้ำ + Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` พร้อม ISP fallback, ทดสอบแล้วใช้งาน AIS Playbox ปกติ)
 > * **Standalone Observability & Rust DVR Recorder 100% บน Router:** ส่ง incident จาก Router → Axiom Cloud โดยตรงไม่เพิ่มขนาด binary (`560 KB` RSS, ไม่เขียน Flash `0 B`, `TLS_VERIFY=auto`, ยืนยัน E2E HTTP 200) + Native Rust LAN Monitor (`8.6 MB` RSS) + ทดสอบ Chaos `ip_forward=0 -> 1` กู้คืนเองใน 53.36 วินาที

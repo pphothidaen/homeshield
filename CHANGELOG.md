@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.3 (2026-12-22)
+
+### Mandatory AI-SDLC / SDLC / CI-CD DoD & 16-Language Docs Gate
+- **Always-On DoD Rule (`.gemini/rules/definition-of-done.md`, `CONTRIBUTING.md`):** Mandated full AI-SDLC / SDLC / CI-CD execution on every change — semantic version bump (`CHANGELOG.md`, `pyproject.toml`, `rust/Cargo.toml`), annotated `vX.Y.Z` tag push, localized 16-language README selling-point highlights, related docs sync, and production verification.
+- **Hardened Docs-Sync Gate (`.agents/scripts/check_docs_sync.sh`):** Enforces `pyproject.toml` and `rust/Cargo.toml` version parity with `CHANGELOG.md`, verifies core selling-point highlights in `README.md`, and blocks untranslated English headings in non-English `README.*.md` files.
+
 ## 1.5.2 (2026-12-22)
 
 ### Complete Documentation Alignment & 16-Language Value Highlights

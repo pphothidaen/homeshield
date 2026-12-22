@@ -9,7 +9,7 @@ For official support, please use the English version or contribute translations.
 # 🛡️ HomeShield
 ### מגן סייבר אוטונומי בקצה וגשר אנטי-הונאה לרשתות ביתיות
 
-[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -31,7 +31,7 @@ For official support, please use the English version or contribute translations.
 ---
 
 > [!TIP]
-> ### ✨ דגשים — גרסה אחרונה `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ דגשים — גרסה אחרונה `v1.5.3` ([CHANGELOG](CHANGELOG.md))
 > * **חבילת ביצועים לראוטר עצמאי (`v1.5.x` — מאומת על ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, אפס דליפות IPv6 AAAA) + `hosts-balanced.txt` (175k דומיינים) + שחרור אוטומטי של `dnsmasq` heap (48 MB) + כוונון Kernel VM: הורדת `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** והעלאת `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
 > * **מכסת איומים 60/25/5/5/5 ו-Layer 2 Security DNS:** תעדוף לפי חומרה (P0 הונאות/הימורים אזוריים 60%, P1 נוזקות/פישינג 25%, P2 טלמטריית TV/IoT 5%, P3 מניעת עקיפת DoH/VPN 5%, P4 פרסומות 5%) + דחיסת תת-דומיינים + Layer 2 DNS אופציונלי (`1.1.1.2` + `9.9.9.9` עם גיבוי ISP).
 > * **ניטור עצמאי 100% על הראוטר ומקליט Rust DVR:** שליחה ישירה Router → Axiom Cloud ללא ניפוח ROM (`560 KB` RSS, `0 B` שחיקת Flash, אימות HTTP 200) + מוניטור LAN ב-Rust (`8.6 MB` RSS) + שחזור אוטומטי `ip_forward=0 -> 1` ב-53.36 שניות.
