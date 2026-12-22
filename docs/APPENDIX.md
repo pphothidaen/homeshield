@@ -265,4 +265,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-18 | HomeShield v1.4.6*
+*Updated: 2026-12-18 | HomeShield v1.5.0*

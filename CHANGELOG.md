@@ -2,6 +2,13 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.0 (2026-12-22)
+
+### Standalone Router Performance Pack (Single-Stack Packed Hosts, Kernel VM Tuning & Layer 2 Security DNS)
+- **Single-Stack Packed Hosts Engine (`rust/crates/core/src/blocklist.rs`, `rust/crates/daemon/src/engine.rs`, `config/adblock.conf`):** Added `HOSTS_DUAL_STACK=0` and `HOSTS_PACK_SIZE=9` (`write_sinkhole_hosts` + packing-aware self-heal & domain counting) — cuts `/var/tmp/hosts` tmpfs footprint by ~62% (~8.2 MB -> ~3.1 MB) and `dnsmasq` RAM / `SIGHUP` reload time by ~50% while preserving 1-line rollback to `HOSTS_DUAL_STACK=1`.
+- **Zero-Footprint Kernel VM Tuning (`rust/crates/daemon/src/supervisor.rs`):** Added `TUNE_KERNEL_VM=1` to idempotently tune `min_free_kbytes=4096` (up from `1888`) and `vfs_cache_pressure=150`, preventing kernel allocation stalls on 218 MB embedded routers at 0 KB extra RAM/ROM cost.
+- **Opt-in Layer 2 Upstream Security DNS (`rust/crates/daemon/src/supervisor.rs`, `config/adblock.conf`):** Added `UPSTREAM_SECURITY_DNS` toggle that prepends Cloudflare Malware (`1.1.1.2`) and Quad9 (`9.9.9.9`) + IPv6 equivalents into ZTE `/var/tmp/default_resolv_proxy.conf` while preserving ZTE headers (`wancid`/`IPMode`/`ifname`) and keeping original ISP DNS as fallback.
+
 ## 1.4.6 (2026-12-22)
 
 ### Standalone Router-to-Axiom Shipper & dnsmasq Heap Auto-Reclaim

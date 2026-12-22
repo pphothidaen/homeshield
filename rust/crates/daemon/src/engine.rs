@@ -1,6 +1,6 @@
 use crate::system::SystemOps;
 use homeshield_core::blocklist::{
-    load_whitelist_from_file, write_dual_stack_hosts, BlocklistCompiler,
+    load_whitelist_from_file, write_sinkhole_hosts, BlocklistCompiler,
 };
 use homeshield_core::config::HomeShieldConfig;
 use std::fs::{self, File, OpenOptions};
@@ -264,7 +264,8 @@ impl<S: SystemOps> AdblockEngine<S> {
             if df_out.status_code == 0 {
                 if let Some(avail_kb) = parse_df_avail_kb(&df_out.stdout) {
                     let src_kb = file_len(&src).div_ceil(1024);
-                    let expected_kb = (src_kb * 2) + 5120;
+                    let multiplier = if self.config.hosts_dual_stack { 2 } else { 1 };
+                    let expected_kb = (src_kb * multiplier) + 5120;
                     if avail_kb < expected_kb {
                         eprintln!(
                             "[warn] Insufficient space in {} ({avail_kb} KB < {expected_kb} KB needed for atomic swap); aborting fail-safe",
@@ -283,10 +284,12 @@ impl<S: SystemOps> AdblockEngine<S> {
         let write_dual_to = |source: &Path, dest: &Path| -> io::Result<()> {
             let src_file = File::open(source)?;
             let dest_file = create_exclusive_temp_file(dest)?;
-            write_dual_stack_hosts(
+            write_sinkhole_hosts(
                 &base_content,
                 BufReader::with_capacity(128 * 1024, src_file),
                 dest_file,
+                self.config.hosts_dual_stack,
+                self.config.hosts_pack_size,
             )?;
             Ok(())
         };
@@ -502,7 +505,11 @@ impl<S: SystemOps> AdblockEngine<S> {
 
         // Apply to live system hosts when active and payload changed OR system hosts is stale/missing.
         let sys_len = file_len(&self.config.system_hosts_file);
-        let min_applied_len = file_len(&self.config.base_hosts_file).saturating_add(new_sig.0);
+        let min_applied_len = expected_min_applied_len(
+            file_len(&self.config.base_hosts_file),
+            new_sig.0,
+            self.config.hosts_pack_size,
+        );
         if !self.config.paused_file.exists() && (flash_changed || sys_len < min_applied_len) {
             self.apply_hosts()?;
         }
@@ -547,8 +554,11 @@ impl<S: SystemOps> AdblockEngine<S> {
         }
         self.ensure_base_hosts()?;
 
-        let min_applied_len =
-            min_applied_hosts_len(&self.config.base_hosts_file, &self.config.backup_file);
+        let min_applied_len = min_applied_hosts_len_for(
+            &self.config.base_hosts_file,
+            &self.config.backup_file,
+            self.config.hosts_pack_size,
+        );
         let needs_flash_restore = is_nonempty_file(&self.config.backup_file)
             && file_len(&self.config.system_hosts_file) < min_applied_len;
 
@@ -633,7 +643,11 @@ impl<S: SystemOps> AdblockEngine<S> {
         };
         if !force_reload && !was_paused {
             if let Some(src) = active_src {
-                let min_applied_len = min_applied_hosts_len(&self.config.base_hosts_file, src);
+                let min_applied_len = min_applied_hosts_len_for(
+                    &self.config.base_hosts_file,
+                    src,
+                    self.config.hosts_pack_size,
+                );
                 if file_len(&self.config.system_hosts_file) >= min_applied_len {
                     return Ok(true);
                 }
@@ -695,7 +709,11 @@ impl<S: SystemOps> AdblockEngine<S> {
         let hosts_applied = backup_len > 0
             && ram_matches_backup
             && file_len(&self.config.system_hosts_file)
-                >= min_applied_hosts_len(&self.config.base_hosts_file, &self.config.backup_file);
+                >= min_applied_hosts_len_for(
+                    &self.config.base_hosts_file,
+                    &self.config.backup_file,
+                    self.config.hosts_pack_size,
+                );
         let blocked_domains = if !active {
             0
         } else if hosts_applied {
@@ -755,10 +773,27 @@ pub fn file_len(path: &Path) -> u64 {
         .unwrap_or(0)
 }
 
-/// Minimum expected byte length of `system_hosts_file` when dual-stack sinkholing is applied:
-/// `base_hosts_file` plus at least the IPv4 `0.0.0.0 <domain>` entries from `active_hosts_file`.
-pub fn min_applied_hosts_len(base_hosts_file: &Path, active_hosts_file: &Path) -> u64 {
-    file_len(base_hosts_file).saturating_add(file_len(active_hosts_file))
+/// Packing-aware minimum byte length check: packed multi-hostname lines (`pack_size > 1`)
+/// omit repeated `0.0.0.0 ` prefixes (~73% of unpacked size), so we use a 55% floor to
+/// distinguish intact packed hosts from firmware-wiped `/var/tmp/hosts` (~44 bytes).
+pub fn min_applied_hosts_len_for(
+    base_hosts_file: &Path,
+    active_hosts_file: &Path,
+    pack_size: usize,
+) -> u64 {
+    expected_min_applied_len(
+        file_len(base_hosts_file),
+        file_len(active_hosts_file),
+        pack_size,
+    )
+}
+
+fn expected_min_applied_len(base_len: u64, active_len: u64, pack_size: usize) -> u64 {
+    if pack_size > 1 {
+        base_len.saturating_add((active_len.saturating_mul(55)) / 100)
+    } else {
+        base_len.saturating_add(active_len)
+    }
 }
 
 fn file_len_and_fnv1a(path: &Path) -> io::Result<(u64, u64)> {
@@ -886,7 +921,10 @@ fn count_blocked_v4_domains(hosts_path: &Path) -> usize {
             Ok(0) | Err(_) => break,
             Ok(_) => {
                 if raw_buf.starts_with(b"0.0.0.0 ") {
-                    count += 1;
+                    count += raw_buf[8..]
+                        .split(|&b| b == b' ' || b == b'\t' || b == b'\r' || b == b'\n')
+                        .filter(|tok| !tok.is_empty())
+                        .count();
                 }
             }
         }

@@ -3,7 +3,7 @@
 **Updated:** 2026-12-18 (ICT)
 **Goal:** Install HomeShield on `192.168.1.101`, identified by the operator as a ZTE F6107A mesh controller/node. HomeShield is already installed on `192.168.1.1`.
 **Status:** Not installed on `.101`; access and firmware identity need confirmation.
-**Current release: v1.4.6** (release-facing docs synchronized with `CHANGELOG.md`).
+**Current release: v1.5.0** (release-facing docs synchronized with `CHANGELOG.md`).
 
 ## Current verified state
 

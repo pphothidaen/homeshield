@@ -1,5 +1,5 @@
 use crate::engine::{
-    file_len, is_nonempty_file, min_applied_hosts_len, write_atomic, AdblockEngine,
+    file_len, is_nonempty_file, min_applied_hosts_len_for, write_atomic, AdblockEngine,
     MIN_VALID_NTP_EPOCH,
 };
 use crate::system::SystemOps;
@@ -56,6 +56,9 @@ pub struct Supervisor<S: SystemOps> {
     pub heal_fail_count: u8,
     pub last_stale_warn_epoch: u64,
     pub last_dnsmasq_reclaim_epoch: u64,
+    pub resolv_proxy_path: PathBuf,
+    pub vm_min_free_kbytes_path: PathBuf,
+    pub vm_vfs_cache_pressure_path: PathBuf,
     pub incident_recorder: IncidentRecorder,
 }
 
@@ -84,6 +87,9 @@ impl<S: SystemOps> Supervisor<S> {
             heal_fail_count: 0,
             last_stale_warn_epoch: 0,
             last_dnsmasq_reclaim_epoch: 0,
+            resolv_proxy_path: PathBuf::from("/var/tmp/default_resolv_proxy.conf"),
+            vm_min_free_kbytes_path: PathBuf::from("/proc/sys/vm/min_free_kbytes"),
+            vm_vfs_cache_pressure_path: PathBuf::from("/proc/sys/vm/vfs_cache_pressure"),
             incident_recorder: IncidentRecorder::new(12, 20, 3),
         }
     }
@@ -1123,6 +1129,73 @@ impl<S: SystemOps> Supervisor<S> {
         let _ = write_atomic(&self.mem_log_path, body.as_bytes());
     }
 
+    /// Tune Linux VM watermarks (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) to prevent
+    /// kernel allocation stalls during traffic bursts or `dnsmasq` reloads on 218 MB routers.
+    pub fn ensure_kernel_vm_tuning(&self) {
+        if !self.engine.config.tune_kernel_vm || self.kill_switch_path.exists() {
+            return;
+        }
+        for (path, desired) in [
+            (&self.vm_min_free_kbytes_path, "4096"),
+            (&self.vm_vfs_cache_pressure_path, "150"),
+        ] {
+            let Ok(cur) = fs::read_to_string(path) else {
+                continue;
+            };
+            if cur.trim() == desired {
+                continue;
+            }
+            if self.engine.config.dry_run {
+                self.append_heal_log(&format!(
+                    "[DRY_RUN] would tune {} ({} -> {desired})",
+                    path.display(),
+                    cur.trim()
+                ));
+                continue;
+            }
+            if fs::write(path, desired.as_bytes()).is_ok() {
+                self.append_heal_log(&format!(
+                    "kernel VM tuned: {} ({} -> {desired})",
+                    path.display(),
+                    cur.trim()
+                ));
+            }
+        }
+    }
+
+    /// Opt-in Layer 2 Upstream Security DNS (`UPSTREAM_SECURITY_DNS=1`):
+    /// Prepends Cloudflare Malware (`1.1.1.2`) and Quad9 (`9.9.9.9`) + IPv6 equivalents into
+    /// ZTE `/var/tmp/default_resolv_proxy.conf` while preserving the ZTE header (`wancid`,
+    /// `IPMode`, `ifname`) and retaining ISP DNS (e.g. AIS `115.178.58.10`) as 3rd fallback.
+    pub fn ensure_upstream_security_dns(&self) {
+        if !self.engine.config.upstream_security_dns || self.kill_switch_path.exists() {
+            return;
+        }
+        let Ok(current) = fs::read_to_string(&self.resolv_proxy_path) else {
+            return;
+        };
+        if current.contains("1.1.1.2") && current.contains("9.9.9.9") {
+            return;
+        }
+        let updated = build_security_resolv_proxy(&current);
+        if updated == current {
+            return;
+        }
+        if self.engine.config.dry_run {
+            self.append_heal_log(&format!(
+                "[DRY_RUN] would prepend Layer 2 security DNS (1.1.1.2, 9.9.9.9) to {}",
+                self.resolv_proxy_path.display()
+            ));
+            return;
+        }
+        if write_atomic(&self.resolv_proxy_path, updated.as_bytes()).is_ok() {
+            let _ = self.engine.sys.signal_dnsmasq_hup();
+            self.append_heal_log(
+                "upstream security DNS applied: 1.1.1.2 + 9.9.9.9 (ISP DNS preserved as fallback)",
+            );
+        }
+    }
+
     /// Record a lightweight DVR telemetry sample in RAM; flush to tmpfs (`forensics_dir/incidents`,
     /// capped at 5 files, zero Flash wear) only when an incident completes.
     pub fn record_dvr_sample(&mut self) {
@@ -1353,6 +1426,8 @@ impl<S: SystemOps> Supervisor<S> {
         }
         #[allow(clippy::manual_is_multiple_of)]
         if self.mem_tick_stride <= 1 || self.tick_count % self.mem_tick_stride == 0 {
+            self.ensure_kernel_vm_tuning();
+            self.ensure_upstream_security_dns();
             if self.check_tmpfs_guard() {
                 self.log_mem_telemetry();
             }
@@ -1375,7 +1450,8 @@ impl<S: SystemOps> Supervisor<S> {
             };
             if let Some(src) = active_src {
                 let sys_len = file_len(&cfg.system_hosts_file);
-                let min_applied_len = min_applied_hosts_len(&cfg.base_hosts_file, src);
+                let min_applied_len =
+                    min_applied_hosts_len_for(&cfg.base_hosts_file, src, cfg.hosts_pack_size);
                 if sys_len < min_applied_len {
                     if let Err(err) = self.engine.do_start() {
                         eprintln!("[warn] Self-healing do_start failed: {err}");
@@ -1627,4 +1703,63 @@ fn find_dnsmasq_rss_kb() -> Option<(u32, u64)> {
         }
     }
     None
+}
+
+/// Prepend Cloudflare Malware (`1.1.1.2`) and Quad9 (`9.9.9.9`) + IPv6 equivalents into
+/// ZTE's `/var/tmp/default_resolv_proxy.conf` while preserving the header (`wancid`, `IPMode`,
+/// `ifname`) and retaining the original ISP DNS servers at the end as fallback.
+pub(crate) fn build_security_resolv_proxy(current: &str) -> String {
+    let mut header_lines: Vec<&str> = Vec::new();
+    let mut existing_ns: Vec<&str> = Vec::new();
+    let mut saw_ns = false;
+
+    for line in current.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with("nameserver") {
+            saw_ns = true;
+            if let Some(ip) = trimmed.split_whitespace().nth(1) {
+                if !matches!(
+                    ip,
+                    "1.1.1.2" | "9.9.9.9" | "2606:4700:4700::1112" | "2620:fe::fe"
+                ) {
+                    existing_ns.push(line);
+                }
+            }
+        } else if !saw_ns {
+            header_lines.push(line);
+        } else if !trimmed.is_empty() {
+            existing_ns.push(line);
+        }
+    }
+
+    let mut out = String::with_capacity(current.len() + 128);
+    for h in header_lines {
+        out.push_str(h);
+        out.push('\n');
+    }
+    out.push_str("nameserver      1.1.1.2\n");
+    out.push_str("nameserver      9.9.9.9\n");
+    out.push_str("nameserver      2606:4700:4700::1112\n");
+    out.push_str("nameserver      2620:fe::fe\n");
+    for ns in existing_ns {
+        out.push_str(ns);
+        out.push('\n');
+    }
+    out
+}
+
+#[cfg(test)]
+mod v150_tests {
+    use super::build_security_resolv_proxy;
+
+    #[test]
+    fn test_build_security_resolv_proxy_preserves_zte_header_and_ais_fallback() {
+        let input = "wancid  DEV.IP.IF3\nIPMode  .:\nifname  ppp0\nnameserver      115.178.58.10\nnameserver      115.178.58.26\n";
+        let out = build_security_resolv_proxy(input);
+        assert!(out.starts_with("wancid  DEV.IP.IF3\nIPMode  .:\nifname  ppp0\n"));
+        let idx_cf = out.find("1.1.1.2").unwrap();
+        let idx_q9 = out.find("9.9.9.9").unwrap();
+        let idx_ais = out.find("115.178.58.10").unwrap();
+        assert!(idx_cf < idx_q9 && idx_q9 < idx_ais);
+    }
 }

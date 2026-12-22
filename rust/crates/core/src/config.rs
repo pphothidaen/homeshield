@@ -60,6 +60,10 @@ pub struct HomeShieldConfig {
     pub mem_guard_low_kb: u64,
     pub mem_guard_recover_kb: u64,
     pub dnsmasq_max_rss_kb: u64,
+    pub hosts_dual_stack: bool,
+    pub hosts_pack_size: usize,
+    pub tune_kernel_vm: bool,
+    pub upstream_security_dns: bool,
     pub axiom_ingest_url: Option<String>,
     pub axiom_token: Option<String>,
 }
@@ -94,6 +98,10 @@ impl Default for HomeShieldConfig {
             mem_guard_low_kb: 20_000,
             mem_guard_recover_kb: 30_000,
             dnsmasq_max_rss_kb: 49_152,
+            hosts_dual_stack: true,
+            hosts_pack_size: 1,
+            tune_kernel_vm: true,
+            upstream_security_dns: false,
             axiom_ingest_url: None,
             axiom_token: None,
         }
@@ -252,6 +260,31 @@ impl HomeShieldConfig {
                     if let Ok(kb) = val.parse::<u64>() {
                         cfg.dnsmasq_max_rss_kb = kb;
                     }
+                }
+                "HOSTS_DUAL_STACK" => {
+                    cfg.hosts_dual_stack = matches!(
+                        val.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes"
+                    );
+                }
+                "HOSTS_PACK_SIZE" => {
+                    if let Ok(n) = val.parse::<usize>() {
+                        if (1..=32).contains(&n) {
+                            cfg.hosts_pack_size = n;
+                        }
+                    }
+                }
+                "TUNE_KERNEL_VM" => {
+                    cfg.tune_kernel_vm = matches!(
+                        val.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes"
+                    );
+                }
+                "UPSTREAM_SECURITY_DNS" => {
+                    cfg.upstream_security_dns = matches!(
+                        val.trim().to_ascii_lowercase().as_str(),
+                        "1" | "true" | "yes"
+                    );
                 }
                 "AXIOM_INGEST_URL" => {
                     if (val.starts_with("https://") || val.starts_with("http://"))
