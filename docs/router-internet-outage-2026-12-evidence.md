@@ -211,3 +211,36 @@ HomeShield currently has targeted checks for `ip_forward`, Deceive configuration
 - Router volatile files at collection: `/var/tmp/hs-forensics/snap-1` (880 bytes), `/var/tmp/hs-mem.log` (749 bytes), and `/var/tmp/homeshield-heal.log` (11,653 bytes at approximately 10:50 ICT; the log continued growing afterward).
 - `hs-mem.log` was fully copied into this record. The heal log's primary-heal and post-heal DNS records, warning count and first/last timestamps are preserved; the 80 repeated S4 warning lines are identical apart from timestamp and remain available only in the router's volatile log unless exported separately.
 - `logread`, `wc`, and `tail` were unavailable on the router; `awk`, `cat`, and `grep` worked. All live collection in this follow-up was read-only; no configuration changes, active recovery, or additional reboot was performed.
+
+## Recurrence follow-up — 2026-12-22 (read-only)
+
+**Trigger:** The operator reported the outage recurred and the router again had to be restarted.
+**Collection:** 2026-12-22 08:07–08:20 ICT from a LAN client (gateway `192.168.1.1`), using the owner-provided web UI account (read-only GETs) and LAN DNS probes. No configuration change, restart, or deployment was performed.
+
+### Observations
+
+| Item | Value | Source |
+|---|---|---|
+| Firmware | `F6107A_PON_2.0` (`07e6P2N30207`, build 2022-05-19), HW `V9.0.05` | Web UI → Management & Diagnosis → Status |
+| Power-on time | `30775 s` at 08:12:18 ICT → **booted 2026-12-21 ~23:39 ICT** (inside the reported 23:00–01:00 window) | Status (`PowerOnTime`) |
+| Memory usage | **88%** after ~8.5 h uptime | Status (`MemUsage`) |
+| PPPoE WAN | `Connected`, `ConnError=ERROR_NONE`, uptime `30705 s` (connected ~1 min after boot), MTU 1492, IPv4+IPv6 | Internet → Status → WAN |
+| PON/optics | `RegStatus=5` (O5 operational), `LosInfo=0`, Rx −15.93 dBm, Tx 2.22 dBm, 38.8 °C | Internet → Status → PON |
+| Scheduled reboot | Disabled | Device Management |
+| HomeShield sinkhole | `doubleclick.net` → `0.0.0.0` via `192.168.1.1`; the same query to `8.8.8.8` also returned `0.0.0.0` (port-53 interception active); `google.com` resolves normally | LAN `dig` |
+| Active blocklist profile | `PRIMARY_CDN_URL=…/hosts.txt` (full feed, 16.9 MB download; ~29.8 MB dual-stack `/var/tmp/hosts` on 2026-12-18) | `config/adblock.conf` |
+| Telnet | TCP/23 open, but the credentials in `.env` were rejected (`Access denied`) | Manual Telnet session |
+
+### Assessment
+
+- Fibre/PON and PPPoE are healthy after the restart and the firmware reports no WAN connection error. This makes an ISP/optical fault less likely than a router-internal state problem.
+- The leading hypothesis is still **router memory pressure from the full blocklist**. The full profile needs a ~29.8 MB tmpfs hosts file (RAM-backed) plus dnsmasq's in-memory index of ~1.1 M host records (552 k domains × IPv4/IPv6). This matches the ~100 MB `MemAvailable` drop within 5 minutes of boot on 2026-12-18 and the 88% usage seen today. Firmware services (cspd/pppd/DNS-proxy) can then fail or reset `ip_forward`/Deceive state. HomeShield's Memory Guard (12 MB) never fires because reclaimable cache keeps `MemAvailable` just above it. **Not yet proven:** no shell access today, and no kernel/OOM logs.
+- The `ip_forward` / Deceive self-heal improvements from v1.4.0 are still recorded above as **not deployed**. This record contains no evidence that the router runs them.
+
+### Recommended corrective actions (require Telnet/shell access)
+
+1. Switch the router to a smaller CDN profile, e.g. `PRIMARY_CDN_URL="https://pphothidaen.github.io/homeshield/hosts-balanced.txt"` (175 k domains, 4.6 MB). This cuts blocklist RAM by about 3–4×. Apply it with `homeshield update` and verify `MemAvailable` over 24 h.
+2. Deploy the verified v1.4.x daemon (ip_forward guard + Deceive heal) via the canary path. Keep `AUTO_REBOOT=0`.
+3. At the next recurrence, **before restarting**, run the client-side probe set from a LAN client (`ping 192.168.1.1`, `dig @192.168.1.1 google.com`, `ping 8.8.8.8`, `curl -I https://www.google.com`). If shell access exists, also export `/var/tmp/homeshield-heal.log`, `/var/tmp/hs-mem.log`, `/var/tmp/hs-forensics/`, `cat /proc/meminfo`, `ps`, `dmesg`, `iptables -t nat -S`, and `cat /proc/sys/net/ipv4/ip_forward`.
+
+**Blocker:** the valid Telnet credentials for `192.168.1.1` are needed (e.g. `HOMESHIELD_TELNET_USER` / `HOMESHIELD_TELNET_PASS` in `.env` or Doppler). Credentials were not guessed and Factory Mode was not used.
