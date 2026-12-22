@@ -8,7 +8,7 @@ Greek translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Αυτόνομο Cyber-Shield στην ακμή & Πύλη Αντι-Scam για οικιακά δίκτυα
 
-[![Release](https://img.shields.io/badge/version-v1.4.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.6-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Greek translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.4.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.4.6` ([CHANGELOG](CHANGELOG.md))
 > * **Σταθερότητα RAM, Ποσόστωση 60/25/5/5/5 & Rust Recorder (`v1.4.3`):** Προεπιλογή `hosts-balanced.txt` (175k domains) με `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% σε ZTE F6107A), ποσόστωση 60/25/5/5/5 + συμπίεση υποτομέων και Rust DVR `IncidentRecorder` + 72ωρη παρακολούθηση LAN.
 > * **Συμβατότητα PON 7.0:** Προστέθηκαν Factory Mode Protocol V3 (`re_rand=`), offline HTTP simulator, αναγνώριση BusyBox prompts και σαφέστερες διαγνωστικές πληροφορίες κρυπτογράφησης. Η επικύρωση σε φυσικό PON 7.0 παραμένει σε εκκρεμότητα.
 > * **Ασφαλέστερες ARMv7 εκδόσεις και deploy router:** Το CI μεταφέρει τις αποτυχίες QEMU, δημιουργεί GitHub Releases μόνο για tags `v*` και προστατεύει το προαιρετικό router deploy με έμπιστα refs και έγκριση canary.

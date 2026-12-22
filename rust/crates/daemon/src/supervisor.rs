@@ -55,6 +55,7 @@ pub struct Supervisor<S: SystemOps> {
     pub deceive_consecutive_hits: u8,
     pub heal_fail_count: u8,
     pub last_stale_warn_epoch: u64,
+    pub last_dnsmasq_reclaim_epoch: u64,
     pub incident_recorder: IncidentRecorder,
 }
 
@@ -82,6 +83,7 @@ impl<S: SystemOps> Supervisor<S> {
             deceive_consecutive_hits: 0,
             heal_fail_count: 0,
             last_stale_warn_epoch: 0,
+            last_dnsmasq_reclaim_epoch: 0,
             incident_recorder: IncidentRecorder::new(12, 20, 3),
         }
     }
@@ -1146,6 +1148,102 @@ impl<S: SystemOps> Supervisor<S> {
             let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
             let _ = queue.enqueue(&snapshot);
         }
+        self.ship_pending_incidents();
+    }
+
+    /// Standalone Router -> Axiom Direct Shipper using firmware `curl` (0 KB ROM/TLS overhead).
+    /// Ships queued incident JSON files from tmpfs when `AXIOM_INGEST_URL` & `AXIOM_TOKEN` are set.
+    pub fn ship_pending_incidents(&self) {
+        if self.kill_switch_path.exists() {
+            return;
+        }
+        let (Some(url), Some(token)) = (
+            self.engine.config.axiom_ingest_url.as_deref(),
+            self.engine.config.axiom_token.as_deref(),
+        ) else {
+            return;
+        };
+        let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
+        let Ok(files) = queue.pending() else {
+            return;
+        };
+        if files.is_empty() {
+            return;
+        }
+        if self.engine.config.dry_run {
+            self.append_heal_log(&format!(
+                "[DRY_RUN] would ship {} queued incident(s) to Axiom",
+                files.len()
+            ));
+            return;
+        }
+        let auth_header = format!("Authorization: Bearer {token}");
+        for path in files {
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let payload = format!("[{raw}]");
+            let args = [
+                "-sS",
+                "--max-time",
+                "10",
+                "-o",
+                "/dev/null",
+                "-w",
+                "%{http_code}",
+                "-X",
+                "POST",
+                "-H",
+                &auth_header,
+                "-H",
+                "Content-Type: application/json",
+                "-d",
+                &payload,
+                url,
+            ];
+            let ok = self
+                .engine
+                .sys
+                .run_command("curl", &args)
+                .map(|o| o.status_code == 0 && o.stdout.trim().starts_with('2'))
+                .unwrap_or(false);
+            if ok {
+                let _ = queue.ack(&path);
+            } else {
+                break;
+            }
+        }
+    }
+
+    /// Auto-reclaim `dnsmasq` heap when `VmRSS` exceeds `dnsmasq_max_rss_kb` (e.g. after shrinking
+    /// blocklist where SIGHUP does not return freed heap pages to the OS). Rate-limited to 1/hour.
+    pub fn check_dnsmasq_rss_reclaim(&mut self) {
+        let max_rss_kb = self.engine.config.dnsmasq_max_rss_kb;
+        if max_rss_kb == 0 || self.kill_switch_path.exists() {
+            return;
+        }
+        let now = self.engine.sys.now_epoch();
+        if now.saturating_sub(self.last_dnsmasq_reclaim_epoch) < 3600 {
+            return;
+        }
+        let Some((pid, rss_kb)) = find_dnsmasq_rss_kb() else {
+            return;
+        };
+        if rss_kb <= max_rss_kb {
+            return;
+        }
+        if self.engine.config.dry_run {
+            self.append_heal_log(&format!(
+                "[DRY_RUN] dnsmasq PID {pid} VmRSS={rss_kb}kB > {max_rss_kb}kB; would reclaim heap via SIGTERM"
+            ));
+            return;
+        }
+        self.last_dnsmasq_reclaim_epoch = now;
+        let pid_str = pid.to_string();
+        let _ = self.engine.sys.run_command("kill", &["-TERM", &pid_str]);
+        self.append_heal_log(&format!(
+            "dnsmasq heap reclaim triggered: PID {pid} VmRSS={rss_kb}kB > {max_rss_kb}kB (SIGTERM sent; firmware respawns)"
+        ));
     }
 
     /// Enforce low-memory guard with hysteresis (`mem_guard_low_kb` -> `mem_guard_recover_kb`).
@@ -1259,6 +1357,7 @@ impl<S: SystemOps> Supervisor<S> {
                 self.log_mem_telemetry();
             }
             self.check_mem_guard();
+            self.check_dnsmasq_rss_reclaim();
             self.record_dvr_sample();
         }
         self.tick_count = self.tick_count.wrapping_add(1);
@@ -1500,4 +1599,32 @@ fn parse_deceive_input_icmp_drop(line: &str, iface: &str) -> Option<Vec<String>>
     } else {
         None
     }
+}
+
+/// Locate the running `dnsmasq` process and return `(pid, VmRSS_kB)` from `/proc`.
+fn find_dnsmasq_rss_kb() -> Option<(u32, u64)> {
+    let entries = fs::read_dir("/proc").ok()?;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Ok(pid) = name.to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        let comm = fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
+        if comm.trim() != "dnsmasq" {
+            continue;
+        }
+        let status = fs::read_to_string(entry.path().join("status")).unwrap_or_default();
+        for line in status.lines() {
+            if let Some(rest) = line.strip_prefix("VmRSS:") {
+                if let Some(kb) = rest
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<u64>().ok())
+                {
+                    return Some((pid, kb));
+                }
+            }
+        }
+    }
+    None
 }

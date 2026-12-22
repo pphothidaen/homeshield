@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.6 (2026-12-22)
+
+### Standalone Router-to-Axiom Shipper & dnsmasq Heap Auto-Reclaim
+- **Standalone Router -> Axiom Direct Shipper (`rust/crates/daemon/src/supervisor.rs`, `rust/crates/core/src/config.rs`):** Added zero-ROM-overhead `ship_pending_incidents()` using firmware `curl` to ship queued DVR incident snapshots from `/var/tmp/hs-forensics/incidents/` directly from the router to Axiom (`AXIOM_INGEST_URL` + `AXIOM_TOKEN`) with 0 KB extra TLS binary bloat and zero Flash wear.
+- **Auto-Reclaim `dnsmasq` Heap (`rust/crates/daemon/src/supervisor.rs`, `config/adblock.conf`):** Added `DNSMASQ_MAX_RSS_KB` (default `49152` kB = 48 MB, 1/hour cooldown) to inspect `/proc/<pid>/status` `VmRSS` and send `SIGTERM` when `dnsmasq` retains oversized heap after blocklist shrinkage (firmware auto-respawns `dnsmasq` in ~1s, reclaiming ~50–55 MB RAM without rebooting).
+
 ## 1.4.5 (2026-12-22)
 
 ### Native Rust Monitor, Axiom Cloud Shipper & Embedded DVR Recorder

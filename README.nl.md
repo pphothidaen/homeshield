@@ -8,7 +8,7 @@ Dutch translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Autonome Edge Cyber-Shield & Anti-Scam Gateway voor Thuisnetwerken
 
-[![Release](https://img.shields.io/badge/version-v1.4.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.6-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Dutch translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Hoogtepunten — Nieuwste release `v1.4.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Hoogtepunten — Nieuwste release `v1.4.6` ([CHANGELOG](CHANGELOG.md))
 > * **RAM-stabiliteit, 60/25/5/5/5-quotum & Rust Recorder (`v1.4.3`):** Standaardprofiel gewijzigd naar `hosts-balanced.txt` (175k domeinen) met `MEM_GUARD` 20/30 MB (`MemFree` 3,3 → 37,8 MB, `/var` 59% → 16% op ZTE F6107A), 60/25/5/5/5-risicoquotum + subdomeincompressie en Rust DVR `IncidentRecorder` + 72u LAN-monitor.
 > * **PON 7.0-compatibiliteit:** Factory Mode Protocol V3 (`re_rand=`), een offline HTTP-simulator, BusyBox-promptdetectie en duidelijkere cryptodiagnostiek. Validatie op echte PON 7.0-hardware staat nog open.
 > * **Veiligere ARMv7-releases en routerdeploys:** CI geeft QEMU-testfouten door, maakt GitHub Releases alleen voor `v*`-tags en beschermt optionele routerdeploys met vertrouwde refs en canary-goedkeuring.

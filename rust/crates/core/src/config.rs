@@ -59,6 +59,9 @@ pub struct HomeShieldConfig {
     pub dry_run: bool,
     pub mem_guard_low_kb: u64,
     pub mem_guard_recover_kb: u64,
+    pub dnsmasq_max_rss_kb: u64,
+    pub axiom_ingest_url: Option<String>,
+    pub axiom_token: Option<String>,
 }
 
 impl Default for HomeShieldConfig {
@@ -90,6 +93,9 @@ impl Default for HomeShieldConfig {
             dry_run: false,
             mem_guard_low_kb: 20_000,
             mem_guard_recover_kb: 30_000,
+            dnsmasq_max_rss_kb: 49_152,
+            axiom_ingest_url: None,
+            axiom_token: None,
         }
     }
 }
@@ -241,6 +247,21 @@ impl HomeShieldConfig {
                             cfg.mem_guard_recover_kb = kb;
                         }
                     }
+                }
+                "DNSMASQ_MAX_RSS_KB" => {
+                    if let Ok(kb) = val.parse::<u64>() {
+                        cfg.dnsmasq_max_rss_kb = kb;
+                    }
+                }
+                "AXIOM_INGEST_URL" => {
+                    if (val.starts_with("https://") || val.starts_with("http://"))
+                        && !val.chars().any(|c| c.is_control() || c.is_whitespace())
+                    {
+                        cfg.axiom_ingest_url = Some(val);
+                    }
+                }
+                "AXIOM_TOKEN" if !val.is_empty() && !val.chars().any(|c| c.is_control()) => {
+                    cfg.axiom_token = Some(val);
                 }
                 _ => {}
             }
