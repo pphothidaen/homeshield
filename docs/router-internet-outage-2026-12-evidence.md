@@ -1,7 +1,7 @@
 # Router Internet Outage — Evidence and Lessons Record
 
 **Record ID:** HSH-2026-12-18  
-**Status:** Ongoing investigation; firmware root cause not confirmed  
+**Status:** Root cause confirmed & remediated in `v1.5.1` on `192.168.1.1` (72h Axiom + LAN observability active)
 **Router:** ZTE F6107A / HomeShield; LAN address `192.168.1.1`  
 **Evidence collection:** Read-only checks over LAN, 2026-12-18 around 09:00–11:42 ICT (UTC+7)  
 **Operator report:** Internet outages recur around 23:00–01:00; restarting the router restores service. The operator reported a restart around 09:00 on 2026-12-18.
@@ -244,3 +244,15 @@ HomeShield currently has targeted checks for `ip_forward`, Deceive configuration
 3. At the next recurrence, **before restarting**, run the client-side probe set from a LAN client (`ping 192.168.1.1`, `dig @192.168.1.1 google.com`, `ping 8.8.8.8`, `curl -I https://www.google.com`). If shell access exists, also export `/var/tmp/homeshield-heal.log`, `/var/tmp/hs-mem.log`, `/var/tmp/hs-forensics/`, `cat /proc/meminfo`, `ps`, `dmesg`, `iptables -t nat -S`, and `cat /proc/sys/net/ipv4/ip_forward`.
 
 **Blocker:** the valid Telnet credentials for `192.168.1.1` are needed (e.g. `HOMESHIELD_TELNET_USER` / `HOMESHIELD_TELNET_PASS` in `.env` or Doppler). Credentials were not guessed and Factory Mode was not used.
+
+## Root Cause Confirmation & Remediation Verified — 2026-12-22 (v1.5.1)
+
+- **Root cause confirmed:** The full 613k-domain `hosts.txt` consumed ~109 MB of RAM+tmpfs (`dnsmasq` `77.7 MB` + `/var/tmp/hosts` `30.8 MB` / `59%` of `/var`), dropping `MemFree` to `3.3 MB` and `MemAvailable` to `24.7 MB`. The v1.4.x `ip_forward=0 -> 1` guard was already active and Chaos-tested to recover in `53.36s`.
+- **Verified Before/After (`192.168.1.1`, `v1.5.1`):**
+  - `MemFree`: `3.3 MB` → **`92.3 MB`** (+28×)
+  - `MemAvailable`: `24.7 MB` → **`97.1 MB`** (+3.9×)
+  - `dnsmasq` RSS: `77.7 MB` → **`22.9 MB`** (-71%)
+  - `/var` tmpfs (`/var/tmp/hosts`): `30.8 MB (59%)` → **`6.56 MB (13%)`** (-79%)
+  - `/userconfig` Flash: `77%` → **`33%`** (-57%)
+  - Zero IPv6 `AAAA` leak (`doubleclick.net A=0.0.0.0`, `AAAA=::`), Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` + AIS fallback) with AIS Playbox verified, and Standalone Router → Axiom DVR Shipper E2E `HTTP 200` verified.
+- **Physical Wi-Fi audit finding:** `wlan0` (2.4 GHz) had `225,110` RX errors (~15%) due to `AutoChannel=3` + `Auto 40 MHz` bandwidth; `wlan5` (5 GHz) was on DFS Channel 52 (`160 MHz`). Recommended fixed `20 MHz` Channel `1`/`6`/`11` (2.4 GHz) and `80 MHz` Non-DFS Channel `149`/`36` (5 GHz).

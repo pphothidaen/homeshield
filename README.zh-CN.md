@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,9 +29,10 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.5.1` ([CHANGELOG](CHANGELOG.md))
-> * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
-> * **内存稳定性、60/25/5/5/5 分级配额与 Rust 记录器 (`v1.4.3`):** 默认切换至 `hosts-balanced.txt`（175k 域名）并将 `MEM_GUARD` 提升至 20/30 MB（ZTE F6107A 实测 `MemFree` 3.3 → 37.8 MB、`/var` 59% → 16%），新增泰国/东南亚 60/25/5/5/5 分级配额与子域名压缩，以及零依赖 Rust DVR `IncidentRecorder` 与 72 小时 LAN 断网监控。
+> ### ✨ 最新版本亮点 `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> * **独立路由器性能优化包（`v1.5.x` — ZTE F6107A 实测验证）：** 双栈压缩 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`，零 IPv6 AAAA 泄漏）+ `hosts-balanced.txt`（175k 域名）+ `dnsmasq` 堆内存自动回收（48 MB）+ 内核 VM 调优，使 `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**、`/var` tmpfs **59% → 13% (-79%)**、`/userconfig` Flash **77% → 33% (-57%)**、`MemAvailable` **24.7 → 97.1 MB (+3.9×)**。
+> * **60/25/5/5/5 风险分级配额与二层安全 DNS：** 按实际威胁优先级保障拦截（P0 泰/东南亚诈骗赌博 60%、P1 恶意/钓鱼 25%、P2 智能电视/IoT 遥测 5%、P3 防绕过 DoH/VPN 5%、P4 高共识广告 5%）+ 子域名压缩 + 可选二层安全 DNS（`1.1.1.2` + `9.9.9.9` 保留 ISP 回退，已验证兼容 AIS Playbox）。
+> * **100% 路由器独立可观测性与 Rust DVR 记录器：** 零 ROM 开销直连 Axiom Cloud 上报事件（`560 KB` RSS、`0 B` Flash 磨损、`TLS_VERIFY=auto` 端到端 HTTP 200 验证）+ 原生 Rust 24/7 LAN 监控（`8.6 MB` RSS）+ Chaos 测试 `ip_forward=0 -> 1` 53.36 秒自愈。
 > * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。
 > * **更安全的 ARMv7 发布与路由器部署：** CI 传递 QEMU 测试失败状态，仅对 `v*` 标签创建 GitHub Release；可选路由器部署须通过可信 ref 和 canary 审批。
 > * **独立 LAN 转发恢复：** Shell 与 Rust supervisor 在 `ip_forward` 值严格为 `0` 时恢复为 `1`，不依赖 WAN 状态，并进行回读校验、遵守 `DRY_RUN`/Kill Switch。ZTE Deceive 卡死恢复已通过现场验证且无需重启。

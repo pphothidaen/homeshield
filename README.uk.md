@@ -8,7 +8,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,9 +29,10 @@ Ukrainian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Основні зміни — Останній реліз `v1.5.1` ([CHANGELOG](CHANGELOG.md))
-> * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
-> * **Стабільність RAM, квота 60/25/5/5/5 і Rust Recorder (`v1.4.3`):** Профіль за замовчуванням змінено на `hosts-balanced.txt` (175k доменів) з `MEM_GUARD` 20/30 МБ (`MemFree` 3.3 → 37.8 МБ, `/var` 59% → 16% на ZTE F6107A), додано квоту 60/25/5/5/5 + стиснення піддоменів і Rust DVR `IncidentRecorder` + 72-год LAN-монітор.
+> ### ✨ Основні зміни — Останній реліз `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> * **Пакет продуктивності автономного роутера (`v1.5.x` — перевірено на ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, нуль витоків IPv6 AAAA) + `hosts-balanced.txt` (175k доменів) + автозвільнення heap `dnsmasq` (48 МБ) + налаштування Kernel VM зменшили `dnsmasq` RSS **77.7 → 22.9 МБ (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** і підвищили `MemAvailable` **24.7 → 97.1 МБ (+3.9×)**.
+> * **Квота загроз 60/25/5/5/5 та Layer 2 Security DNS:** Пріоритет за рівнем ризику (P0 регіональне шахрайство/гемблінг 60%, P1 Malware/Phishing 25%, P2 телеметрія TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 реклама 5%) + стиснення піддоменів + опціональний Layer 2 DNS (`1.1.1.2` + `9.9.9.9` із резервом ISP).
+> * **100% автономна спостережуваність і Rust DVR Recorder:** Пряме надсилання Router → Axiom Cloud без збільшення ROM (`560 КБ` RSS, `0 Б` зносу Flash, HTTP 200 E2E) + Rust LAN-монітор (`8.6 МБ` RSS) + самовідновлення `ip_forward=0 -> 1` за 53.36 с.
 > * **Сумісність із PON 7.0:** Додано Factory Mode Protocol V3 (`re_rand=`), офлайн HTTP-симулятор, розпізнавання запитів BusyBox і зрозумілішу діагностику криптографії. Перевірка на реальному обладнанні PON 7.0 ще очікується.
 > * **Безпечніші ARMv7-релізи та розгортання на роутер:** CI передає помилки QEMU-тестів, створює GitHub Releases лише для тегів `v*` і захищає опційне розгортання довіреними refs та підтвердженням canary.
 > * **Незалежне відновлення пересилання LAN:** Наглядачі Shell і Rust відновлюють `ip_forward=1`, якщо значення точно `0`, незалежно від WAN, із перевіркою читання та захистом `DRY_RUN`/Kill Switch. Відновлення завислого ZTE Deceive підтверджено наживо без перезавантаження.

@@ -2,6 +2,12 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.2 (2026-12-22)
+
+### Complete Documentation Alignment & 16-Language Value Highlights
+- **16-Language README Selling-Point Highlights (`README*.md`):** Localized all 16 READMEs with field-verified `v1.5.x` metrics on ZTE F6107A (`MemAvailable` 24.7 -> 97.1 MB / +3.9x, `dnsmasq` RSS 77.7 -> 22.9 MB / -71%, `/var` tmpfs 59% -> 13% / -79%, `/userconfig` Flash 77% -> 33% / -57%, Zero IPv6 AAAA leak, 60/25/5/5/5 Thai/SEA P0 quota, Layer 2 Security DNS with AIS Playbox verification, and Standalone Router -> Axiom E2E HTTP 200).
+- **Operational & Evidence Docs Sync (`docs/PLAYBOOK.md`, `docs/APPENDIX.md`, `docs/HANDOFF.md`, `docs/router-internet-outage-2026-12-evidence.md`, `docs/router-recovery-system-design.md`):** Closed R-NEW1/R-NEW2/R-NEW11/R-NEW12 in the Playbook risk register, documented all new `v1.5.x` parameters (`HOSTS_DUAL_STACK`, `HOSTS_PACK_SIZE`, `DNSMASQ_MAX_RSS_KB`, `TUNE_KERNEL_VM`, `UPSTREAM_SECURITY_DNS`, `AXIOM_INGEST_URL`/`AXIOM_TOKEN`), and recorded full outage root-cause resolution and Wi-Fi physical layer findings.
+
 ## 1.5.1 (2026-12-22)
 
 ### Field Verification Fixes (Zero AAAA Leak, Release Binary Deploy & Embedded TLS Auto)

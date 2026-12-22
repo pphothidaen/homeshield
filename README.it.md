@@ -8,7 +8,7 @@ Italian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autonomo su Edge & Gateway Anti-Truffa per Reti Domestiche
 
-[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,9 +29,10 @@ Italian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Novità — Ultima release `v1.5.1` ([CHANGELOG](CHANGELOG.md))
-> * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
-> * **Stabilità RAM, Quota 60/25/5/5/5 e Registratore Rust (`v1.4.3`):** Profilo predefinito aggiornato a `hosts-balanced.txt` (175k domini) con `MEM_GUARD` 20/30 MB (`MemFree` 3,3 → 37,8 MB, `/var` 59% → 16% su ZTE F6107A), quota per gravità 60/25/5/5/5 + compressione sottodomini e `IncidentRecorder` DVR in Rust + monitor LAN 72 h.
+> ### ✨ Novità — Ultima release `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> * **Pacchetto Prestazioni Router Autonomo (`v1.5.x` — verificato su ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, zero leak IPv6 AAAA) + `hosts-balanced.txt` (175k domini) + rilascio automatico heap `dnsmasq` (48 MB) + tuning Kernel VM: riduce `dnsmasq` RSS **77,7 → 22,9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** e aumenta `MemAvailable` **24,7 → 97,1 MB (+3,9×)**.
+> * **Quota Minacce 60/25/5/5/5 e DNS Sicurezza Livello 2:** Priorità per gravità (P0 Truffe/Gioco d'azzardo regionali 60%, P1 Malware/Phishing 25%, P2 Telemetria TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 Pubblicità 5%) + compressione sottodomini + DNS Livello 2 opzionale (`1.1.1.2` + `9.9.9.9` con fallback ISP).
+> * **Osservabilità 100% Autonoma e DVR Rust:** Invio diretto Router → Axiom Cloud a zero overhead ROM (`560 KB` RSS, `0 B` usura Flash, HTTP 200 E2E) + monitor LAN Rust (`8,6 MB` RSS) + autoripristino `ip_forward=0 -> 1` in 53,36 s.
 > * **Compatibilità PON 7.0:** Aggiunti Factory Mode Protocol V3 (`re_rand=`), simulatore HTTP offline, rilevamento dei prompt BusyBox e diagnostica crittografica più chiara. La verifica su hardware PON 7.0 reale è ancora in sospeso.
 > * **Release ARMv7 e deploy router più sicuri:** CI propaga gli errori dei test QEMU, crea GitHub Release solo per tag `v*` e protegge il deploy router opzionale con ref attendibili e approvazione canary.
 > * **Ripristino indipendente dell'inoltro LAN:** I supervisor Shell e Rust ripristinano `ip_forward=1` quando il valore è esattamente `0`, indipendentemente dallo stato WAN, con verifica in lettura e protezioni `DRY_RUN`/Kill Switch. Il ripristino live del Deceive bloccato è stato verificato senza riavvio.

@@ -235,7 +235,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 | **Websites not loading (false-positive block)** | Run `python3 homeshield.py test --ip 192.168.1.1`, then `toggle` to `PAUSED` | Level 1 (`toggle`, `< 100 ms`), then whitelist domain | `touch /userconfig/homeshield.disable` |
 | **ZTE Deceive/Captive Mode (`10.10.10.10`, `ip_forward=0`, WAN `ppp0` up)** | Wait 2 ticks (~120s) for auto-heal or check `/var/tmp/homeshield-heal.log` & `/var/tmp/hs-forensics/`; apply Incident D Telnet fix (no reboot unless `cspd` re-injects) or set `DRY_RUN=1` to observe | `python3 homeshield.py reboot --ip 192.168.1.1` (only if `cspd` re-injects) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
 | **Firmware (`cspd`) overwrote `/var/tmp/hosts`** | Wait 5s for `Supervisor::tick()` auto-relink or run `python3 homeshield.py update --ip 192.168.1.1` | Level 1 (`toggle`) or Level 2 (`--engine shell`) | `touch /userconfig/homeshield.disable` |
-| **Low RAM / OOM pressure (`MemFree < 15 MB`, `dnsmasq` ~76 MB RSS)** | Check `grep MemFree /proc/meminfo` & `/var/tmp/hs-mem.log`; Memory Guard auto-pauses sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB) or run `toggle` | Switch to `--profile lite`/`medium` or Level 2 (`deploy --engine shell`) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
+| **Low RAM / OOM pressure (`MemAvailable < 20 MB`, `dnsmasq` > 48 MB RSS)** | Check `grep MemAvailable /proc/meminfo` & `/var/tmp/hs-mem.log`; `DNSMASQ_MAX_RSS_KB=49152` auto-reclaims `dnsmasq` heap; Memory Guard pauses sinkhole below `MEM_GUARD_LOW_KB` (`20000` KB) | Switch to `hosts-balanced.txt` (default) / `hosts-lite.txt` or Level 2 (`deploy --engine shell`) or Level 3 uninstall | `touch /userconfig/homeshield.disable` |
 | **Daemon crash loop (>3 crashes in 60s / `UNMANAGED`)** | Confirm automatic shell fallback (`adblock.sh` + `watchdog.sh`); inspect `/var/tmp/hs-forensics/` | Level 2 (`deploy --engine shell`) or Level 3 manual purge | `touch /userconfig/homeshield.disable` |
 | **Blocklist update silently failing / CDN blocked** | Verify `pphothidaen.github.io` (+ CNAME chain) in `config/whitelist.txt` & `/userconfig/whitelist.txt`; run `check` | Level 1 (`toggle`) or keep prior `/userconfig/adblock.hosts` | `touch /userconfig/homeshield.disable` |
 
@@ -253,7 +253,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- device 
 ### Incident C: Out-Of-Memory (OOM) Alarm on Router
 1. Verify RAM footprint and Memory Guard telemetry: `python3 homeshield.py status` and `cat /var/tmp/hs-mem.log` via Telnet (the log is capped at 288 lines).
 2. Check memory on router via Telnet: `cat /proc/meminfo | grep -E 'MemFree|MemAvailable'`.
-3. Under Phase 2, **Memory Guard** automatically pauses the sinkhole below `MEM_GUARD_LOW_KB` (`12000` KB / ~12 MB) and resumes only once available RAM recovers to `>= MEM_GUARD_RECOVER_KB` (`20000` KB / ~20 MB) — see [Section 12.1](#121-memory-telemetry-and-memory-guard-hysteresis).
+3. Under Phase 2 (`v1.4.3+`), **Memory Guard** automatically pauses the sinkhole below `MEM_GUARD_LOW_KB` (`20000` KB / ~20 MB) and resumes only once available RAM recovers to `>= MEM_GUARD_RECOVER_KB` (`30000` KB / ~30 MB) — see [Section 12.1](#121-memory-telemetry-and-memory-guard-hysteresis).
 4. If memory remains chronically tight (e.g., 218 MB ZTE F6107A), compile/deploy a `lite` or `medium` blocklist profile (`--profile lite`) or switch to shell engine: `python3 homeshield.py deploy --ip 192.168.1.1 --engine shell`.
 
 ### Incident D: ZTE Deceive/Captive Mode Stuck (All Domains Resolve to `10.10.10.10` or `ip_forward=0`)
@@ -580,15 +580,15 @@ Before promoting Phase 1.5 Hardening to production gateways, verify all 7 accept
 | **CH11** | No `crond` and read-only `/etc/inittab` (`rcS` + `getty` only) | **Confirmed** | Documented above; `watchdog.sh` G1 respawn loop is sole on-device supervisor; T1 remains strictly gated. |
 | **CH4/CH7** | `/proc/vmstat` exposes no `oom` counter (`dmesg` also absent) | **Confirmed** | Use `/var/tmp/hs-mem.log` telemetry trend (`MemAvailable`, `dnsmasq_rss`, `tmpfs_used`) as OOM proxy. |
 | **L3 DB** | `sendcmd 1 DB p PDTCTUSERINFO` -> `table not find` | **Falsified** | Removed firmware DB write from scope; Phase 1 `deceive.conf` + `iptables` auto-heal is the sole remediation path. |
-| **R-NEW1** | `/var/tmp` tmpfs at ~89% (`45.4 / 51.2 MB`: `hosts` 29.7 MB + `adblock.hosts` 16.3 MB) | **Active** | **tmpfs Capacity Guard** (`>85%` prunes `hs-forensics/snap-*` + warns; `>95%` pauses telemetry writes to preserve `deceive.conf` headroom). |
-| **R-NEW2** | `MemAvailable` ~16.5 MB (`dnsmasq_rss` ~76.4 MB) below `>25 MB` target | **Active** | Phase 2 **T0 = Lite/Medium Dual-Stack** prioritized alongside Memory Guard hysteresis (`MEM_GUARD_LOW_KB=12000`, `MEM_GUARD_RECOVER_KB=20000`). |
+| **R-NEW1** | `/var/tmp` tmpfs at ~89% (`45.4 / 51.2 MB`: `hosts` 29.7 MB + `adblock.hosts` 16.3 MB) | **Closed (v1.5.1)** | Dual-Stack Packed `hosts-balanced.txt` (`HOSTS_PACK_SIZE=9`) reduced `/var/tmp/hosts` to **6.56 MB (`13%` of `/var`)**; tmpfs Capacity Guard (`>85%` / `>95%`) remains active. |
+| **R-NEW2** | `MemAvailable` ~16.5 MB (`dnsmasq_rss` ~76.4 MB) below `>25 MB` target | **Closed (v1.5.1)** | Default `hosts-balanced.txt` + `DNSMASQ_MAX_RSS_KB=49152` auto-reclaim + Kernel VM tuning (`min_free_kbytes=4096`) raised `MemAvailable` to **97.1 MB** (`dnsmasq_rss` **22.9 MB**); Memory Guard hardened to `20000/30000` KB. |
 | **R-NEW4** | In-place `hosts` write corruption risk | **Closed** | In-place fallback disabled in `adblock.sh`; `apply_hosts()` aborts fail-safe when tmpfs space is below `2× src + 5 MiB`, preserving existing `/var/tmp/hosts`. |
 | **R-NEW5** | Stale `BACKUP_FILE` under C2 | **Closed** | 48h (`172,800s`) stale-blocklist detector with 1h rate-limit active in both Rust (`Supervisor::check_stale_blocklist`) and shell (`watchdog.sh` `check_stale_blocklist()`). |
 | **R-NEW6** | C4 race condition with `adblock.sh` | **Closed** | `watchdog.sh` `check_tmpfs_guard()` checks `homeshield.lock` before deleting `$RAM_HOSTS_FILE` at `>95%`. |
 | **R-NEW7** | RAM cache reclaim threshold mismatch | **Closed** | Aligned shell (`adblock.sh`) and Rust (`engine.rs`) reclaim threshold at `1 MiB` (`1,048,576` bytes). |
 | **R-NEW8/9/10** | Metric alignment (`1 MiB`), `homeshield.lock` scope, and `LAST_EPOCH_FILE` Flash wear | **Closed** | Verified by code inspection: both engines compare `ram_hosts_file >= 1 MiB`; `adblock.sh` acquires `homeshield.lock` on all mutating actions; `LAST_EPOCH_FILE` writes to Flash only when `flash_changed == 1`. |
-| **R-NEW11** | Compounding failure: R-NEW4 abort + R-NEW5 stale = frozen full blocklist (`~21 MiB` free < `~36 MiB` atomic update need on `51.2 MiB` tmpfs) | **Confirmed — Structural** | **T0 Lite/Medium Dual-Stack** is structurally required (not optional tuning) so `2× src + 5 MiB` fits inside `51.2 MiB` tmpfs. |
-| **R-NEW12** | Deployment gap between Phase 1.5 and Phase 2 (T0) freezes blocklist updates | **Active** | Deploy Phase 1.5 + Phase 2 (T0) **together in one rollout** (preferred); if split, enforce a **≤14-day T0 deployment deadline** and surface stale-blocklist status to the operator via `status` / `homeshield-heal.log`. |
+| **R-NEW11** | Compounding failure: R-NEW4 abort + R-NEW5 stale = frozen full blocklist (`~21 MiB` free < `~36 MiB` atomic update need on `51.2 MiB` tmpfs) | **Closed (v1.5.1)** | Default `hosts-balanced.txt` (`4.57 MiB` Flash / `6.56 MiB` packed `/var/tmp/hosts`) leaves **44.5 MiB free** on `51.2 MiB` tmpfs. |
+| **R-NEW12** | Deployment gap between Phase 1.5 and Phase 2 (T0) freezes blocklist updates | **Closed (v1.5.1)** | `hosts-balanced.txt` + `v1.5.1` daemon deployed and verified live on `192.168.1.1`. |
 
 ---
 
@@ -608,8 +608,13 @@ To prevent OOM kills of `dnsmasq` or router instability when memory runs low, Ho
 
 | Parameter | Default | Threshold Meaning | Action / Behavior |
 | :--- | :---: | :--- | :--- |
-| `MEM_GUARD_LOW_KB` | `12000` | Low-water mark (~12 MB available RAM) | When available RAM falls **below `12000` KB**, Memory Guard **pauses the DNS sinkhole** to reclaim blocklist memory and protect `dnsmasq` & router stability. |
-| `MEM_GUARD_RECOVER_KB` | `20000` | Recovery high-water mark (~20 MB available RAM) | While paused by Memory Guard, the sinkhole **remains paused** until available RAM recovers to **`>= 20000` KB**, preventing rapid pause/resume flapping near 12 MB. |
+| `MEM_GUARD_LOW_KB` | `20000` | Low-water mark (~20 MB available RAM) | When available RAM falls **below `20000` KB**, Memory Guard **pauses the DNS sinkhole** to reclaim blocklist memory and protect `dnsmasq` & router stability. |
+| `MEM_GUARD_RECOVER_KB` | `30000` | Recovery high-water mark (~30 MB available RAM) | While paused by Memory Guard, the sinkhole **remains paused** until available RAM recovers to **`>= 30000` KB**, preventing rapid pause/resume flapping near 20 MB. |
+| `DNSMASQ_MAX_RSS_KB` | `49152` | `dnsmasq` heap reclaim limit (48 MB) | Sends `SIGTERM` to oversized `dnsmasq` (rate-limited 1/hour) so firmware auto-respawns it in ~1s, reclaiming ~55 MB heap without rebooting. |
+| `HOSTS_DUAL_STACK` / `HOSTS_PACK_SIZE` | `1` / `9` | Dual-stack (`0.0.0.0` + `::`) 9 domains/line | Prevents IPv6 AAAA leaks on ZTE `dnsmasq` while cutting `/var/tmp/hosts` to ~6.56 MB (13% of `/var`). |
+| `TUNE_KERNEL_VM` | `1` | Kernel VM watermark tuning | Sets `min_free_kbytes=4096` and `vfs_cache_pressure=150` idempotently (0 KB ROM/RAM overhead). |
+| `UPSTREAM_SECURITY_DNS` | `0` (opt-in) | Layer 2 Cloud Security DNS | Prepends `1.1.1.2` + `9.9.9.9` (+ IPv6) into ZTE `default_resolv_proxy.conf`, keeping ISP DNS as fallback (verified with AIS Playbox). |
+| `AXIOM_INGEST_URL` / `AXIOM_TOKEN` | unset (opt-in) | Standalone Router → Axiom Shipper | Ships queued DVR incident snapshots from `/var/tmp/hs-forensics/incidents/` directly from router via `curl` (`TLS_VERIFY=auto`, `0 B` Flash wear). |
 
 #### Safety Control Interaction
 - **Kill Switch (`/userconfig/homeshield.disable`):** If the Kill Switch marker exists, Memory Guard **does not mutate** sinkhole state (no autonomous pause or resume).
@@ -622,7 +627,7 @@ To prevent OOM kills of `dnsmasq` or router instability when memory runs low, Ho
 `scripts/compile_blocklist.py` supports size-tiered **profiles** and a **Last-Known-Good (LKG) cache** so both low-RAM gateways and offline/degraded CDN builds remain safe and deterministic:
 
 #### Blocklist Profiles (`--profile {full,medium,balanced,lite}`)
-`compile_blocklist.py` ranks domains by 5-tier severity (`P0` Malware/Phishing/TIF/Fake → `P1` DoH/VPN/Canary Bypass → `P2` Thai/SEA & Gambling → `P3` Smart TV/IoT/OEM Telemetry → `P4` General Ads/Trackers) and applies multi-feed consensus strictly within `P4` so critical threats are never displaced under tight domain caps:
+`compile_blocklist.py` enforces a 5-tier **Per-Tier Quota (60/25/5/5/5)** + `collapse_redundant_subdomains()` — `P0` Thai/SEA Scam & Gambling (60%) → `P1` Malware/Phishing/TIF/Fake (25%) → `P2` Smart TV/IoT/OEM Telemetry (5%) → `P3` Anti-Bypass DoH/VPN/Canary (5%) → `P4` High-Consensus Ads/Trackers (5%) — with priority spillover redistribution so no threat tier is starved under tight domain caps:
 
 | Profile | Domain Cap | Target Gateways & CDN Endpoint | Operational Intent |
 | :--- | :---: | :--- | :--- |
@@ -702,7 +707,7 @@ df -k /userconfig /var/tmp
 
 **24-Hour Pass Criteria:**
 - `/var/tmp/hs-mem.log` increments every 300s and stays `<= 288` lines in tmpfs.
-- Available RAM stays cleanly above `MEM_GUARD_LOW_KB` (`12000` KB) under peak household load (or `[DRY_RUN]` Memory Guard triggers only when RAM legitimately dips below 12 MB).
+- Available RAM stays cleanly above `MEM_GUARD_LOW_KB` (`20000` KB) under peak household load (or `[DRY_RUN]` Memory Guard triggers only when RAM legitimately dips below 20 MB).
 - `/var/tmp/homeshield-heal.log` shows zero spurious false-positive heal/`AUTO_REBOOT` decisions while WAN is healthy.
 - `/var/tmp/hs-forensics/` contains at most 3 snapshots and `/userconfig/` usage remains unchanged.
 

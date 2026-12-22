@@ -60,7 +60,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
-| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.4.2) | Maintainers, contributors |
+| [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.5.2) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |
 | [docs/zte-f6107a-third-party-research.md](zte-f6107a-third-party-research.md) | Assessment of three F6107A community repositories: provenance, claims, contradictions, and safety rules | Maintainers, operators |
@@ -97,7 +97,7 @@ flowchart LR
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `PRIMARY_CDN_URL` | GitHub Pages URL | Tier 0 pre-compiled hosts.txt (fastest path) |
+| `PRIMARY_CDN_URL` | GitHub Pages URL (`hosts-balanced.txt`) | Tier 0 pre-compiled 175k balanced profile with 60/25/5/5/5 threat quota |
 | `BLOCKLIST_URLS` | 29 raw GitHub URLs | Fallback multi-source feeds (Ad/Scam/Thai-SEA/IoT/PC Telemetry) |
 | `UPDATE_INTERVAL_SECONDS` | `86400` (24h) | Autonomous sync cadence |
 | `BLOCK_DOT` | `1` | Block DNS-over-TLS (`TCP/853`) & DNS-over-QUIC (`UDP/853`) |
@@ -105,6 +105,12 @@ flowchart LR
 | `BLOCK_APPLE_PRIVATE_RELAY` | `1` | Block Apple iCloud Private Relay |
 | `LAN_BRIDGE_IFACE` | `"br0"` | LAN bridge interface for `iptables` / `ip6tables` rules |
 | `TLS_VERIFY` | `"auto"` | TLS verification mode for `curl` (`"auto"`, `"1"` strict, `"0"` insecure) |
+| `MEM_GUARD_LOW_KB` / `RECOVER_KB` | `20000` / `30000` | Memory Guard hysteresis thresholds (kB) |
+| `DNSMASQ_MAX_RSS_KB` | `49152` (48 MB) | Auto-reclaim oversized `dnsmasq` heap via SIGTERM (1/hour cooldown) |
+| `HOSTS_DUAL_STACK` / `HOSTS_PACK_SIZE` | `1` / `9` | Dual-stack (`0.0.0.0` + `::`) packed 9 domains/line (zero IPv6 leak, 79% less tmpfs) |
+| `TUNE_KERNEL_VM` | `1` | Idempotent `min_free_kbytes=4096` + `vfs_cache_pressure=150` tuning |
+| `UPSTREAM_SECURITY_DNS` | `0` (opt-in) | Prepend `1.1.1.2` + `9.9.9.9` (+ IPv6) to ZTE `default_resolv_proxy.conf` with ISP fallback |
+| `AXIOM_INGEST_URL` / `AXIOM_TOKEN` | unset (opt-in) | Standalone Router → Axiom Cloud DVR incident shipping (0 KB ROM/TLS overhead) |
 | `ENABLE_TTY_DISPLAY_HOOK` | `0` | Opt-in `/dev/ttyACM0` display power hook (`0` disabled by default) |
 | `ENABLE_LEGACY_SUBNET_BRIDGE` | `0` | Opt-in legacy `192.168.168.0/24` bridge & NAT rules (`0` disabled) |
 
@@ -249,10 +255,13 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.4.2)
+## ✅ Recent Engineering Improvements (v1.5.2)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
+| Standalone Router Performance Pack | **v1.5.0–v1.5.2 field-verified on ZTE F6107A**: Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero IPv6 AAAA leak) + `hosts-balanced.txt` + `dnsmasq` Heap Auto-Reclaim (48 MB) + Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) — `MemAvailable` 24.7 → **97.1 MB (+3.9×)**, `dnsmasq` RSS 77.7 → **22.9 MB (-71%)**, `/var` 59% → **13% (-79%)**, `/userconfig` 77% → **33% (-57%)** | **Implemented & Field-Verified** |
+| Outcome-Driven Threat Priority | **60/25/5/5/5 Per-Tier Quota + Subdomain Compression (`compile_blocklist.py`)**: P0 Thai/SEA Scam & Gambling (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Ads (5%) + opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback, AIS Playbox verified) | **Implemented & Field-Verified** |
+| Standalone DVR Recorder & Axiom | **Zero-ROM-Overhead Router → Axiom Direct Shipper (`recorder.rs`, `supervisor.rs`)** + **Native Rust `homeshield monitor`** (8.6 MB RSS): RAM ring-buffer + tmpfs store-and-forward (max 5 files, `0 B` Flash wear, `TLS_VERIFY=auto`, E2E HTTP 200 verified) | **Implemented & Field-Verified** |
 | PON 7.0 Factory Mode | **Protocol V3 (`re_rand=`) and offline simulator** with sanitized firmware snapshot and compatibility coverage; live hardware validation remains pending | **Implemented; hardware verification pending** |
 | Release Documentation | **Multi-language release alignment**: all 16 localized README badges and “Latest Release” highlights link to the newest `CHANGELOG.md` entry; the enforced docs-sync hook prevents drift | **Implemented** |
 | CI/CD & Router Recovery | **v1.4.0 hardening**: ARMv7 pipeline propagates QEMU test failures, limits releases to version tags, and protects opt-in router deployment; watchdog and Rust supervisor independently restore exact `ip_forward=0` | **Implemented** |
@@ -265,4 +274,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-18 | HomeShield v1.5.1*
+*Updated: 2026-12-22 | HomeShield v1.5.2*

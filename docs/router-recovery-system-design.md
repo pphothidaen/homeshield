@@ -1,6 +1,6 @@
 # Router Recovery System Design
 
-**Status:** Proposed operational design; local `ip_forward` guard is implemented and tested, but not deployed  
+**Status:** Deployed & field-verified on `192.168.1.1` (`v1.5.1+`): `ip_forward=0 -> 1` Chaos-tested (53.36s), `dnsmasq` Heap Auto-Reclaim (77.7 -> 22.9 MB), Kernel VM tuning (`min_free_kbytes=4096`), Dual-Stack Packed `hosts-balanced.txt`, and Standalone Router → Axiom DVR Shipper (HTTP 200 E2E)
 **Scope:** ZTE F6107A / HomeShield recurring Internet interruptions, especially 23:00–01:00 ICT  
 **Primary objective:** Recover proven local forwarding faults quickly without masking firmware/ISP causes, causing reboots, or losing incident evidence.
 

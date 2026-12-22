@@ -8,7 +8,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Khiên Cyber-Shield Tự Động ở Edge & Cổng Chống Lừa Đảo cho Mạng Nhà
 
-[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.2-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,9 +29,10 @@ Vietnamese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.5.1` ([CHANGELOG](CHANGELOG.md))
-> * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
-> * **Ổn định RAM, Hạn mức 60/25/5/5/5 & Rust Recorder (`v1.4.3`):** Chuyển mặc định sang `hosts-balanced.txt` (175k tên miền) với `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% trên ZTE F6107A), thêm hạn mức ưu tiên 60/25/5/5/5 + nén tên miền phụ, cùng Rust DVR `IncidentRecorder` và giám sát LAN 72 giờ.
+> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.5.2` ([CHANGELOG](CHANGELOG.md))
+> * **Gói tối ưu hiệu năng Router độc lập (`v1.5.x` — kiểm chứng thực tế trên ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, không rò rỉ IPv6 AAAA) + `hosts-balanced.txt` (175k tên miền) + tự giải phóng heap `dnsmasq` (48 MB) + tinh chỉnh Kernel VM giúp giảm `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** và tăng `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
+> * **Hạn mức ưu tiên mối đe dọa 60/25/5/5/5 & DNS bảo mật Lớp 2:** Bảo vệ theo mức độ rủi ro (P0 Lừa đảo/Cờ bạc ĐNA 60%, P1 Mã độc/Phishing 25%, P2 Smart TV/IoT 5%, P3 Chống vượt DoH/VPN 5%, P4 Quảng cáo 5%) + nén tên miền phụ + DNS Lớp 2 tùy chọn (`1.1.1.2` + `9.9.9.9` giữ dự phòng ISP).
+> * **Quan sát độc lập 100% trên Router & Rust DVR Recorder:** Gửi sự cố trực tiếp Router → Axiom Cloud không phình ROM (`560 KB` RSS, `0 B` ghi Flash, xác thực E2E HTTP 200) + Rust LAN Monitor (`8.6 MB` RSS) + tự phục hồi `ip_forward=0 -> 1` trong 53.36 giây.
 > * **Tương thích PON 7.0:** Bổ sung Factory Mode Protocol V3 (`re_rand=`), bộ mô phỏng HTTP offline, nhận diện prompt BusyBox và chẩn đoán mã hóa rõ hơn. Việc xác minh trên thiết bị PON 7.0 thực tế vẫn đang chờ.
 > * **Bản phát hành ARMv7 và triển khai router an toàn hơn:** CI truyền đúng lỗi kiểm thử QEMU, chỉ tạo GitHub Release cho tag `v*` và bảo vệ triển khai router tùy chọn bằng ref đáng tin cậy cùng phê duyệt canary.
 > * **Khôi phục chuyển tiếp LAN độc lập:** Bộ giám sát Shell và Rust đặt lại `ip_forward=1` khi giá trị chính xác là `0`, không phụ thuộc WAN, có xác minh đọc lại và tuân thủ `DRY_RUN`/Kill Switch. Khôi phục Deceive bị kẹt trên ZTE đã được xác nhận thực tế mà không cần khởi động lại.
