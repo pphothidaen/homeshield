@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.5.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.5.5` ([CHANGELOG](CHANGELOG.md))
 > * **独立路由器性能优化包（`v1.5.x` — ZTE F6107A 实测验证）：** 双栈压缩 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`，零 IPv6 AAAA 泄漏）+ `hosts-balanced.txt`（175k 域名）+ `dnsmasq` 堆内存自动回收（48 MB）+ 内核 VM 调优，使 `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**、`/var` tmpfs **59% → 13% (-79%)**、`/userconfig` Flash **77% → 33% (-57%)**、`MemAvailable` **24.7 → 97.1 MB (+3.9×)**。
 > * **60/25/5/5/5 风险分级配额与二层安全 DNS：** 按实际威胁优先级保障拦截（P0 泰/东南亚诈骗赌博 60%、P1 恶意/钓鱼 25%、P2 智能电视/IoT 遥测 5%、P3 防绕过 DoH/VPN 5%、P4 高共识广告 5%）+ 子域名压缩 + 可选二层安全 DNS（`1.1.1.2` + `9.9.9.9` 保留 ISP 回退，已验证兼容 AIS Playbox）。
 > * **100% 路由器独立可观测性与 Rust DVR 记录器：** 零 ROM 开销直连 Axiom Cloud 上报事件（`560 KB` RSS、`0 B` Flash 磨损、`TLS_VERIFY=auto` 端到端 HTTP 200 验证）+ 原生 Rust 24/7 LAN 监控（`8.6 MB` RSS）+ Chaos 测试 `ip_forward=0 -> 1` 53.36 秒自愈。

@@ -22,3 +22,12 @@ DoD is an execution requirement, not a report-only checklist. At the start of ea
 - Deploy and verify production when the change affects production behavior. For documentation-only or otherwise non-production changes, confirm router health and record why binary redeployment is not applicable.
 - If an applicable step needs unavailable credentials, runner/environment configuration, external service recovery, or explicit approval, complete independent work first and report the precise blocked step with evidence. Do not claim DoD completion while any applicable criterion remains unverified.
 - At handoff, mark each criterion **PASS**, **N/A with reason**, or **BLOCKED with evidence**, including links or artifacts for CI, tags, and deployment confirmation.
+
+## Mandatory Post-Task Closeout & Branch Cleanup (Always Required)
+
+At the closeout of **every** task, the following actions are mandatory without exception:
+
+1. **Consolidate & Clean Working Tree:** Commit all completed work onto `main` (leave `git status --short` completely empty; ignore local machine symlinks/secrets in `.gitignore`).
+2. **Full AI-SDLC / SDLC / CI-CD & 16-Language Docs Sync:** Bump the semantic version (`CHANGELOG.md`, `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`), update all 16 `README*.md` with localized selling-point highlights, sync related docs (`docs/APPENDIX.md`, `docs/HANDOFF.md`, `docs/PLAYBOOK.md`, etc.), pass `.agents/scripts/check_docs_sync.sh` and `.agents/scripts/check_code_scanning.sh` (`0` open alerts), create & push annotated tag `vX.Y.Z`, and watch CI/CD green.
+3. **Single-Branch Cleanup (`origin/main` Only):** Delete all non-`main` branches (local & remote) and ambiguous tags (`git branch -d`, `git push origin --delete <branch>`, `git fetch --prune origin`) so ONLY `main` / `origin/main` remains (`git ls-remote --heads origin` shows only `refs/heads/main`).
+4. **Production Health Confirmation:** Confirm production router health on `192.168.1.1` (`STATUS: ACTIVE` and `ROUTER_AUTONOMY: FULLY_AUTONOMOUS`; deploy new binary via `scripts/deploy-to-router.sh` whenever runtime code/config changed).

@@ -8,7 +8,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Основні зміни — Останній реліз `v1.5.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Основні зміни — Останній реліз `v1.5.5` ([CHANGELOG](CHANGELOG.md))
 > * **Пакет продуктивності автономного роутера (`v1.5.x` — перевірено на ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, нуль витоків IPv6 AAAA) + `hosts-balanced.txt` (175k доменів) + автозвільнення heap `dnsmasq` (48 МБ) + налаштування Kernel VM зменшили `dnsmasq` RSS **77.7 → 22.9 МБ (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** і підвищили `MemAvailable` **24.7 → 97.1 МБ (+3.9×)**.
 > * **Квота загроз 60/25/5/5/5 та Layer 2 Security DNS:** Пріоритет за рівнем ризику (P0 регіональне шахрайство/гемблінг 60%, P1 Malware/Phishing 25%, P2 телеметрія TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 реклама 5%) + стиснення піддоменів + опціональний Layer 2 DNS (`1.1.1.2` + `9.9.9.9` із резервом ISP).
 > * **100% автономна спостережуваність і Rust DVR Recorder:** Пряме надсилання Router → Axiom Cloud без збільшення ROM (`560 КБ` RSS, `0 Б` зносу Flash, HTTP 200 E2E) + Rust LAN-монітор (`8.6 МБ` RSS) + самовідновлення `ip_forward=0 -> 1` за 53.36 с.

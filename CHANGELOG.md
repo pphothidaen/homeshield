@@ -2,6 +2,11 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.5 (2026-12-22)
+
+### Mandatory Post-Task Closeout & Single-Branch Governance
+- **Always-On Post-Task Closeout Rule (`.gemini/rules/definition-of-done.md`, `CONTRIBUTING.md`):** Mandated that every task closeout must consolidate all work onto `main`, complete the full AI-SDLC / SDLC / CI-CD release & 16-language README highlight sync, delete all non-`main` branches/ambiguous tags so only `origin/main` remains, and confirm `192.168.1.1` health.
+
 ## 1.5.4 (2026-12-22)
 
 ### Repository Consolidation, Strangler Canary & Branch Hygiene

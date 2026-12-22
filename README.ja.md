@@ -8,7 +8,7 @@ Japanese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### ホームネットワーク向け自動エッジサイバーシールド＆詐欺対策ゲートウェイ
 
-[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Japanese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ ハイライト — 最新リリース `v1.5.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ハイライト — 最新リリース `v1.5.5` ([CHANGELOG](CHANGELOG.md))
 > * **スタンドアロンルーター性能パック（`v1.5.x` — ZTE F6107A 実機検証済み）：** デュアルスタック圧縮 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`、IPv6 AAAA リークゼロ）+ `hosts-balanced.txt`（175k）+ `dnsmasq` ヒープ自動解放（48 MB）+ カーネル VM 調整により、`dnsmasq` RSS **77.7→22.9 MB (-71%)**、`/var` tmpfs **59%→13% (-79%)**、Flash **77%→33% (-57%)**、`MemAvailable` **24.7→97.1 MB (+3.9×)** を達成。
 > * **60/25/5/5/5 脅威優先クォータ & 第2層セキュリティ DNS：** 深刻度優先の配分（P0 地域詐欺・違法賭博 60%、P1 マルウェア/フィッシング 25%、P2 TV/IoT テレメトリ 5%、P3 DoH/VPN 迂回防止 5%、P4 広告 5%）+ サブドメイン圧縮 + オプション第2層 DNS（`1.1.1.2` + `9.9.9.9`、ISP フォールバック付き）。
 > * **100% ルーター完結型 DVR レコーダー & Axiom 連携：** 追加 ROM コストゼロのルーター→Axiom 直接送信（`560 KB` RSS、Flash 書き込み `0 B`、HTTP 200 実機確認）+ ネイティブ Rust LAN 監視（`8.6 MB` RSS）+ `ip_forward=0 -> 1` 53.36秒自動復旧。

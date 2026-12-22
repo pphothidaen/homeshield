@@ -8,7 +8,7 @@ Uzbek translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Avtonom Edge Kiber-Qalqon & Uy Tarmoqlari uchun Anti-Fraud Geteyi
 
-[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Uzbek translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.5.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.5.5` ([CHANGELOG](CHANGELOG.md))
 > * **Mustaqil Router Samaradorlik Paketi (`v1.5.x` — ZTE F6107A da tasdiqlangan):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, nol IPv6 AAAA sizishi) + `hosts-balanced.txt` (175k domen) + `dnsmasq` heap avto-tozalash (48 MB) + Kernel VM sozlash: `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)**, `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
 > * **60/25/5/5/5 Tahdid Uluv Kvota va 2-qatlam Xavfsiz DNS:** Xavf darajasi bo'yicha himoya (P0 Hududiy firibgarlik/qimor 60%, P1 Malware/Phishing 25%, P2 TV/IoT telemetriya 5%, P3 DoH/VPN anti-bypass 5%, P4 Reklama 5%) + subdomen siqish + ixtiyoriy Layer 2 DNS (`1.1.1.2` + `9.9.9.9`, ISP zaxira bilan).
 > * **100% Mustaqil Router Kuzatuvi va Rust DVR Recorder:** ROM oshirmasdan Router → Axiom Cloud to'g'ridan-to'g'ri yuborish (`560 KB` RSS, `0 B` Flash yeyilishi, HTTP 200 E2E) + Rust LAN Monitor (`8.6 MB` RSS) + `ip_forward=0 -> 1` 53.36 s da avto-tiklanish.

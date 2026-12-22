@@ -86,6 +86,15 @@ DoD is an execution requirement, not a reporting-only checklist. For every task,
 
 Before handoff, report each criterion as **PASS**, **N/A with reason**, or **BLOCKED with evidence**, and link the relevant CI run, tag, deployment confirmation, or local validation output. A clean worktree and completed record are required before claiming a release is complete.
 
+### Mandatory Post-Task Closeout & Branch Cleanup
+
+At the closeout of **every** task, the assignee must:
+
+1. Commit all completed work onto `main` (`git status --short` must be empty; local symlinks/secrets ignored in `.gitignore`).
+2. Complete the full AI-SDLC / SDLC / CI-CD workflow: bump semantic version (`CHANGELOG.md`, `pyproject.toml`, `rust/Cargo.toml`, `rust/Cargo.lock`), update all 16 `README*.md` with localized selling-point highlights, sync related docs, pass `check_docs_sync.sh` and `check_code_scanning.sh` (`0` open alerts), push `vX.Y.Z` tag, and watch CI/CD green.
+3. Delete all non-`main` branches (local & remote) and ambiguous tags (`git branch -d`, `git push origin --delete <branch>`, `git fetch --prune origin`) so ONLY `main` / `origin/main` remains.
+4. Confirm production router health on `192.168.1.1` (`STATUS: ACTIVE` and `ROUTER_AUTONOMY: FULLY_AUTONOMOUS`).
+
 ## Appendix: Secrets & API Key Resolution
 
 When scripts, CI/CD checks, or operational tasks require API keys or secrets (e.g., `GITHUB_API_KEY`, `GH_TOKEN`, router credentials), resolve them in the following order of precedence:

@@ -8,7 +8,7 @@ French translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autonome en Edge & Passerelle Anti-Arnaque pour Réseaux Domestiques
 
-[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ French translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Points forts — Dernière version `v1.5.4` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Points forts — Dernière version `v1.5.5` ([CHANGELOG](CHANGELOG.md))
 > * **Pack de Performance Routeur Autonome (`v1.5.x` — vérifié sur ZTE F6107A) :** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, zéro fuite IPv6 AAAA) + `hosts-balanced.txt` (175k domaines) + récupération auto du heap `dnsmasq` (48 Mo) + réglage Kernel VM : réduit `dnsmasq` RSS **77,7 → 22,9 Mo (-71 %)**, `/var` tmpfs **59 % → 13 % (-79 %)**, Flash **77 % → 33 % (-57 %)** et porte `MemAvailable` de **24,7 à 97,1 Mo (+3,9×)**.
 > * **Quota de Menaces 60/25/5/5/5 & DNS Sécurisé Couche 2 :** Priorité par gravité (P0 Arnaques/Jeux régionaux 60 %, P1 Malware/Phishing 25 %, P2 Télémétrie TV/IoT 5 %, P3 Anti-contournement DoH/VPN 5 %, P4 Pubs 5 %) + compression de sous-domaines + DNS Couche 2 optionnel (`1.1.1.2` + `9.9.9.9` avec secours FAI).
 > * **Observabilité 100 % Autonome & DVR Rust :** Envoi direct Routeur → Axiom Cloud sans surcoût ROM (`560 Ko` RSS, `0 o` d'usure Flash, HTTP 200 E2E) + moniteur LAN Rust (`8,6 Mo` RSS) + auto-guérison `ip_forward=0 -> 1` en 53,36 s.
