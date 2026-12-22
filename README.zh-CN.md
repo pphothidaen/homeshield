@@ -188,68 +188,64 @@ HomeShield 采用**云端预编译与边缘零跳数拦截的解耦架构**：
 
 ```mermaid
 graph TD
-    %% Tier 0 Cloud Edge
-    subgraph Tier0["☁️ Tier 0 云端边缘 — GitHub Actions 每日任务"]
-        T0A["📥 聚合 29 大权威情报源\n全网广告 / 泰东南亚 / 全终端 IoT 遥测"]
-        T0B["🔄 过滤清洗 285,000+ 域名\n并应用白名单"]
-        T0C["🚀 发布 hosts.txt\n至 GitHub Pages 高速 CDN"]
+    subgraph Tier0["☁️ Tier 0 Cloud Edge — GitHub Actions Daily"]
+        T0A["📥 Pull 29 Live Feeds
+Ad / Scam / Thai-SEA / IoT / PC"]
+        T0B["🔄 Deduplicate 552,000+ → 175k Balanced
+60/25/5/5/5 Quota + Subdomain Pack"]
+        T0C["🚀 Publish CDN (hosts-balanced.txt)
+🔐 ARMv7 musl: Cosign + SLSA L3"]
         T0A --> T0B --> T0C
     end
-
-    %% Daily Pull
-    Tier0 -.->|"⬇️ 每日拉取 (86400s)"| Router
-
-    %% Router/Gateway
-    subgraph Router["🌐 宽带网关 / 路由器 — 中兴 ZTE · 华为 · 华硕 · OpenWrt / ARMv7 / dnsmasq"]
-        subgraph Daemon["⚙️ homeshield-daemon"]
-            D1["408 kB VmRSS Rust"]
-            D2["FNV-1a 闪存保护"]
-            D3["5 秒异常快速自愈"]
+    Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
+    subgraph Router["🌐 Stock ISP Router — No Flash ROM (ZTE · Huawei · ASUS · OpenWrt / ARMv7)"]
+        subgraph Daemon["⚙️ homeshield-daemon (/var/tmp + /userconfig/)"]
+            D1["🦀 408–560 kB VmRSS Rust
+0 B Flash Wear (FNV-1a Delta)"]
+            D2["🩹 Self-Heal: ip_forward=0→1 (53.36s)
+& ZTE Deceive DNAT (No Reboot)"]
+            D3["⚡ Heap Auto-Reclaim (48 MB)
+& Kernel VM Tuning"]
         end
-
-        subgraph IPTables["🔒 iptables & ip6tables 防绕过规则"]
-            IP4["IPv4: NAT 重定向\nUDP/TCP 53 → 本地 dnsmasq"]
-            IP6["IPv6: 转发拒绝\n53 端口 & TCP/UDP 853 (Anti-DoT/DoQ)"]
+        subgraph IPTables["🔒 iptables & ip6tables Anti-Bypass"]
+            IP4["IPv4: NAT REDIRECT
+UDP/TCP 53 → dnsmasq"]
+            IP6["IPv6: FORWARD REJECT
+port 53 / 853 (Anti-DoT)"]
         end
-
-        subgraph Dnsmasq["🛡️ dnsmasq 双栈 DNS 沉洞"]
-            DS1["🚫 恶意域名 → 0.0.0.0 与 ::"]
-            DS2["✅ 白名单域名 → 正常转发 WAN 口"]
+        subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Packed (9/line, 22.9 MB RSS)"]
+            DS1["🚫 Blocked → 0.0.0.0 & ::
+Zero IPv6 AAAA Leak"]
+            DS2["✅ Allowed → Opt-in Layer 2 DNS
+1.1.1.2 + 9.9.9.9 (ISP Fallback)"]
         end
     end
-
-    %% Client Devices
-    subgraph Clients["📱 受保护终端设备"]
-        Mobile["💻 手机与 PC 客户端\niOS · Android · Mac\n无需任何设置与 App"]
-        SmartTV["📺 智能电视 / Android TV\n索尼 · TCL · 小米等\n彻底阻断设备遥测"]
+    subgraph Obs["📡 Standalone Observability & DVR"]
+        AX["☁️ Axiom Cloud Direct Shipper
+(TLS_VERIFY=auto, 0 B Flash)"]
+        MON["🖥️ Native Rust 24/7 LAN Monitor
+(8.6 MB RSS, Optional)"]
     end
-
-    %% CleanYourTV Companion
-    subgraph Companion["🖥️ CleanYourTV 智能电视伴侣工具\n(工作站执行)"]
-        CYT1["🔍 DHCP 表全自动发现电视设备"]
-        CYT2["🧹 批量冻结 1,100+ 预装广告与遥测应用"]
-        CYT3["💾 自动备份与一键原样回滚脚本生成"]
+    subgraph Clients["📱 Protected LAN Devices"]
+        Mobile["💻 Mobile & PC
+iOS · Android · Mac · Windows"]
+        SmartTV["📺 Smart TV / IoT / IPTV
+Telemetry Blocked · AIS Playbox Safe"]
     end
-
-    %% Connections
-    Daemon -->|"🔐 防绕过规则强制执行"| IPTables
-    IPTables -->|"↩️ DNS 流量重定向"| Dnsmasq
-    Dnsmasq -->|"沉洞 / 转发"| Mobile
-    Dnsmasq -->|"沉洞 / 转发"| SmartTV
-    SmartTV -.->|"📡 ADB over LAN"| Companion
-
-    %% Styling
+    Daemon -->|"🔐 Anti-bypass"| IPTables
+    IPTables -->|"↩️ DNS redirect"| Dnsmasq
+    Dnsmasq -->|"Sinkhole / Forward"| Mobile
+    Dnsmasq -->|"Sinkhole / Forward"| SmartTV
+    Daemon -.->|"📤 DVR Incidents"| AX
+    MON -.->|"🔍 LAN Probes"| Router
     classDef tier0 fill:#e3f2fd,stroke:#1565c0,stroke-width:2px,color:#0d47a1
     classDef router fill:#fff8e1,stroke:#f57f17,stroke-width:2px,color:#e65100
-    classDef daemon fill:#fff3e0,stroke:#ef6c00,stroke-width:1px,color:#bf360c
+    classDef obs fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px,color:#4a148c
     classDef client fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b5e20
-    classDef companion fill:#fce4ec,stroke:#ad1457,stroke-width:2px,color:#880e4f
-
     class Tier0 tier0
-    class Router router
-    class Daemon,IPTables,Dnsmasq daemon
+    class Router,Daemon,IPTables,Dnsmasq router
+    class Obs,AX,MON obs
     class Mobile,SmartTV client
-    class Companion companion
 ```
 
 ---

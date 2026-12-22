@@ -1,69 +1,78 @@
 ```mermaid
 graph TD
-    %% Tier 0 Cloud Edge
-    subgraph Tier0["Tier 0 Cloud Edge (GitHub Actions)"]
-        T0A["Pre-compiles 29 Live Feeds\n(Ad/Scam/Thai/IoT/PC)"]
-        T0B["Deduplicates 285,865+ domains\n& applies Whitelist"]
-        T0C["Publishes daily to Tier 0 CDN\n(GitHub Pages)"]
+    %% Tier 0 Cloud Edge & Supply-Chain
+    subgraph Tier0["☁️ Tier 0 Cloud Edge — GitHub Actions Daily"]
+        T0A["📥 Pull 29 Live Feeds\nAd / Scam / Thai-SEA / IoT / PC"]
+        T0B["🔄 Deduplicate 552,000+ → 175k Balanced\n60/25/5/5/5 Quota + Subdomain Pack"]
+        T0C["🚀 Publish CDN (hosts-balanced.txt)\n🔐 ARMv7 musl: Cosign + SLSA L3"]
+        T0A --> T0B --> T0C
     end
 
     %% Daily Pull
-    Tier0 -.->|"Daily Pull (86400s)"| Router
+    Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
 
-    %% Router/Gateway
-    subgraph Router["Broadband Gateway / Router\n(ZTE, Huawei, ASUS, OpenWrt / ARMv7 / dnsmasq)"]
-        subgraph Daemon["homeshield-daemon"]
-            D1["408 kB VmRSS Rust"]
-            D2["FNV-1a Flash Delta"]
-            D3["5s Self-Healing"]
+    %% Router/Gateway (Stock Firmware / No Flash ROM)
+    subgraph Router["🌐 Stock ISP Router — No Flash ROM (ZTE · Huawei · ASUS · OpenWrt / ARMv7)"]
+        subgraph Daemon["⚙️ homeshield-daemon (RAM-First /var/tmp + /userconfig/)"]
+            D1["🦀 408–560 kB VmRSS Rust\n0 B Flash Wear (FNV-1a Delta)"]
+            D2["🩹 Self-Heal: ip_forward=0→1 (53.36s)\n& ZTE Deceive DNAT (No Reboot)"]
+            D3["⚡ Heap Auto-Reclaim (48 MB)\n& Kernel VM Tuning"]
         end
 
-        subgraph IPTables["iptables & ip6tables Anti-Bypass Rules"]
-            IP4["IPv4: NAT REDIRECT\nUDP/TCP 53 -> dnsmasq"]
+        subgraph IPTables["🔒 iptables & ip6tables Anti-Bypass"]
+            IP4["IPv4: NAT REDIRECT\nUDP/TCP 53 → dnsmasq"]
             IP6["IPv6: FORWARD REJECT\nport 53 / 853 (Anti-DoT)"]
         end
 
-        subgraph Dnsmasq["dnsmasq Dual-Stack Sinkhole"]
-            DS1["Blocks -> 0.0.0.0 & ::"]
-            DS2["Whitelist -> Forward to WAN"]
+        subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Packed (9/line, 22.9 MB RSS)"]
+            DS1["🚫 Blocked → 0.0.0.0 & ::\nZero IPv6 AAAA Leak"]
+            DS2["✅ Allowed → Opt-in Layer 2 DNS\n1.1.1.2 + 9.9.9.9 (ISP Fallback)"]
         end
     end
 
+    %% Observability & LAN Monitor
+    subgraph Obs["📡 Standalone Observability & DVR"]
+        AX["☁️ Axiom Cloud Direct Shipper\n(TLS_VERIFY=auto, 0 B Flash)"]
+        MON["🖥️ Native Rust 24/7 LAN Monitor\n(8.6 MB RSS, Optional)"]
+    end
+
     %% Client Connections
-    subgraph Clients["Client Devices"]
-        Mobile["Mobile & PC Clients\n- iOS, Android, Mac\n- Zero Configuration"]
-        SmartTV["Smart TV / Android\n- Sony, TCL, Mi TV\n- Telemetry Blocked"]
+    subgraph Clients["📱 Protected LAN Devices"]
+        Mobile["💻 Mobile & PC\niOS · Android · Mac · Windows\nZero Configuration"]
+        SmartTV["📺 Smart TV / IoT / IPTV\nTelemetry Blocked · AIS Playbox Safe"]
     end
 
     %% CleanYourTV Companion
-    subgraph Companion["CleanYourTV Companion (Workstation Python CLI)"]
-        CYT1["Zero-touch DHCP discovery"]
-        CYT2["Debloats 1,100+ telemetry\n& ad packages"]
-        CYT3["Auto-creates backup\n& standalone rollback"]
+    subgraph Companion["🧹 CleanYourTV Companion (Optional LAN ADB)"]
+        CYT1["Zero-touch DHCP discovery\nDebloat 1,100+ OEM packages"]
     end
 
     %% Connections
-    Daemon -->|"Anti-bypass\nenforcement"| IPTables
-    IPTables -->|"DNS redirection"| Dnsmasq
+    Daemon -->|"🔐 Anti-bypass"| IPTables
+    IPTables -->|"↩️ DNS redirect"| Dnsmasq
     Dnsmasq -->|"Sinkhole / Forward"| Mobile
     Dnsmasq -->|"Sinkhole / Forward"| SmartTV
+    Daemon -.->|"📤 DVR Incidents"| AX
+    MON -.->|"🔍 LAN Probes"| Router
     SmartTV -.->|"ADB over LAN"| Companion
 
     %% Styling
     classDef tier0 fill:#e3f2fd,stroke:#1565c0,stroke-width:2px,color:#0d47a1
     classDef router fill:#fff8e1,stroke:#f57f17,stroke-width:2px,color:#e65100
+    classDef obs fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px,color:#4a148c
     classDef client fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b5e20
     classDef companion fill:#fce4ec,stroke:#ad1457,stroke-width:2px,color:#880e4f
 
     class Tier0 tier0
     class Router,Daemon,IPTables,Dnsmasq router
+    class Obs,AX,MON obs
     class Mobile,SmartTV client
     class Companion companion
 ```
 
-**HomeShield Architecture — Decoupled Zero-Hop Edge Architecture**
+**HomeShield Architecture — Decoupled Zero-Hop Edge Architecture (`v1.5.5`)**
 
-The router handles network-wide DNS interception with zero hops, while Smart TV debloating runs as an independent companion utility over LAN ADB.
+Runs directly on ISP **Stock Firmware (No Flash ROM)** in RAM (`/var/tmp`) with isolated state in `/userconfig/` (`< 30s` factory uninstall). The router handles network-wide Dual-Stack DNS interception, self-healing, and direct Axiom Cloud incident shipping, while LAN monitoring and Smart TV debloating run as optional companions.
 
 ---
 
@@ -71,12 +80,14 @@ The router handles network-wide DNS interception with zero hops, while Smart TV 
 
 | Stage | Component | Key Operation |
 |-------|-----------|---------------|
-| **Tier 0** | GitHub Actions | Pull 29 feeds → Deduplicate 285k+ domains → Apply whitelist → Publish to CDN |
-| **Daily Sync** | Router Daemon | HTTP pull every 86400s → FNV-1a delta check → Atomic memory swap |
+| **Tier 0** | GitHub Actions | Pull 29 feeds → Deduplicate 552k+ → 175k balanced (`60/25/5/5/5`) → Publish CDN + Cosign/SLSA L3 ARMv7 binaries |
+| **Daily Sync** | Router Daemon | HTTP pull every 86400s → FNV-1a delta check (`0 B` Flash wear) → Atomic RAM swap (`/var/tmp`) |
+| **Self-Heal & Tuning** | Rust Supervisor | WAN-independent `ip_forward=0→1` recovery (`53.36s`), ZTE Deceive DNAT recovery, `dnsmasq` 48 MB heap auto-reclaim, Kernel VM tuning |
 | **Enforcement** | iptables/ip6tables | IPv4 REDIRECT 53→dnsmasq \| IPv6 REJECT 53/853 (Anti-DoT) |
-| **Resolution** | dnsmasq | Blocked→`0.0.0.0`/`::` \| Whitelisted→Forward to WAN |
-| **Clients** | All LAN devices | Zero-config protection (Mobile, PC, Smart TV, IoT) |
-| **Companion** | CleanYourTV CLI | ADB discovery → Debloat 1,100+ packages → Auto-rollback script |
+| **Resolution** | dnsmasq (Packed 9/line) | Blocked→`0.0.0.0`/`::` (Zero AAAA leak, `22.9 MB` RSS) \| Allowed→Opt-in Layer 2 DNS (`1.1.1.2` + `9.9.9.9` + ISP fallback) |
+| **Observability** | Axiom & LAN Monitor | Direct Router → Axiom Cloud DVR shipping (`560 KB` RSS, `0 B` Flash) + optional Rust 24/7 LAN Monitor (`8.6 MB` RSS) |
+| **Clients** | All LAN devices | Zero-config protection (Mobile, PC, Smart TV, IoT; AIS Playbox verified safe) |
+| **Companion** | CleanYourTV CLI | Optional ADB discovery → Debloat 1,100+ OEM packages → Auto-rollback script |
 
 ---
 

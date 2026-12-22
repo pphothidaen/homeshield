@@ -197,68 +197,64 @@ HomeShield employs a **Decoupled, Zero-Hop Edge Architecture**. The router handl
 
 ```mermaid
 graph TD
-    %% Tier 0 Cloud Edge
     subgraph Tier0["☁️ Tier 0 Cloud Edge — GitHub Actions Daily"]
-        T0A["📥 Pull 29 Live Feeds\nAd / Scam / Thai-SEA / IoT / PC Telemetry"]
-        T0B["🔄 Deduplicate 285,865+ domains\n& apply Whitelist filter"]
-        T0C["🚀 Publish to Tier 0 CDN\nGitHub Pages — hosts.txt"]
+        T0A["📥 Pull 29 Live Feeds
+Ad / Scam / Thai-SEA / IoT / PC"]
+        T0B["🔄 Deduplicate 552,000+ → 175k Balanced
+60/25/5/5/5 Quota + Subdomain Pack"]
+        T0C["🚀 Publish CDN (hosts-balanced.txt)
+🔐 ARMv7 musl: Cosign + SLSA L3"]
         T0A --> T0B --> T0C
     end
-
-    %% Daily Pull
     Tier0 -.->|"⬇️ Daily HTTP Pull (86400s)"| Router
-
-    %% Router/Gateway
-    subgraph Router["🌐 Broadband Gateway / Router — ZTE · Huawei · ASUS · OpenWrt / ARMv7 / dnsmasq"]
-        subgraph Daemon["⚙️ homeshield-daemon"]
-            D1["408 kB VmRSS Rust"]
-            D2["FNV-1a Flash Delta"]
-            D3["5s Self-Healing"]
+    subgraph Router["🌐 Stock ISP Router — No Flash ROM (ZTE · Huawei · ASUS · OpenWrt / ARMv7)"]
+        subgraph Daemon["⚙️ homeshield-daemon (/var/tmp + /userconfig/)"]
+            D1["🦀 408–560 kB VmRSS Rust
+0 B Flash Wear (FNV-1a Delta)"]
+            D2["🩹 Self-Heal: ip_forward=0→1 (53.36s)
+& ZTE Deceive DNAT (No Reboot)"]
+            D3["⚡ Heap Auto-Reclaim (48 MB)
+& Kernel VM Tuning"]
         end
-
-        subgraph IPTables["🔒 iptables & ip6tables Anti-Bypass Rules"]
-            IP4["IPv4: NAT REDIRECT\nUDP/TCP 53 → dnsmasq"]
-            IP6["IPv6: FORWARD REJECT\nport 53 & TCP/UDP 853 (Anti-DoT/DoQ)"]
+        subgraph IPTables["🔒 iptables & ip6tables Anti-Bypass"]
+            IP4["IPv4: NAT REDIRECT
+UDP/TCP 53 → dnsmasq"]
+            IP6["IPv6: FORWARD REJECT
+port 53 / 853 (Anti-DoT)"]
         end
-
-        subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Sinkhole"]
-            DS1["🚫 Blocked → 0.0.0.0 & ::"]
-            DS2["✅ Whitelisted → Forward to WAN"]
+        subgraph Dnsmasq["🛡️ dnsmasq Dual-Stack Packed (9/line, 22.9 MB RSS)"]
+            DS1["🚫 Blocked → 0.0.0.0 & ::
+Zero IPv6 AAAA Leak"]
+            DS2["✅ Allowed → Opt-in Layer 2 DNS
+1.1.1.2 + 9.9.9.9 (ISP Fallback)"]
         end
     end
-
-    %% Client Connections
-    subgraph Clients["📱 Protected Client Devices"]
-        Mobile["💻 Mobile & PC Clients\niOS · Android · Mac\nZero Configuration"]
-        SmartTV["📺 Smart TV / Android TV\nSony · TCL · Mi TV\nTelemetry Blocked"]
+    subgraph Obs["📡 Standalone Observability & DVR"]
+        AX["☁️ Axiom Cloud Direct Shipper
+(TLS_VERIFY=auto, 0 B Flash)"]
+        MON["🖥️ Native Rust 24/7 LAN Monitor
+(8.6 MB RSS, Optional)"]
     end
-
-    %% CleanYourTV Companion
-    subgraph Companion["🖥️ CleanYourTV Companion — Workstation Python CLI"]
-        CYT1["🔍 Zero-touch DHCP discovery"]
-        CYT2["🧹 Debloats 1,100+ telemetry & ad packages"]
-        CYT3["💾 Auto-creates backup & standalone rollback"]
+    subgraph Clients["📱 Protected LAN Devices"]
+        Mobile["💻 Mobile & PC
+iOS · Android · Mac · Windows"]
+        SmartTV["📺 Smart TV / IoT / IPTV
+Telemetry Blocked · AIS Playbox Safe"]
     end
-
-    %% Connections
-    Daemon -->|"🔐 Anti-bypass enforcement"| IPTables
-    IPTables -->|"↩️ DNS redirection"| Dnsmasq
+    Daemon -->|"🔐 Anti-bypass"| IPTables
+    IPTables -->|"↩️ DNS redirect"| Dnsmasq
     Dnsmasq -->|"Sinkhole / Forward"| Mobile
     Dnsmasq -->|"Sinkhole / Forward"| SmartTV
-    SmartTV -.->|"📡 ADB over LAN"| Companion
-
-    %% Styling
+    Daemon -.->|"📤 DVR Incidents"| AX
+    MON -.->|"🔍 LAN Probes"| Router
     classDef tier0 fill:#e3f2fd,stroke:#1565c0,stroke-width:2px,color:#0d47a1
     classDef router fill:#fff8e1,stroke:#f57f17,stroke-width:2px,color:#e65100
-    classDef daemon fill:#fff3e0,stroke:#ef6c00,stroke-width:1px,color:#bf360c
+    classDef obs fill:#f3e5f5,stroke:#6a1b9a,stroke-width:2px,color:#4a148c
     classDef client fill:#e8f5e9,stroke:#2e7d32,stroke-width:2px,color:#1b5e20
-    classDef companion fill:#fce4ec,stroke:#ad1457,stroke-width:2px,color:#880e4f
-
     class Tier0 tier0
-    class Router router
-    class Daemon,IPTables,Dnsmasq daemon
+    class Router,Daemon,IPTables,Dnsmasq router
+    class Obs,AX,MON obs
     class Mobile,SmartTV client
-    class Companion companion
 ```
 
 ```mermaid
