@@ -38,3 +38,16 @@ Only the latest release on the `main` branch receives security updates and Tier 
 - **Least-Privilege Local Artifacts:** `unlock-config` writes unlocked `config.bin` payloads with `0600` permissions; ADB device cleaning writes JSON snapshots with `0600` permissions and standalone rollback shell scripts with `0700` permissions.
 - **LAN-Only `unlock-config` Default:** ZTE `unlock-config` keeps `RemoteAccess="0"` with an RFC1918 LAN-only `RemoteAccessWhitelist` (`192.168.0.0/16,10.0.0.0/8,172.16.0.0/12`) by default; WAN admin access requires the explicit `--allow-remote-admin` opt-in flag.
 - **System Hosts Preservation (`/var/tmp/hosts.base`):** The router's pre-sinkhole `/var/tmp/hosts` entries are preserved in `/var/tmp/hosts.base` and atomically restored on `stop`/`pause`, `toggle` (to `PAUSED`), and `uninstall`.
+
+## Release Supply-Chain Security (v1.5.5+)
+
+- **Cosign Keyless Signatures & SLSA Level 3 Provenance:** Every ARMv7 (`statically linked musl`) release binary built by [`.github/workflows/armv7-musl-ci-cd.yml`](.github/workflows/armv7-musl-ci-cd.yml) is signed with **Cosign keyless OIDC** (Sigstore transparency log) and ships with **SLSA Level 3 build provenance**.
+  ```bash
+  cosign verify-blob \
+    --certificate <binary>.pem \
+    --signature <binary>.sig \
+    --certificate-identity-regexp "^https://github.com/.*" \
+    --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+    <binary>
+  ```
+- **Least-Privilege CI & Canary Deploy Gates:** GitHub Actions workflows enforce least-privilege permissions, remove hard-coded router `admin` credential fallbacks, and gate opt-in router deployment behind trusted refs and manual Canary approval (unattended CI auto-deploy is not recommended).

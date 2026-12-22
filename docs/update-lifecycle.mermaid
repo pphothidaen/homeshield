@@ -43,7 +43,7 @@ sequenceDiagram
     participant DNS as dnsmasq
 
     GH->>GH: Pull 29 feeds concurrently (JoinSet)
-    GH->>GH: Deduplicate 285k+ domains
+    GH->>GH: Deduplicate 552k+ → 175k balanced (60/25/5/5/5)
     GH->>GH: Apply whitelist
     GH->>CDN: Publish hosts.txt to GitHub Pages
 

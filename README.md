@@ -414,7 +414,7 @@ cargo run --release --manifest-path rust/Cargo.toml -p homeshield-cli -- toggle 
 **How It Works:**
 - **Atomic Memory Swap:** Swaps the active hosts table in volatile RAM (`/var/tmp`) and signals `dnsmasq` via `SIGHUP`. The switch takes `< 100 ms` without dropping in-flight packets.
 - **Daemon Stays Alive:** The background autonomous supervisor and 24h update timer continue running unaffected.
-- **Instant Diagnostic Verification:** When `PAUSED`, blocked queries resolve to their genuine upstream IP (`142.250.66.110`). When `ACTIVE`, all 285k+ domains immediately drop to `0.0.0.0` & `::`.
+- **Instant Diagnostic Verification:** When `PAUSED`, blocked queries resolve to their genuine upstream IP (`142.250.66.110`). When `ACTIVE`, all 175k+ balanced domains (from 552k+ full feeds) immediately drop to `0.0.0.0` & `::`.
 
 ### 5. Whitelist Management & Lifecycle Controls
 Custom domains can be whitelisted and protection started, paused, or verified at any time via either the Rust CLI or Python CLI:
@@ -488,7 +488,7 @@ graph TD
     subgraph Tier0["☁️ Tier 0 Cloud Automation — Daily at 23:00 UTC / 06:00 ICT Bangkok"]
         GH["🤖 GitHub Actions"]
         Pull["📥 Pull 29 Feeds\nJoinSet Concurrent"]
-        Dedup["🔄 Deduplicate\n285,865+ unique domains"]
+        Dedup["🔄 Deduplicate 552k+\n→ 175k balanced (60/25/5/5/5)"]
         CDN["🚀 CDN publish\nhosts.txt on GitHub Pages"]
         GH --> Pull --> Dedup --> CDN
     end
@@ -567,7 +567,7 @@ sequenceDiagram
     participant DNS as dnsmasq
 
     GH->>GH: Pull 29 feeds concurrently (JoinSet)
-    GH->>GH: Deduplicate 285k+ domains
+    GH->>GH: Deduplicate 552k+ → 175k balanced (60/25/5/5/5)
     GH->>GH: Apply whitelist
     GH->>CDN: Publish hosts.txt to GitHub Pages
 

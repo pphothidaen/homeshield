@@ -22,6 +22,7 @@ flowchart LR
     subgraph DocsDir["📚 docs/ — Runbooks & Diagrams"]
         direction TB
         Playbook["📖 PLAYBOOK.md\nDeploy · Toggle · Incident · Rollback"]
+        Faq["❓ FAQ.md\nNo Flash ROM · Benchmarks · Cosign/SLSA"]
         Arch["🏛️ architecture.mermaid\nZero-Hop Edge Architecture"]
         Rollback["🔄 rollback-hierarchy.mermaid\n4-Tier Rollback & Checklist"]
         Lifecycle["⚡ update-lifecycle.mermaid\nDaily Sync & Design Patterns"]
@@ -49,7 +50,7 @@ flowchart LR
 
     class Root root
     class CoreDocs,Readme,Changelog,Contributing,Privacy,Security core
-    class DocsDir,Playbook,Arch,Rollback,Lifecycle,Appendix,Handoff,Recovery,Evidence docs
+    class DocsDir,Playbook,Faq,Arch,Rollback,Lifecycle,Appendix,Handoff,Recovery,Evidence docs
     class ConfigDir,AdblockConf,WhitelistTxt cfg
 ```
 

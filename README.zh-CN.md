@@ -338,7 +338,7 @@ graph TD
     subgraph Tier0["☁️ Tier 0 Cloud Automation — Daily at 23:00 UTC / 06:00 ICT Bangkok"]
         GH["🤖 GitHub Actions"]
         Pull["📥 Pull 29 Feeds\n(JoinSet Concurrent)"]
-        Dedup["🔄 Deduplicate\n285,865+ unique domains"]
+        Dedup["🔄 Deduplicate 552k+\n→ 175k balanced (60/25/5/5/5)"]
         CDN["🚀 CDN publish\nhosts.txt on GitHub Pages"]
         GH --> Pull --> Dedup --> CDN
     end
@@ -409,7 +409,7 @@ sequenceDiagram
     participant DNS as dnsmasq
 
     GH->>GH: Pull 29 feeds concurrently (JoinSet)
-    GH->>GH: Deduplicate 285k+ domains
+    GH->>GH: Deduplicate 552k+ → 175k balanced (60/25/5/5/5)
     GH->>GH: Apply whitelist
     GH->>CDN: Publish hosts.txt to GitHub Pages
 
