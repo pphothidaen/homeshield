@@ -30,6 +30,7 @@ Japanese translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ ハイライト — 最新リリース `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> * **メモリ安定化・60/25/5/5/5 ティア割当・Rust レコーダー (`v1.4.3`):** デフォルトを `hosts-balanced.txt`（175k ドメイン）と `MEM_GUARD` 20/30 MB に変更（ZTE F6107A で `MemFree` 3.3→37.8 MB、`/var` 59%→16% を実証）、60/25/5/5/5 脅威優先配分＋サブドメイン圧縮、およびゼロ依存 Rust DVR `IncidentRecorder` と 72 時間 LAN 監視を追加。
 > * **PON 7.0 対応：** Factory Mode Protocol V3（`re_rand=`）、オフライン HTTP シミュレーター、BusyBox プロンプト検出、暗号診断の改善を追加。実機 PON 7.0 での検証は保留中です。
 > * **より安全な ARMv7 リリースとルーター展開：** CI が QEMU テスト失敗を反映し、`v*` タグのみで GitHub Release を作成。ルーター展開は既定で無効とし、信頼できる ref と canary 承認で保護します。
 > * **LAN 転送の独立復旧：** Shell と Rust の監視処理は、値が厳密に `0` の場合に WAN 状態と独立して `ip_forward=1` に戻し、読み戻し検証と `DRY_RUN`/Kill Switch 保護を行います。ZTE の Deceive 固着からの復旧は再起動なしで実機確認済みです。

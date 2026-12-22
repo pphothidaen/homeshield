@@ -32,6 +32,7 @@ For official support, please use the English version or contribute translations.
 
 > [!TIP]
 > ### ✨ דגשים — גרסה אחרונה `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> * **יציבות זיכרון, מכסת 60/25/5/5/5 ומקליט Rust (`v1.4.3`):** ברירת המחדל הוחלפה ל-`hosts-balanced.txt` (175k דומיינים) עם `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% ב-ZTE F6107A), נוספה מכסת עדיפות 60/25/5/5/5 + דחיסת תת-דומיינים ו-Rust DVR `IncidentRecorder` + ניטור LAN ל-72 שעות.
 > * **תאימות PON 7.0:** נוספו Factory Mode Protocol V3 (`re_rand=`), סימולטור HTTP לא מקוון, זיהוי prompt של BusyBox ואבחון הצפנה ברור יותר. אימות בחומרת PON 7.0 אמיתית עדיין ממתין.
 > * **גרסאות ARMv7 ופריסות נתב בטוחות יותר:** CI מעביר כשלי בדיקות QEMU, יוצר GitHub Releases רק עבור תגיות `v*` ומגן על פריסת נתב אופציונלית באמצעות refs מהימנים ואישור canary.
 > * **שחזור עצמאי של העברת LAN:** מפקחי Shell ו-Rust משחזרים `ip_forward=1` כאשר הערך הוא בדיוק `0`, ללא תלות במצב WAN, עם בדיקת קריאה והגנות `DRY_RUN`/Kill Switch. שחזור Deceive תקוע אומת בזמן אמת ללא אתחול.

@@ -30,6 +30,7 @@
 
 > [!TIP]
 > ### ✨ 最新版本亮点 `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> * **内存稳定性、60/25/5/5/5 分级配额与 Rust 记录器 (`v1.4.3`):** 默认切换至 `hosts-balanced.txt`（175k 域名）并将 `MEM_GUARD` 提升至 20/30 MB（ZTE F6107A 实测 `MemFree` 3.3 → 37.8 MB、`/var` 59% → 16%），新增泰国/东南亚 60/25/5/5/5 分级配额与子域名压缩，以及零依赖 Rust DVR `IncidentRecorder` 与 72 小时 LAN 断网监控。
 > * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。
 > * **更安全的 ARMv7 发布与路由器部署：** CI 传递 QEMU 测试失败状态，仅对 `v*` 标签创建 GitHub Release；可选路由器部署须通过可信 ref 和 canary 审批。
 > * **独立 LAN 转发恢复：** Shell 与 Rust supervisor 在 `ip_forward` 值严格为 `0` 时恢复为 `1`，不依赖 WAN 状态，并进行回读校验、遵守 `DRY_RUN`/Kill Switch。ZTE Deceive 卡死恢复已通过现场验证且无需重启。

@@ -30,6 +30,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> * **Ổn định RAM, Hạn mức 60/25/5/5/5 & Rust Recorder (`v1.4.3`):** Chuyển mặc định sang `hosts-balanced.txt` (175k tên miền) với `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% trên ZTE F6107A), thêm hạn mức ưu tiên 60/25/5/5/5 + nén tên miền phụ, cùng Rust DVR `IncidentRecorder` và giám sát LAN 72 giờ.
 > * **Tương thích PON 7.0:** Bổ sung Factory Mode Protocol V3 (`re_rand=`), bộ mô phỏng HTTP offline, nhận diện prompt BusyBox và chẩn đoán mã hóa rõ hơn. Việc xác minh trên thiết bị PON 7.0 thực tế vẫn đang chờ.
 > * **Bản phát hành ARMv7 và triển khai router an toàn hơn:** CI truyền đúng lỗi kiểm thử QEMU, chỉ tạo GitHub Release cho tag `v*` và bảo vệ triển khai router tùy chọn bằng ref đáng tin cậy cùng phê duyệt canary.
 > * **Khôi phục chuyển tiếp LAN độc lập:** Bộ giám sát Shell và Rust đặt lại `ip_forward=1` khi giá trị chính xác là `0`, không phụ thuộc WAN, có xác minh đọc lại và tuân thủ `DRY_RUN`/Kill Switch. Khôi phục Deceive bị kẹt trên ZTE đã được xác nhận thực tế mà không cần khởi động lại.

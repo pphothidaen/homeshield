@@ -30,6 +30,7 @@ German translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Highlights — Neuestes Release `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> * **RAM-Stabilität, 60/25/5/5/5-Quote & Rust-Recorder (`v1.4.3`):** Standardprofil auf `hosts-balanced.txt` (175k Domains) mit `MEM_GUARD` 20/30 MB umgestellt (`MemFree` 3,3 → 37,8 MB, `/var` 59 % → 16 % auf ZTE F6107A), 60/25/5/5/5-Risikoquote + Subdomain-Komprimierung sowie Rust-DVR `IncidentRecorder` + 72-h-LAN-Monitor hinzugefügt.
 > * **PON-7.0-Kompatibilität:** Factory-Mode-Protokoll V3 (`re_rand=`), Offline-HTTP-Simulator, BusyBox-Prompt-Erkennung und klarere Krypto-Diagnosen. Die Prüfung auf echter PON-7.0-Hardware steht noch aus.
 > * **Sichere ARMv7-Releases und Router-Deployments:** CI übernimmt QEMU-Testfehler, erstellt GitHub-Releases nur für `v*`-Tags und schützt optionale Router-Deployments durch vertrauenswürdige Referenzen und Canary-Freigabe.
 > * **Unabhängige Wiederherstellung der LAN-Weiterleitung:** Shell- und Rust-Supervisor setzen `ip_forward=1`, wenn der Wert genau `0` ist, unabhängig vom WAN-Status und mit Rückleseprüfung sowie `DRY_RUN`-/Kill-Switch-Schutz. Die Wiederherstellung eines festhängenden ZTE-Deceive-Modus wurde live ohne Neustart bestätigt.
