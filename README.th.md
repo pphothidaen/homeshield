@@ -12,13 +12,14 @@
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>ปกป้องอุปกรณ์ทั้งบ้านจากแก๊งคอลเซ็นเตอร์ สแกมเมอร์ทางการเงิน ลิงก์หลอกโหลด APK ปลอม โฆษณาแฝงมัลแวร์ เว็บพนัน และการดักเก็บข้อมูลจาก Smart TV — ทำงานโดยตรงบนเร้าเตอร์บรอดแบนด์เดิม ไม่ต้องซื้ออุปกรณ์เสริม</b>
 </p>
 
-[ทำไมต้อง HomeShield?](#-วิกฤตไซเบอร์ยุคใหม่-ทำไมแอดบล็อกเกอร์บนเบราว์เซอร์ถึงไม่เพียงพอ) • [4 เสาหลักความปลอดภัย](#-4-เสาหลักความปลอดภัยของ-homeshield) • [ตารางเปรียบเทียบ](#-ตารางเปรียบเทียบ-homeshield-vs-ทางเลือกอื่น) • [ผลการทดสอบจริง (97%)](#-ผลการทดสอบในสภาพแวดล้อมจริง-ก่อนและหลังใช้งาน) • [สถาปัตยกรรม](#-สถาปัตยกรรมระบบ-architecture) • [เริ่มต้นใช้งาน](#-เริ่มต้นใช้งานด่วน-quick-start) • [แหล่งที่มาของบล็อกลิสต์และการอัปเดต](#-แหล่งที่มาของบล็อกลิสต์และวงจรอัปเดต-threat-intelligence) • [คู่มือรับมือเหตุฉุกเฉิน (Playbook)](docs/PLAYBOOK.md) • [สารบัญเอกสาร (Appendix)](docs/APPENDIX.md)
+[ทำไมต้อง HomeShield?](#-วิกฤตไซเบอร์ยุคใหม่-ทำไมแอดบล็อกเกอร์บนเบราว์เซอร์ถึงไม่เพียงพอ) • [4 เสาหลักความปลอดภัย](#-4-เสาหลักความปลอดภัยของ-homeshield) • [ตารางเปรียบเทียบ](#-ตารางเปรียบเทียบ-homeshield-vs-ทางเลือกอื่น) • [ผลการทดสอบจริง (97%)](#-ผลการทดสอบในสภาพแวดล้อมจริง-ก่อนและหลังใช้งาน) • [สถาปัตยกรรม](#-สถาปัตยกรรมระบบ-architecture) • [เริ่มต้นใช้งาน](#-เริ่มต้นใช้งานด่วน-quick-start) • [แหล่งที่มาของบล็อกลิสต์และการอัปเดต](#-แหล่งที่มาของบล็อกลิสต์และวงจรอัปเดต-threat-intelligence) • [คู่มือรับมือเหตุฉุกเฉิน (Playbook)](docs/PLAYBOOK.md) • [คำถามที่พบบ่อย (FAQ)](docs/FAQ.md) • [สารบัญเอกสาร (Appendix)](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>ภาษา / Languages / 语言:</b> <a href="README.md">English</a> | ภาษาไทย (Thai) | <a href="README.zh-CN.md">简体中文 (Chinese)</a> | <a href="README.ar.md">อารบิก (Arabic)</a> | <a href="README.es.md">สเปน (Spanish)</a> | <a href="README.vi.md">Vietnamese (Vietnamese)</a> | <a href="README.ja.md">ญี่ปุ่น (Japanese)</a> | <a href="README.it.md">อิตาเลียน (Italian)</a> | <a href="README.pt.md">โปรตุเกส (Portuguese)</a> | <a href="README.nl.md">ดัชชี (Dutch)</a> | <a href="README.de.md">เยอรมัน (German)</a> | <a href="README.uk.md">ยูเครน (Ukrainian)</a> | <a href="README.uz.md">อุซเบก (Uzbek)</a> | <a href="README.fr.md">ฝรั่งเศส (French)</a> | <a href="README.el.md">กรีก (Greek)</a> | <a href="README.he.md">ฮברית (Hebrew)</a>
@@ -30,14 +31,19 @@
 
 > [!TIP]
 > ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.5.5` ([CHANGELOG](CHANGELOG.md))
-> * **แพ็กเกจประสิทธิภาพ Standalone Router (`v1.5.x` — พิสูจน์จริงบน ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, ปิด IPv6 AAAA leak 100%) + `hosts-balanced.txt` (175k โดเมน) + ระบบคืน RAM `dnsmasq` อัตโนมัติ (`48 MB`) + Kernel VM Tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) ลด `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, `/userconfig` Flash **77% → 33% (-57%)** และเพิ่ม `MemAvailable` **24.7 → 97.1 MB (+3.9×)**
+> * **ไม่ต้อง Flash ROM — รันบน Stock Firmware เดิมได้เลย:** ทดสอบและรันงานหลักใน RAM (`/var/tmp`) เก็บไฟล์เฉพาะใน `/userconfig/` ไม่ยุ่งพาร์ติชันระบบหลัก ถอนการติดตั้งกลับค่าโรงงานได้ใน **< 30 วินาที** (`PON_6.0` ใช้แค่แก้ `config.bin` แล้ว Restore ผ่านหน้าเว็บเร้าเตอร์ — อ่านเพิ่มใน [FAQ](docs/FAQ.md))
+> * **แพ็กเกจประสิทธิภาพ Standalone Router (`v1.5.x` — พิสูจน์จริงบน ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, ปิด IPv6 AAAA leak 100%) + `hosts-balanced.txt` (175k โดเมนคัดกรองจาก 552,000+ ลิสต์เต็ม) + คืน RAM `dnsmasq` อัตโนมัติ (`48 MB`) + Kernel VM Tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) ลด `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, `/userconfig` Flash **77% → 33% (-57%)** และเพิ่ม `MemAvailable` **24.7 → 97.1 MB (+3.9×)**
 > * **โควตาภัยคุกคาม 60/25/5/5/5 & Layer 2 Security DNS:** จัดลำดับความเสี่ยงตามผลลัพธ์จริง — P0 เว็บพนัน/สแกมไทย-SEA (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 Ads ความเห็นพ้องสูง (5%) + บีบ subdomain ซ้ำ + Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` พร้อม ISP fallback, ทดสอบแล้วใช้งาน AIS Playbox ปกติ)
-> * **Standalone Observability & Rust DVR Recorder 100% บน Router:** ส่ง incident จาก Router → Axiom Cloud โดยตรงไม่เพิ่มขนาด binary (`560 KB` RSS, ไม่เขียน Flash `0 B`, `TLS_VERIFY=auto`, ยืนยัน E2E HTTP 200) + Native Rust LAN Monitor (`8.6 MB` RSS) + ทดสอบ Chaos `ip_forward=0 -> 1` กู้คืนเองใน 53.36 วินาที
-> * **รองรับ PON 7.0:** เพิ่ม Factory Mode Protocol V3 (`re_rand=`), ตัวจำลอง HTTP แบบ offline, การตรวจจับ prompt ของ BusyBox และคำวินิจฉัย crypto ที่ชัดเจนขึ้น การทดสอบบนฮาร์ดแวร์ PON 7.0 จริงยังรอดำเนินการ
-> * **Release ARMv7 และ deploy router ที่ปลอดภัยขึ้น:** CI ส่งต่อผลทดสอบ QEMU ที่ล้มเหลว สร้าง GitHub Release เฉพาะ tag `v*` และป้องกัน router deploy ที่เปิดเลือกได้ด้วย trusted ref และการอนุมัติ canary
-> * **กู้คืนการส่งต่อ LAN แบบอิสระ:** ตัว supervisor ของ Shell และ Rust กู้ `ip_forward=1` เมื่อค่าเป็น `0` ตรงตัว โดยไม่ขึ้นกับ WAN พร้อมอ่านค่าตรวจซ้ำและเคารพ `DRY_RUN`/Kill Switch การกู้ Deceive ที่ค้างบน ZTE ผ่านการตรวจสอบจริงโดยไม่ต้องรีบูต
-> * **ความปลอดภัยและ governance ของ release:** จำกัดสิทธิ์ workflow, เอา fallback `admin` แบบ hard-code ของ router ออก, เพิ่มเกณฑ์ DoD และตรวจ tag push พร้อม Stop hook สำหรับ Code Scanning alert ที่ยังเปิด
-> * **ไฮไลต์ release ครบทุกภาษา:** README ทั้ง 16 ภาษาสรุป release ปัจจุบัน และ sync hook ตรวจ badge, highlights, Appendix และ Handoff เทียบกับ `CHANGELOG.md`
+> * **Observability ตรงจากเร้าเตอร์ + ระบบซ่อมตัวเอง (Self-Heal):** ส่ง incident จาก Router → Axiom Cloud โดยตรง (`560 KB` RSS เทียบ `408 kB` core baseline, เขียน Flash `0 B`, `TLS_VERIFY=auto`, ยืนยัน E2E HTTP 200) + Native Rust LAN Monitor 24/7 (`8.6 MB` RSS) + กู้คืน `ip_forward=0 -> 1` อัตโนมัติแบบไม่ต้องพึ่ง WAN (Chaos test **53.36 วินาที**) และแก้ ZTE Deceive DNAT ค้างโดยไม่ต้องรีบูต
+> * **ความปลอดภัยฝั่ง Release (Supply-Chain):** ไบนารี ARMv7 (`statically linked musl`) ทุกรุ่นมี **Cosign keyless signature** (Sigstore) และ **SLSA Level 3 build provenance** พร้อมถอด hard-coded `admin` fallback, จำกัดสิทธิ์ workflow และบังคับ Canary deploy (CI auto-deploy ยังไม่แนะนำให้เปิดรันแบบ `unattended`)
+> * **เตรียมรองรับ PON 7.0 & เอกสาร 16 ภาษา:** เพิ่ม Factory Mode Protocol V3 (`re_rand=`), ตัวจำลอง HTTP แบบ offline, การตรวจจับ prompt ของ BusyBox และคำวินิจฉัย crypto (**การทดสอบบนฮาร์ดแวร์ PON 7.0 จริงยังรอดำเนินการ**) พร้อมซิงก์ README ครบ 16 ภาษาเทียบ `CHANGELOG.md`
+
+| รายการวัดผล (ZTE F6107A) | v1.2.0 | v1.5.5 | ผลลัพธ์ |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **พื้นที่ `/var` tmpfs** | 59% | **13%** | **-79%** |
+| **พื้นที่ `/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable` (RAM ว่าง)** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

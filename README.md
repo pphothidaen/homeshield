@@ -12,13 +12,14 @@
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>Network-wide protection against financial scammers, fake loan APKs, malvertising, gambling traps, and Smart TV spyware — running directly inside standard broadband routers without extra hardware.</b>
 </p>
 
-[Why HomeShield?](#-the-modern-cybercrime-epidemic-why-browser-adblockers-fail) • [4 Security Pillars](#-4-core-security-pillars) • [Comparison](#-the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#-real-world-verification-before--after) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Blocklist Sources & Updates](#-threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#-the-modern-cybercrime-epidemic-why-browser-adblockers-fail) • [4 Security Pillars](#-4-core-security-pillars) • [Comparison](#-the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#-real-world-verification-before--after) • [Architecture](#-architecture) • [Quick Start](#-quick-start) • [Blocklist Sources & Updates](#-threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>Languages / 语言 / ภาษา:</b> English | <a href="README.th.md">ภาษาไทย (Thai)</a> | <a href="README.zh-CN.md">简体中文 (Chinese)</a> | <a href="README.ar.md">العربية (Arabic)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a>
@@ -30,14 +31,23 @@
 
 > [!TIP]
 > ### ✨ Highlights — Latest Release `v1.5.5` ([CHANGELOG](CHANGELOG.md))
-> * **Standalone Router Performance Pack (`v1.5.x` — Field-Verified on ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero IPv6 AAAA leak) + `hosts-balanced.txt` (175k domains) + `dnsmasq` Heap Auto-Reclaim (`48 MB`) + Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) cut `dnsmasq` RSS **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs **59% -> 13% (-79%)**, `/userconfig` Flash **77% -> 33% (-57%)**, and boosted `MemAvailable` **24.7 -> 97.1 MB (+3.9×)**.
+> * **No Flash ROM — Stock Firmware Safe:** Runs directly on ISP stock firmware in RAM (`/var/tmp`) with isolated files in `/userconfig/` (never touches OS partitions); uninstalls back to factory state in **< 30 seconds** (`PON_6.0` uses standard Web UI `config.bin` restore — see [FAQ](docs/FAQ.md)).
+> * **Standalone Router Performance Pack (`v1.5.x` — Field-Verified on ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero IPv6 AAAA leak) + `hosts-balanced.txt` (175k balanced profile from 552,000+ full feeds) + `dnsmasq` Heap Auto-Reclaim (`48 MB`) + Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) cut `dnsmasq` RSS **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs **59% -> 13% (-79%)**, `/userconfig` Flash **77% -> 33% (-57%)**, and boosted `MemAvailable` **24.7 -> 97.1 MB (+3.9×)**.
 > * **Outcome-Driven 60/25/5/5/5 Threat Quota & Layer 2 Security DNS:** Guarantees severity-first protection — P0 Thai/SEA Scam & Gambling (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Ads (5%) + subdomain compression + opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback, AIS Playbox verified).
-> * **100% Standalone Router Observability & DVR Recorder:** Zero-ROM-overhead Router -> Axiom Cloud direct incident shipping (`560 KB` RSS Rust daemon, `0 B` Flash wear, `TLS_VERIFY=auto`, E2E HTTP 200 verified) + native Rust 24/7 LAN Monitor (`8.6 MB` RSS) + Chaos-tested `ip_forward=0 -> 1` self-heal in 53.36s.
-> * **PON 7.0 Compatibility:** Added Factory Mode Protocol V3 (`re_rand=`), an offline HTTP simulator, BusyBox prompt matching, and clearer crypto diagnostics. Physical PON 7.0 hardware validation remains pending.
-> * **Safer ARMv7 Releases and Router Deploys:** CI now propagates QEMU test failures, creates GitHub Releases only for `v*` tags, and keeps router deployment opt-in behind trusted-ref and canary approval gates.
-> * **Independent LAN Forwarding Recovery:** Shell and Rust supervisors restore `ip_forward=1` when it is exactly `0`, independently of WAN status, with read-back verification and `DRY_RUN`/Kill Switch safeguards. Stuck ZTE Deceive DNAT recovery was verified live without reboot on F6107A.
-> * **Release Security and Governance:** Added least-privilege workflow permissions, removed the hard-coded router `admin` fallback, established release DoD and tag-push checks, and added a Stop hook for open Code Scanning alerts.
-> * **Localized Release Highlights:** All 16 README translations now summarize the current release; a docs-sync hook checks release badges, highlights, Appendix, and Handoff against `CHANGELOG.md`.
+> * **100% Standalone Router Observability & Independent LAN Forwarding Recovery:** Zero-ROM-overhead Router -> Axiom Cloud direct incident shipping (`560 KB` RSS Rust daemon vs `408 kB` core baseline, `0 B` Flash wear, `TLS_VERIFY=auto`, E2E HTTP 200 verified) + native Rust 24/7 LAN Monitor (`8.6 MB` RSS) + Chaos-tested `ip_forward=0 -> 1` self-heal in **53.36s** (WAN-independent) & live ZTE Deceive DNAT recovery without reboot.
+> * **Safer ARMv7 Releases and Router Deploys / Release Security and Governance:** Every ARMv7 (`statically linked musl`) release binary is signed with **Cosign keyless signature** (Sigstore) and **SLSA Level 3 build provenance**, with hard-coded router `admin` fallback removed, least-privilege workflows, and mandatory Canary approval gates (unattended CI router auto-deploy is not recommended).
+> * **PON 7.0 Compatibility & Localized Release Highlights:** Added Factory Mode Protocol V3 (`re_rand=`), offline HTTP simulator, BusyBox prompt matching, and clearer crypto diagnostics (**physical PON 7.0 hardware validation remains pending**). All 16 READMEs are synchronized with `CHANGELOG.md`.
+
+| Metric (ZTE F6107A) | v1.2.0 | v1.5.5 | Improvement |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs Usage** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable` (Free RAM)** | 24.7 MB | **97.1 MB** | **+3.9×** |
+
+<p align="center">
+  <img src="docs/images/poster_en_v155.jpg" alt="HomeShield v1.5.5 Performance Upgrade Poster" width="520" />
+</p>
 
 ---
 

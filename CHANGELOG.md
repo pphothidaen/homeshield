@@ -4,8 +4,9 @@ All notable changes to **HomeShield** are documented here. Versions follow [Sema
 
 ## 1.5.5 (2026-12-22)
 
-### Mandatory Post-Task Closeout & Single-Branch Governance
+### Mandatory Post-Task Closeout, Single-Branch Governance & 16-Language FAQ/Supply-Chain Sync
 - **Always-On Post-Task Closeout Rule (`.gemini/rules/definition-of-done.md`, `CONTRIBUTING.md`):** Mandated that every task closeout must consolidate all work onto `main`, complete the full AI-SDLC / SDLC / CI-CD release & 16-language README highlight sync, delete all non-`main` branches/ambiguous tags so only `origin/main` remains, and confirm `192.168.1.1` health.
+- **16-Language README, FAQ & Supply-Chain Documentation Sync (`README*.md`, `docs/FAQ.md`, `docs/APPENDIX.md`, `docs/HANDOFF.md`, `docs/images/poster_en_v155.jpg`):** Added `Stock Firmware | No Flash ROM` badge, `< 30s` factory uninstall & `PON_6.0` `config.bin` summary, compact `v1.2.0 vs v1.5.5` benchmark table, **Cosign keyless signature + SLSA Level 3 build provenance** verification details, and honest `PON 7.0` / unattended CI deploy caveats across all 16 languages.
 
 ## 1.5.4 (2026-12-22)
 

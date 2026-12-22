@@ -3,7 +3,7 @@
 **Updated:** 2026-12-22 (ICT)
 **Goal:** Install HomeShield on `192.168.1.101`, identified by the operator as a ZTE F6107A mesh controller/node. HomeShield `v1.5.1+` is deployed and field-verified on `192.168.1.1` (`MemAvailable=97.1 MB`, `dnsmasq RSS=22.9 MB`, `/var=13%`, `/userconfig=33%`, Dual-Stack Packed 9/line Zero AAAA leak, Standalone Router -> Axiom E2E HTTP 200, AIS Playbox verified).
 **Status:** Not installed on `.101`; access and firmware identity need confirmation.
-**Current release: v1.5.5** (release-facing docs synchronized with `CHANGELOG.md`).
+**Current release: v1.5.5** (release-facing docs synchronized with `CHANGELOG.md`, including 16-language READMEs, `docs/FAQ.md`, Stock Firmware / No Flash ROM guidance, and Cosign keyless + SLSA Level 3 provenance documentation).
 
 ## Current verified state
 

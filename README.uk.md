@@ -15,13 +15,14 @@ Ukrainian translation of HomeShield README (machine-translated).
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>Повний захист від фінансових шахраїв, фальшових APK для позичень, malvertising, гілок азартних ігор та шпигунських програм Smart TV — прямо в стандартному маршрутизаторі без додаткових апаратних засобів.</b>
 </p>
 
-[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>Мови:</b> <a href="README.md">English</a> | Українська (Ukrainian) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
@@ -30,6 +31,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Основні зміни — Останній реліз `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> * **Без перепрошивки ROM — Безпечно на Stock Firmware:** Працює в RAM (`/var/tmp`) з ізольованими файлами в `/userconfig/` без змін системних розділів; видалення до заводського стану за **< 30 секунд** (`PON_6.0` через відновлення `config.bin` у Web UI — [FAQ](docs/FAQ.md)).
 > * **Пакет продуктивності автономного роутера (`v1.5.x` — перевірено на ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, нуль витоків IPv6 AAAA) + `hosts-balanced.txt` (175k доменів) + автозвільнення heap `dnsmasq` (48 МБ) + налаштування Kernel VM зменшили `dnsmasq` RSS **77.7 → 22.9 МБ (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** і підвищили `MemAvailable` **24.7 → 97.1 МБ (+3.9×)**.
 > * **Квота загроз 60/25/5/5/5 та Layer 2 Security DNS:** Пріоритет за рівнем ризику (P0 регіональне шахрайство/гемблінг 60%, P1 Malware/Phishing 25%, P2 телеметрія TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 реклама 5%) + стиснення піддоменів + опціональний Layer 2 DNS (`1.1.1.2` + `9.9.9.9` із резервом ISP).
 > * **100% автономна спостережуваність і Rust DVR Recorder:** Пряме надсилання Router → Axiom Cloud без збільшення ROM (`560 КБ` RSS, `0 Б` зносу Flash, HTTP 200 E2E) + Rust LAN-монітор (`8.6 МБ` RSS) + самовідновлення `ip_forward=0 -> 1` за 53.36 с.
@@ -38,6 +40,14 @@ Ukrainian translation of HomeShield README (machine-translated).
 > * **Незалежне відновлення пересилання LAN:** Наглядачі Shell і Rust відновлюють `ip_forward=1`, якщо значення точно `0`, незалежно від WAN, із перевіркою читання та захистом `DRY_RUN`/Kill Switch. Відновлення завислого ZTE Deceive підтверджено наживо без перезавантаження.
 > * **Безпека релізу та керування:** Додано мінімальні дозволи workflow, прибрано жорстко заданий router `admin` fallback, встановлено DoD/tag-push перевірки та Stop hook для відкритих сповіщень Code Scanning.
 > * **Основні зміни всіма мовами:** Усі 16 README підсумовують поточний реліз; hook синхронізації звіряє badges, highlights, Appendix і Handoff із `CHANGELOG.md`.
+> * **Безпека Supply-Chain:** Усі бінарники ARMv7 (`statically linked musl`) мають **Cosign keyless signature** та **SLSA Level 3 build provenance** (автодеплой CI без нагляду не рекомендується).
+
+| Показник (ZTE F6107A) | v1.2.0 | v1.5.5 | Покращення |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable`** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

@@ -15,13 +15,14 @@ Japanese translation of HomeShield README (machine-translated).
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>金融詐欺師、偽の融資 APK、マルウェア広告、ギャンブル罠、Smart TV スパイウェアから家庭内ネットワーク全体を保護 — 標準ブロードバンドルーター内で直接動作、追加ハードウェア不要。</b>
 </p>
 
-[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>言語:</b> <a href="README.md">English</a> | 日本語 (Japanese) | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">アラビア語 (Arabic)</a>
@@ -30,6 +31,7 @@ Japanese translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ ハイライト — 最新リリース `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> * **ROM 書き換え不要 — 純正ファームウェア（Stock Firmware）対応：** RAM（`/var/tmp`）上で実行し `/userconfig/` のみに配置（システム領域は無変更）。**30秒未満**で工場出荷状態へ戻せます（`PON_6.0` は Web UI の `config.bin` 復元で対応 — [FAQ](docs/FAQ.md)）。
 > * **スタンドアロンルーター性能パック（`v1.5.x` — ZTE F6107A 実機検証済み）：** デュアルスタック圧縮 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`、IPv6 AAAA リークゼロ）+ `hosts-balanced.txt`（175k）+ `dnsmasq` ヒープ自動解放（48 MB）+ カーネル VM 調整により、`dnsmasq` RSS **77.7→22.9 MB (-71%)**、`/var` tmpfs **59%→13% (-79%)**、Flash **77%→33% (-57%)**、`MemAvailable` **24.7→97.1 MB (+3.9×)** を達成。
 > * **60/25/5/5/5 脅威優先クォータ & 第2層セキュリティ DNS：** 深刻度優先の配分（P0 地域詐欺・違法賭博 60%、P1 マルウェア/フィッシング 25%、P2 TV/IoT テレメトリ 5%、P3 DoH/VPN 迂回防止 5%、P4 広告 5%）+ サブドメイン圧縮 + オプション第2層 DNS（`1.1.1.2` + `9.9.9.9`、ISP フォールバック付き）。
 > * **100% ルーター完結型 DVR レコーダー & Axiom 連携：** 追加 ROM コストゼロのルーター→Axiom 直接送信（`560 KB` RSS、Flash 書き込み `0 B`、HTTP 200 実機確認）+ ネイティブ Rust LAN 監視（`8.6 MB` RSS）+ `ip_forward=0 -> 1` 53.36秒自動復旧。
@@ -38,6 +40,14 @@ Japanese translation of HomeShield README (machine-translated).
 > * **LAN 転送の独立復旧：** Shell と Rust の監視処理は、値が厳密に `0` の場合に WAN 状態と独立して `ip_forward=1` に戻し、読み戻し検証と `DRY_RUN`/Kill Switch 保護を行います。ZTE の Deceive 固着からの復旧は再起動なしで実機確認済みです。
 > * **リリースのセキュリティとガバナンス：** ワークフロー権限を最小化し、固定のルーター `admin` フォールバックを削除。DoD とタグ push 検査、未解決 Code Scanning アラート用 Stop hook を追加しました。
 > * **全言語のリリースハイライト：** 16 言語の README が現行リリースを要約し、同期 hook がバッジ、ハイライト、Appendix、Handoff を `CHANGELOG.md` と照合します。
+> * **サプライチェーンセキュリティ：** すべての ARMv7 バイナリ（`statically linked musl`）に **Cosign キーレス署名** と **SLSA Level 3 ビルド来歴** を付与（CI の無人自動デプロイは非推奨）。
+
+| 実測値 (ZTE F6107A) | v1.2.0 | v1.5.5 | 改善 |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable`** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

@@ -15,13 +15,14 @@ Greek translation of HomeShield README (machine-translated).
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>Πλήρης προστασία ολόκληρης της οικίας από χρηματοοικονομικούς απάτες, ψευδείς APK δανείων, κακόβουλη διαφήμιση, παγίδες τυχερών παιχνιδιών και λογισμικό κατασκοπεύσης Smart TV — τρέχει άμεσα σε τυπικούς ρούτερ εύρους ζώνης χωρίς επιπλέον υλικό.</b>
 </p>
 
-[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>Γλώσσες:</b> <a href="README.md">English</a> | Ελληνικά (Greek) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
@@ -30,6 +31,7 @@ Greek translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Κύρια σημεία — Τελευταία έκδοση `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> * **Χωρίς Flash ROM — Ασφαλές σε Stock Firmware:** Εκτελείται στη RAM (`/var/tmp`) με απομονωμένα αρχεία στο `/userconfig/` χωρίς τροποποίηση partitions συστήματος· απεγκατάσταση σε **< 30 δευτερόλεπτα** (`PON_6.0` μέσω επαναφοράς `config.bin` από το Web UI — [FAQ](docs/FAQ.md)).
 > * **Πακέτο Απόδοσης Αυτόνομου Router (`v1.5.x` — επαληθευμένο σε ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, μηδενική διαρροή IPv6 AAAA) + `hosts-balanced.txt` (175k domains) + αυτόματη αποδέσμευση heap `dnsmasq` (48 MB) + ρύθμιση Kernel VM: μείωση `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** και αύξηση `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
 > * **Ποσόστωση Απειλών 60/25/5/5/5 & Layer 2 Security DNS:** Προτεραιότητα κινδύνου (P0 Απάτες/Τζόγος 60%, P1 Malware/Phishing 25%, P2 Τηλεμετρία TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 Διαφημίσεις 5%) + συμπίεση υποτομέων + προαιρετικό Layer 2 DNS (`1.1.1.2` + `9.9.9.9` με εφεδρικό ISP).
 > * **100% Αυτόνομη Παρατηρησιμότητα & Rust DVR Recorder:** Άμεση αποστολή Router → Axiom Cloud χωρίς αύξηση ROM (`560 KB` RSS, `0 B` φθορά Flash, HTTP 200 E2E) + Rust LAN Monitor (`8.6 MB` RSS) + αυτόματη ανάκαμψη `ip_forward=0 -> 1` σε 53.36 δευτ.
@@ -38,6 +40,14 @@ Greek translation of HomeShield README (machine-translated).
 > * **Ανεξάρτητη ανάκτηση προώθησης LAN:** Οι supervisors Shell και Rust επαναφέρουν `ip_forward=1` όταν η τιμή είναι ακριβώς `0`, ανεξάρτητα από την κατάσταση WAN, με επαλήθευση ανάγνωσης και προστασίες `DRY_RUN`/Kill Switch. Η ανάκτηση κολλημένου Deceive σε ZTE επαληθεύτηκε live χωρίς επανεκκίνηση.
 > * **Ασφάλεια release και διακυβέρνηση:** Προστέθηκαν περιορισμένα δικαιώματα workflow, αφαιρέθηκε το hard-coded router `admin` fallback και καθιερώθηκαν DoD/tag-push έλεγχοι και Stop hook για ανοιχτές ειδοποιήσεις Code Scanning.
 > * **Highlights release σε όλες τις γλώσσες:** Και τα 16 README συνοψίζουν την τρέχουσα έκδοση· hook συγχρονισμού ελέγχει badges, highlights, Appendix και Handoff με βάση το `CHANGELOG.md`.
+> * **Ασφάλεια Supply-Chain:** Κάθε δυαδικό ARMv7 (`statically linked musl`) φέρει **Cosign keyless signature** και **SLSA Level 3 build provenance** (δεν συνιστάται unattended CI auto-deploy).
+
+| Μέτρηση (ZTE F6107A) | v1.2.0 | v1.5.5 | Βελτίωση |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable`** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

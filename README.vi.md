@@ -15,13 +15,14 @@ Vietnamese translation of HomeShield README (machine-translated).
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>Bảo vệ toàn nhà trước các nhà tài chính lừa đảo, APK giả mạo vay tiền, quảng cáo ngầm, bẫy cờ bạc và phần mềm gián điệp Smart TV — chạy trực tiếp trên router broadband chuẩn mà không cần phần cứng bổ sung.</b>
 </p>
 
-[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>Ngôn ngữ:</b> <a href="README.md">English</a> | Tiếng Việt (Vietnamese) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.it.md">Italiano (Italian)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
@@ -30,6 +31,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> * **Không cần Flash ROM — Chạy an toàn trên Stock Firmware:** Chạy trực tiếp trên RAM (`/var/tmp`), chỉ lưu tệp cô lập tại `/userconfig/` không đụng phân vùng hệ thống; gỡ cài đặt về mặc định trong **< 30 giây** (`PON_6.0` chỉ cần khôi phục `config.bin` qua Web UI — [FAQ](docs/FAQ.md)).
 > * **Gói tối ưu hiệu năng Router độc lập (`v1.5.x` — kiểm chứng thực tế trên ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, không rò rỉ IPv6 AAAA) + `hosts-balanced.txt` (175k tên miền) + tự giải phóng heap `dnsmasq` (48 MB) + tinh chỉnh Kernel VM giúp giảm `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** và tăng `MemAvailable` **24.7 → 97.1 MB (+3.9×)**.
 > * **Hạn mức ưu tiên mối đe dọa 60/25/5/5/5 & DNS bảo mật Lớp 2:** Bảo vệ theo mức độ rủi ro (P0 Lừa đảo/Cờ bạc ĐNA 60%, P1 Mã độc/Phishing 25%, P2 Smart TV/IoT 5%, P3 Chống vượt DoH/VPN 5%, P4 Quảng cáo 5%) + nén tên miền phụ + DNS Lớp 2 tùy chọn (`1.1.1.2` + `9.9.9.9` giữ dự phòng ISP).
 > * **Quan sát độc lập 100% trên Router & Rust DVR Recorder:** Gửi sự cố trực tiếp Router → Axiom Cloud không phình ROM (`560 KB` RSS, `0 B` ghi Flash, xác thực E2E HTTP 200) + Rust LAN Monitor (`8.6 MB` RSS) + tự phục hồi `ip_forward=0 -> 1` trong 53.36 giây.
@@ -38,6 +40,14 @@ Vietnamese translation of HomeShield README (machine-translated).
 > * **Khôi phục chuyển tiếp LAN độc lập:** Bộ giám sát Shell và Rust đặt lại `ip_forward=1` khi giá trị chính xác là `0`, không phụ thuộc WAN, có xác minh đọc lại và tuân thủ `DRY_RUN`/Kill Switch. Khôi phục Deceive bị kẹt trên ZTE đã được xác nhận thực tế mà không cần khởi động lại.
 > * **Bảo mật và quản trị bản phát hành:** Thêm quyền workflow tối thiểu, bỏ fallback `admin` cố định cho router, thiết lập kiểm tra DoD/tag push và Stop hook cho cảnh báo Code Scanning đang mở.
 > * **Điểm nổi bật bản phát hành bằng mọi ngôn ngữ:** Cả 16 README tóm tắt phiên bản hiện tại; hook đồng bộ đối chiếu badge, highlights, Appendix và Handoff với `CHANGELOG.md`.
+> * **Bảo mật Supply-Chain:** Mọi binary ARMv7 (`statically linked musl`) đều có **Cosign keyless signature** và **SLSA Level 3 build provenance** (không khuyến nghị bật CI auto-deploy không giám sát).
+
+| Chỉ số (ZTE F6107A) | v1.2.0 | v1.5.5 | Cải thiện |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable`** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

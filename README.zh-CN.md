@@ -12,13 +12,14 @@
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>全网拦截电信诈骗、虚假贷款诱导下载、恶意广告劫持、网络赌博陷阱及智能电视/IoT隐私回传 —— 直接运行在光猫与宽带路由器中，无需额外购置硬件。</b>
 </p>
 
-[为什么选择 HomeShield？](#-现代网络犯罪危机为什么浏览器插件无法防范) • [四大核心防护支柱](#-4-大核心安全支柱) • [对比方案](#-全面对比homeshield-vs-其他方案) • [实测效果 (97%)](#-实测效果前后对比-97-拦截率) • [系统架构](#-系统架构) • [快速开始](#-快速开始) • [规则来源与更新机制](#-威胁情报源与自动更新机制) • [应急回滚手册](docs/PLAYBOOK.md) • [文档索引 (Appendix)](docs/APPENDIX.md)
+[为什么选择 HomeShield？](#-现代网络犯罪危机为什么浏览器插件无法防范) • [四大核心防护支柱](#-4-大核心安全支柱) • [对比方案](#-全面对比homeshield-vs-其他方案) • [实测效果 (97%)](#-实测效果前后对比-97-拦截率) • [系统架构](#-系统架构) • [快速开始](#-快速开始) • [规则来源与更新机制](#-威胁情报源与自动更新机制) • [应急回滚手册](docs/PLAYBOOK.md) • [常见问题 (FAQ)](docs/FAQ.md) • [文档索引 (Appendix)](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>语言 / Languages:</b> <a href="README.md">English</a> | <a href="README.th.md">ภาษาไทย</a> | 简体中文 (Chinese) | <a href="README.ar.md">العربية</a> | <a href="README.es.md">Spanish</a> | <a href="README.vi.md">Tiếng Việt</a> | <a href="README.ja.md">日本語</a> | <a href="README.it.md">Italiano</a> | <a href="README.pt.md">Português</a> | <a href="README.nl.md">Nederlands</a> | <a href="README.de.md">Deutsch</a> | <a href="README.uk.md">Українська</a> | <a href="README.uz.md">Oʻzbekcha</a> | <a href="README.fr.md">Français</a> | <a href="README.el.md">Ελληνικά</a> | <a href="README.he.md">עברית</a>
@@ -30,14 +31,19 @@
 
 > [!TIP]
 > ### ✨ 最新版本亮点 `v1.5.5` ([CHANGELOG](CHANGELOG.md))
-> * **独立路由器性能优化包（`v1.5.x` — ZTE F6107A 实测验证）：** 双栈压缩 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`，零 IPv6 AAAA 泄漏）+ `hosts-balanced.txt`（175k 域名）+ `dnsmasq` 堆内存自动回收（48 MB）+ 内核 VM 调优，使 `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**、`/var` tmpfs **59% → 13% (-79%)**、`/userconfig` Flash **77% → 33% (-57%)**、`MemAvailable` **24.7 → 97.1 MB (+3.9×)**。
+> * **无需刷机（No Flash ROM）— 原厂固件安全运行：** 直接运行在运营商原厂固件（Stock Firmware）的内存 `/var/tmp` 中，仅在 `/userconfig/` 存放隔离文件，不触碰系统分区；**< 30 秒**可彻底卸载恢复出厂状态（`PON_6.0` 仅需修改 `config.bin` 并通过 Web 界面恢复，详见 [FAQ](docs/FAQ.md)）。
+> * **独立路由器性能优化包（`v1.5.x` — ZTE F6107A 实测验证）：** 双栈压缩 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`，零 IPv6 AAAA 泄漏）+ `hosts-balanced.txt`（从 552,000+ 全量源精选 175k 平衡域名）+ `dnsmasq` 堆内存自动回收（48 MB）+ 内核 VM 调优，使 `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**、`/var` tmpfs **59% → 13% (-79%)**、`/userconfig` Flash **77% → 33% (-57%)**、`MemAvailable` **24.7 → 97.1 MB (+3.9×)**。
 > * **60/25/5/5/5 风险分级配额与二层安全 DNS：** 按实际威胁优先级保障拦截（P0 泰/东南亚诈骗赌博 60%、P1 恶意/钓鱼 25%、P2 智能电视/IoT 遥测 5%、P3 防绕过 DoH/VPN 5%、P4 高共识广告 5%）+ 子域名压缩 + 可选二层安全 DNS（`1.1.1.2` + `9.9.9.9` 保留 ISP 回退，已验证兼容 AIS Playbox）。
-> * **100% 路由器独立可观测性与 Rust DVR 记录器：** 零 ROM 开销直连 Axiom Cloud 上报事件（`560 KB` RSS、`0 B` Flash 磨损、`TLS_VERIFY=auto` 端到端 HTTP 200 验证）+ 原生 Rust 24/7 LAN 监控（`8.6 MB` RSS）+ Chaos 测试 `ip_forward=0 -> 1` 53.36 秒自愈。
-> * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。
-> * **更安全的 ARMv7 发布与路由器部署：** CI 传递 QEMU 测试失败状态，仅对 `v*` 标签创建 GitHub Release；可选路由器部署须通过可信 ref 和 canary 审批。
-> * **独立 LAN 转发恢复：** Shell 与 Rust supervisor 在 `ip_forward` 值严格为 `0` 时恢复为 `1`，不依赖 WAN 状态，并进行回读校验、遵守 `DRY_RUN`/Kill Switch。ZTE Deceive 卡死恢复已通过现场验证且无需重启。
-> * **发布安全与治理：** 限制 workflow 权限，移除硬编码的路由器 `admin` fallback，加入 DoD/tag push 检查和针对未解决 Code Scanning 警报的 Stop hook。
-> * **所有语言的发布亮点：** 16 份 README 均总结当前版本；同步 hook 对照 `CHANGELOG.md` 检查徽章、亮点、Appendix 和 Handoff。
+> * **100% 路由器独立可观测性与自愈能力：** 零 ROM 开销直连 Axiom Cloud 上报事件（`560 KB` RSS，对比 `408 kB` 核心基线；`0 B` Flash 磨损，`TLS_VERIFY=auto` 端到端 HTTP 200 验证）+ 原生 Rust 24/7 LAN 监控（`8.6 MB` RSS）+ 独立于 WAN 的 `ip_forward=0 -> 1` 自愈（Chaos 测试 **53.36 秒**）及免重启恢复 ZTE Deceive DNAT 卡死。
+> * **供应链与发布安全：** 所有 ARMv7（`statically linked musl`）发布二进制均附带 **Cosign 无密钥签名**（Sigstore）与 **SLSA Level 3 构建溯源**，移除硬编码 `admin` fallback，最小化 workflow 权限并强制 Canary 审批（暂不建议在 CI 中开启无人值守自动部署）。
+> * **PON 7.0 兼容性与 16 语言同步：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器与更清晰的加密诊断（**真实 PON 7.0 硬件验证仍待完成**）；16 份 README 均与 `CHANGELOG.md` 保持同步。
+
+| 实测指标 (ZTE F6107A) | v1.2.0 | v1.5.5 | 优化幅度 |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` 内存 (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs 占用** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash 占用** | 77% | **33%** | **-57%** |
+| **`MemAvailable` 可用内存** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 

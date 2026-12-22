@@ -60,6 +60,7 @@ flowchart LR
 | Document | Purpose | Audience |
 |----------|---------|----------|
 | [README.md](../README.md) | Project intro, security pillars, before/after screenshots, quick start | Everyone |
+| [docs/FAQ.md](FAQ.md) | Stock Firmware (No Flash ROM), `< 30s` uninstall, `v1.2.0 vs v1.5.5` benchmarks, `PON 6.0`/`7.0` status, Cosign & SLSA Level 3 verification | Everyone |
 | [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.5.5) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |

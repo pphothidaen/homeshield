@@ -15,13 +15,14 @@ Italian translation of HomeShield README (machine-translated).
 [![Flash Wear](https://img.shields.io/badge/Flash_Wear-Zero--Wear_Delta-purple.svg?style=flat-square)](rust/crates/daemon/src/engine.rs)
 [![Rollback](https://img.shields.io/badge/Rollback-4--Tier_Fail--Safe-red.svg?style=flat-square)](docs/PLAYBOOK.md)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg?style=flat-square)](LICENSE)
+[![Stock Firmware](https://img.shields.io/badge/Stock_Firmware-No_Flash_ROM-teal.svg?style=flat-square)](docs/FAQ.md)
 [![Blocklists](https://img.shields.io/badge/blocklists-29_live_feeds-brightgreen.svg?style=flat-square)](config/adblock.conf)
 
 <p align="center">
   <b>Protezione completa contro truffatori finanziari, APK falsi di prestiti malevoli, malvertising, trappole di gioco e spyware Smart TV — eseguito direttamente sui router broadband standard senza hardware aggiuntivo.</b>
 </p>
 
-[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [Appendix](docs/APPENDIX.md)
+[Why HomeShield?](#why-homeshield) • [4 Security Pillars](#4-core-security-pillars) • [Comparison](#the-ultimate-comparison-homeshield-vs-alternatives) • [Before & After (97%)](#real-world-verification-before--after) • [Architecture](#architecture) • [Quick Start](#quick-start) • [Blocklist Sources & Updates](#threat-intelligence-sources--update-lifecycle) • [Playbook & Rollback](docs/PLAYBOOK.md) • [FAQ](docs/FAQ.md) • [Appendix](docs/APPENDIX.md)
 
 <p align="center">
   🌐 <b>Lingue:</b> <a href="README.md">English</a> | Italiano (Italian) | <a href="README.ja.md">日本語 (Japanese)</a> | <a href="README.vi.md">Tiếng Việt (Vietnamese)</a> | <a href="README.pt.md">Português (Portuguese)</a> | <a href="README.nl.md">Nederlands (Dutch)</a> | <a href="README.de.md">Deutsch (German)</a> | <a href="README.uk.md">Українська (Ukrainian)</a> | <a href="README.uz.md">Özbekcha (Uzbek)</a> | <a href="README.fr.md">Français (French)</a> | <a href="README.el.md">Ελληνικά (Greek)</a> | <a href="README.he.md">עברית (Hebrew)</a> | <a href="README.es.md">Español (Spanish)</a> | <a href="README.ar.md">العربية (Arabic)</a>
@@ -30,6 +31,7 @@ Italian translation of HomeShield README (machine-translated).
 
 > [!TIP]
 > ### ✨ Novità — Ultima release `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> * **Nessun Flash ROM — Sicuro su Stock Firmware:** Gira in RAM (`/var/tmp`) con file isolati in `/userconfig/` senza toccare le partizioni di sistema; disinstallazione allo stato di fabbrica in **< 30 secondi** (`PON_6.0` via ripristino `config.bin` da Web UI — [FAQ](docs/FAQ.md)).
 > * **Pacchetto Prestazioni Router Autonomo (`v1.5.x` — verificato su ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, zero leak IPv6 AAAA) + `hosts-balanced.txt` (175k domini) + rilascio automatico heap `dnsmasq` (48 MB) + tuning Kernel VM: riduce `dnsmasq` RSS **77,7 → 22,9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, Flash **77% → 33% (-57%)** e aumenta `MemAvailable` **24,7 → 97,1 MB (+3,9×)**.
 > * **Quota Minacce 60/25/5/5/5 e DNS Sicurezza Livello 2:** Priorità per gravità (P0 Truffe/Gioco d'azzardo regionali 60%, P1 Malware/Phishing 25%, P2 Telemetria TV/IoT 5%, P3 Anti-Bypass DoH/VPN 5%, P4 Pubblicità 5%) + compressione sottodomini + DNS Livello 2 opzionale (`1.1.1.2` + `9.9.9.9` con fallback ISP).
 > * **Osservabilità 100% Autonoma e DVR Rust:** Invio diretto Router → Axiom Cloud a zero overhead ROM (`560 KB` RSS, `0 B` usura Flash, HTTP 200 E2E) + monitor LAN Rust (`8,6 MB` RSS) + autoripristino `ip_forward=0 -> 1` in 53,36 s.
@@ -38,6 +40,14 @@ Italian translation of HomeShield README (machine-translated).
 > * **Ripristino indipendente dell'inoltro LAN:** I supervisor Shell e Rust ripristinano `ip_forward=1` quando il valore è esattamente `0`, indipendentemente dallo stato WAN, con verifica in lettura e protezioni `DRY_RUN`/Kill Switch. Il ripristino live del Deceive bloccato è stato verificato senza riavvio.
 > * **Sicurezza e governance delle release:** Aggiunti permessi workflow minimi, rimosso il fallback router `admin` codificato, introdotti controlli DoD/tag push e un hook Stop per gli avvisi Code Scanning aperti.
 > * **Highlights in tutte le lingue:** Tutti i 16 README riassumono la release corrente; un hook di sincronizzazione verifica badge, highlights, Appendix e Handoff rispetto a `CHANGELOG.md`.
+> * **Sicurezza Supply-Chain:** Ogni binario ARMv7 (`statically linked musl`) ha **firma Cosign keyless** e **provenance SLSA Level 3** (il deploy CI non presidiato non è raccomandato).
+
+| Metrica (ZTE F6107A) | v1.2.0 | v1.5.5 | Miglioramento |
+| :--- | :---: | :---: | :---: |
+| **`dnsmasq` RAM (RSS)** | 77.7 MB | **22.9 MB** | **-71%** |
+| **`/var` tmpfs** | 59% | **13%** | **-79%** |
+| **`/userconfig` Flash** | 77% | **33%** | **-57%** |
+| **`MemAvailable`** | 24.7 MB | **97.1 MB** | **+3.9×** |
 
 ---
 
