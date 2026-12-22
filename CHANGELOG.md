@@ -2,6 +2,13 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.1 (2026-12-22)
+
+### Field Verification Fixes (Zero AAAA Leak, Release Binary Deploy & Embedded TLS Auto)
+- **Dual-Stack Packed Hosts Default (`config/adblock.conf`):** Kept `HOSTS_PACK_SIZE=9` (9 domains/line) and set `HOSTS_DUAL_STACK=1` after empirical testing on ZTE F6107A confirmed ZTE `dnsmasq` forwards `AAAA` queries when `::` lines are omitted — achieves zero IPv6 ad leaks while cutting `/var/tmp/hosts` tmpfs & `dnsmasq` RAM dramatically.
+- **Deploy Script Release Binary Fix (`scripts/deploy-to-router.sh`, `homeshield.py`):** Added `HOMESHIELD_DAEMON_BIN` override so `deploy-to-router.sh` deploys the verified downloaded GitHub Release binary instead of a stale local target file.
+- **Router Axiom TLS Auto-Detection (`rust/crates/daemon/src/supervisor.rs`):** Made `ship_pending_incidents()` honor `TLS_VERIFY=auto` (`-k` fallback when embedded router lacks `/etc/ssl/certs/ca-certificates.crt`), fixing `curl (60)` on ZTE F6107A.
+
 ## 1.5.0 (2026-12-22)
 
 ### Standalone Router Performance Pack (Single-Stack Packed Hosts, Kernel VM Tuning & Layer 2 Security DNS)

@@ -8,7 +8,7 @@ Japanese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### ホームネットワーク向け自動エッジサイバーシールド＆詐欺対策ゲートウェイ
 
-[![Release](https://img.shields.io/badge/version-v1.5.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Japanese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ ハイライト — 最新リリース `v1.5.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ハイライト — 最新リリース `v1.5.1` ([CHANGELOG](CHANGELOG.md))
 > * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
 > * **メモリ安定化・60/25/5/5/5 ティア割当・Rust レコーダー (`v1.4.3`):** デフォルトを `hosts-balanced.txt`（175k ドメイン）と `MEM_GUARD` 20/30 MB に変更（ZTE F6107A で `MemFree` 3.3→37.8 MB、`/var` 59%→16% を実証）、60/25/5/5/5 脅威優先配分＋サブドメイン圧縮、およびゼロ依存 Rust DVR `IncidentRecorder` と 72 時間 LAN 監視を追加。
 > * **PON 7.0 対応：** Factory Mode Protocol V3（`re_rand=`）、オフライン HTTP シミュレーター、BusyBox プロンプト検出、暗号診断の改善を追加。実機 PON 7.0 での検証は保留中です。

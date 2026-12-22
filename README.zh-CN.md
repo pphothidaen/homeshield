@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.5.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.5.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.5.1` ([CHANGELOG](CHANGELOG.md))
 > * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
 > * **内存稳定性、60/25/5/5/5 分级配额与 Rust 记录器 (`v1.4.3`):** 默认切换至 `hosts-balanced.txt`（175k 域名）并将 `MEM_GUARD` 提升至 20/30 MB（ZTE F6107A 实测 `MemFree` 3.3 → 37.8 MB、`/var` 59% → 16%），新增泰国/东南亚 60/25/5/5/5 分级配额与子域名压缩，以及零依赖 Rust DVR `IncidentRecorder` 与 72 小时 LAN 断网监控。
 > * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。

@@ -46,7 +46,12 @@ SCRIPT_PATH = PROJECT_DIR / "scripts" / "adblock.sh"
 WATCHDOG_PATH = PROJECT_DIR / "scripts" / "watchdog.sh"
 WHITELIST_PATH = PROJECT_DIR / "config" / "whitelist.txt"
 CONF_PATH = PROJECT_DIR / "config" / "adblock.conf"
-RUST_ARMV7_BIN = PROJECT_DIR / "rust" / "target" / "armv7-unknown-linux-musleabi" / "release" / "homeshield-daemon"
+_ENV_DAEMON_BIN = (os.getenv("HOMESHIELD_DAEMON_BIN") or "").strip()
+RUST_ARMV7_BIN = (
+    Path(_ENV_DAEMON_BIN)
+    if _ENV_DAEMON_BIN
+    else PROJECT_DIR / "rust" / "target" / "armv7-unknown-linux-musleabi" / "release" / "homeshield-daemon"
+)
 
 _ACTIVE_AUTH_OPTS = {
     "telnet_user": None,

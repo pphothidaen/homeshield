@@ -50,9 +50,9 @@ if command -v minisign >/dev/null 2>&1 && [ -f "${BIN_FILE}.minisig" ] && [ -n "
   minisign -Vm "$BIN_FILE" -P "$MINISIGN_PUBKEY"
 fi
 
-echo "[4/5] Deploying to ${ROUTER_HOST} via homeshield.py (Factory Mode / Telnet)..."
+echo "[4/5] Deploying ${BIN_FILE} (${ACTUAL_SHA256}) to ${ROUTER_HOST} via homeshield.py (Factory Mode / Telnet)..."
 HEALTHCHECK="passed"
-if ! python3 homeshield.py deploy --ip "${ROUTER_HOST}" --engine rust; then
+if ! HOMESHIELD_DAEMON_BIN="${BIN_FILE}" python3 homeshield.py deploy --ip "${ROUTER_HOST}" --engine rust; then
   HEALTHCHECK="failed"
   echo "Error: homeshield.py deploy failed on ${ROUTER_HOST}!" >&2
   gh api "repos/${REPO}/dispatches" \

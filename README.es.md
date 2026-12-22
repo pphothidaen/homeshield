@@ -8,7 +8,7 @@ Spanish translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autónomo en el Edge & Gateway Anti-Scam para Redes Domésticas
 
-[![Release](https://img.shields.io/badge/version-v1.5.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Spanish translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Novedades — Última versión `v1.5.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Novedades — Última versión `v1.5.1` ([CHANGELOG](CHANGELOG.md))
 > * **Standalone Router Performance Pack (`v1.5.0`):** Added Single-Stack Packed Hosts (`HOSTS_DUAL_STACK=0`, `HOSTS_PACK_SIZE=9` — ~62% smaller tmpfs & ~50% lower `dnsmasq` RAM), Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`), opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback), `dnsmasq` heap auto-reclaim (`48 MB`), and zero-ROM-overhead Router -> Axiom direct incident shipping.
 > * **Estabilidad de RAM, Cuota 60/25/5/5/5 y Grabador Rust (`v1.4.3`):** Perfil predeterminado cambiado a `hosts-balanced.txt` (175k dominios) con `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% en ZTE F6107A), cuota por severidad 60/25/5/5/5 + compresión de subdominios y `IncidentRecorder` DVR en Rust + monitor LAN 72 h.
 > * **Compatibilidad con PON 7.0:** Añade Factory Mode Protocol V3 (`re_rand=`), simulador HTTP sin conexión, detección de prompts BusyBox y diagnósticos criptográficos más claros. La validación en hardware PON 7.0 real sigue pendiente.

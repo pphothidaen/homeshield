@@ -1250,13 +1250,32 @@ impl<S: SystemOps> Supervisor<S> {
             ));
             return;
         }
+        let insecure_tls = match self
+            .engine
+            .config
+            .tls_verify
+            .trim()
+            .to_ascii_lowercase()
+            .as_str()
+        {
+            "0" | "false" | "no" => true,
+            "1" | "true" | "yes" => false,
+            _ => {
+                !Path::new("/etc/ssl/certs/ca-certificates.crt").exists()
+                    && !Path::new("/etc/ssl/cert.pem").exists()
+            }
+        };
         let auth_header = format!("Authorization: Bearer {token}");
         for path in files {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
             };
             let payload = format!("[{raw}]");
-            let args = [
+            let mut args: Vec<&str> = Vec::with_capacity(18);
+            if insecure_tls {
+                args.push("-k");
+            }
+            args.extend_from_slice(&[
                 "-sS",
                 "--max-time",
                 "10",
@@ -1273,7 +1292,7 @@ impl<S: SystemOps> Supervisor<S> {
                 "-d",
                 &payload,
                 url,
-            ];
+            ]);
             let ok = self
                 .engine
                 .sys
