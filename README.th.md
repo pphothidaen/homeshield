@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.4.4` ([CHANGELOG](CHANGELOG.md))
 > * **เสถียรภาพ RAM, โควตา 60/25/5/5/5 และ Rust Recorder (`v1.4.3`):** เปลี่ยนค่าเริ่มต้นเป็น `hosts-balanced.txt` (175k โดเมน) และปรับ `MEM_GUARD` เป็น 20/30 MB (`MemFree` เพิ่มจาก 3.3 → 37.8 MB, `/var` ลดจาก 59% → 16% บน ZTE F6107A), เพิ่ม Per-Tier Quota 60/25/5/5/5 (Thai/SEA Scam & Gambling เป็น P0) + บีบ subdomain ซ้ำ และเพิ่ม Rust DVR `IncidentRecorder` + ตัวเฝ้าระวัง LAN 72 ชม. (ทดสอบ Chaos `ip_forward=0 -> 1` กู้คืนเองใน 53.36s)
 > * **รองรับ PON 7.0:** เพิ่ม Factory Mode Protocol V3 (`re_rand=`), ตัวจำลอง HTTP แบบ offline, การตรวจจับ prompt ของ BusyBox และคำวินิจฉัย crypto ที่ชัดเจนขึ้น การทดสอบบนฮาร์ดแวร์ PON 7.0 จริงยังรอดำเนินการ
 > * **Release ARMv7 และ deploy router ที่ปลอดภัยขึ้น:** CI ส่งต่อผลทดสอบ QEMU ที่ล้มเหลว สร้าง GitHub Release เฉพาะ tag `v*` และป้องกัน router deploy ที่เปิดเลือกได้ด้วย trusted ref และการอนุมัติ canary

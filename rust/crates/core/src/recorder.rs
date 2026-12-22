@@ -119,13 +119,9 @@ enum RecorderState {
     /// Idle / normal operation: samples only rotate in the RAM ring buffer.
     Idle,
     /// Active incident: capturing during-event samples until recovery.
-    Recording {
-        snapshot: IncidentSnapshot,
-    },
+    Recording { snapshot: IncidentSnapshot },
     /// Post-recovery tail: capturing `post_capacity` healthy samples before sealing.
-    PostCapture {
-        snapshot: IncidentSnapshot,
-    },
+    PostCapture { snapshot: IncidentSnapshot },
 }
 
 /// DVR-style ring-buffer recorder with pre/during/post incident capture.
@@ -385,7 +381,9 @@ mod tests {
 
         // Recovers at t=8 (post 1/2), seals at t=9 (post 2/2)
         assert!(rec.record(sample(8, true, Some(1))).is_none());
-        let snap = rec.record(sample(9, true, Some(1))).expect("sealed snapshot");
+        let snap = rec
+            .record(sample(9, true, Some(1)))
+            .expect("sealed snapshot");
 
         assert!(!rec.is_recording());
         assert_eq!(snap.trigger, IncidentTrigger::IpForwardDisabled);

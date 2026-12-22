@@ -2,6 +2,11 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.4 (2026-12-22)
+
+### CI Formatting Fix
+- **Rust Formatting (`rust/crates/core/src/recorder.rs`):** Applied `cargo fmt` to `recorder.rs` so `Rust Embedded Daemon CI` passes `cargo fmt --check` cleanly.
+
 ## 1.4.3 (2026-12-22)
 
 ### Memory Stability, Threat-Priority Quotas & DVR Recorder

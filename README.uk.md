@@ -8,7 +8,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Основні зміни — Останній реліз `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Основні зміни — Останній реліз `v1.4.4` ([CHANGELOG](CHANGELOG.md))
 > * **Стабільність RAM, квота 60/25/5/5/5 і Rust Recorder (`v1.4.3`):** Профіль за замовчуванням змінено на `hosts-balanced.txt` (175k доменів) з `MEM_GUARD` 20/30 МБ (`MemFree` 3.3 → 37.8 МБ, `/var` 59% → 16% на ZTE F6107A), додано квоту 60/25/5/5/5 + стиснення піддоменів і Rust DVR `IncidentRecorder` + 72-год LAN-монітор.
 > * **Сумісність із PON 7.0:** Додано Factory Mode Protocol V3 (`re_rand=`), офлайн HTTP-симулятор, розпізнавання запитів BusyBox і зрозумілішу діагностику криптографії. Перевірка на реальному обладнанні PON 7.0 ще очікується.
 > * **Безпечніші ARMv7-релізи та розгортання на роутер:** CI передає помилки QEMU-тестів, створює GitHub Releases лише для тегів `v*` і захищає опційне розгортання довіреними refs та підтвердженням canary.

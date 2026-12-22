@@ -8,7 +8,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Khiên Cyber-Shield Tự Động ở Edge & Cổng Chống Lừa Đảo cho Mạng Nhà
 
-[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.4.4` ([CHANGELOG](CHANGELOG.md))
 > * **Ổn định RAM, Hạn mức 60/25/5/5/5 & Rust Recorder (`v1.4.3`):** Chuyển mặc định sang `hosts-balanced.txt` (175k tên miền) với `MEM_GUARD` 20/30 MB (`MemFree` 3.3 → 37.8 MB, `/var` 59% → 16% trên ZTE F6107A), thêm hạn mức ưu tiên 60/25/5/5/5 + nén tên miền phụ, cùng Rust DVR `IncidentRecorder` và giám sát LAN 72 giờ.
 > * **Tương thích PON 7.0:** Bổ sung Factory Mode Protocol V3 (`re_rand=`), bộ mô phỏng HTTP offline, nhận diện prompt BusyBox và chẩn đoán mã hóa rõ hơn. Việc xác minh trên thiết bị PON 7.0 thực tế vẫn đang chờ.
 > * **Bản phát hành ARMv7 và triển khai router an toàn hơn:** CI truyền đúng lỗi kiểm thử QEMU, chỉ tạo GitHub Release cho tag `v*` và bảo vệ triển khai router tùy chọn bằng ref đáng tin cậy cùng phê duyệt canary.

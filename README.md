@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
 
-[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.4.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Latest Release `v1.4.4` ([CHANGELOG](CHANGELOG.md))
 > * **Memory Stability, 60/25/5/5/5 Quota & Rust Recorder (`v1.4.3`):** Switched default CDN profile to `hosts-balanced.txt` (175k domains) with `MEM_GUARD` 20/30 MB (`MemFree` 3.3 -> 37.8 MB, `/var` tmpfs 59% -> 16% on ZTE F6107A), added Thailand/SEA 60/25/5/5/5 Per-Tier Quota + subdomain compression, and introduced zero-dep Rust DVR `IncidentRecorder` + 72h LAN outage monitor (`ip_forward=0 -> 1` Chaos Test healed in 53.36s).
 > * **PON 7.0 Compatibility:** Added Factory Mode Protocol V3 (`re_rand=`), an offline HTTP simulator, BusyBox prompt matching, and clearer crypto diagnostics. Physical PON 7.0 hardware validation remains pending.
 > * **Safer ARMv7 Releases and Router Deploys:** CI now propagates QEMU test failures, creates GitHub Releases only for `v*` tags, and keeps router deployment opt-in behind trusted-ref and canary approval gates.
