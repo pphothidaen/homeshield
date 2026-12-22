@@ -8,7 +8,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Khiên Cyber-Shield Tự Động ở Edge & Cổng Chống Lừa Đảo cho Mạng Nhà
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Vietnamese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **Tương thích PON 7.0:** Bổ sung Factory Mode Protocol V3 (`re_rand=`), bộ mô phỏng HTTP offline, nhận diện prompt BusyBox và chẩn đoán mã hóa rõ hơn. Việc xác minh trên thiết bị PON 7.0 thực tế vẫn đang chờ.
 > * **Bản phát hành ARMv7 và triển khai router an toàn hơn:** CI truyền đúng lỗi kiểm thử QEMU, chỉ tạo GitHub Release cho tag `v*` và bảo vệ triển khai router tùy chọn bằng ref đáng tin cậy cùng phê duyệt canary.
 > * **Khôi phục chuyển tiếp LAN độc lập:** Bộ giám sát Shell và Rust đặt lại `ip_forward=1` khi giá trị chính xác là `0`, không phụ thuộc WAN, có xác minh đọc lại và tuân thủ `DRY_RUN`/Kill Switch. Khôi phục Deceive bị kẹt trên ZTE đã được xác nhận thực tế mà không cần khởi động lại.

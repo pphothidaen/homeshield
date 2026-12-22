@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **PON 7.0 兼容性：** 新增 Factory Mode Protocol V3（`re_rand=`）、离线 HTTP 模拟器、BusyBox 提示符识别及更清晰的加密诊断。真实 PON 7.0 硬件验证仍待完成。
 > * **更安全的 ARMv7 发布与路由器部署：** CI 传递 QEMU 测试失败状态，仅对 `v*` 标签创建 GitHub Release；可选路由器部署须通过可信 ref 和 canary 审批。
 > * **独立 LAN 转发恢复：** Shell 与 Rust supervisor 在 `ip_forward` 值严格为 `0` 时恢复为 `1`，不依赖 WAN 状态，并进行回读校验、遵守 `DRY_RUN`/Kill Switch。ZTE Deceive 卡死恢复已通过现场验证且无需重启。

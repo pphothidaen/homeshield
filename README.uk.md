@@ -8,7 +8,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Автономний кіберзахист на периферії та шлюз проти шахрайства для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Ukrainian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Основні зміни — Останній реліз `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Основні зміни — Останній реліз `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **Сумісність із PON 7.0:** Додано Factory Mode Protocol V3 (`re_rand=`), офлайн HTTP-симулятор, розпізнавання запитів BusyBox і зрозумілішу діагностику криптографії. Перевірка на реальному обладнанні PON 7.0 ще очікується.
 > * **Безпечніші ARMv7-релізи та розгортання на роутер:** CI передає помилки QEMU-тестів, створює GitHub Releases лише для тегів `v*` і захищає опційне розгортання довіреними refs та підтвердженням canary.
 > * **Незалежне відновлення пересилання LAN:** Наглядачі Shell і Rust відновлюють `ip_forward=1`, якщо значення точно `0`, незалежно від WAN, із перевіркою читання та захистом `DRY_RUN`/Kill Switch. Відновлення завислого ZTE Deceive підтверджено наживо без перезавантаження.

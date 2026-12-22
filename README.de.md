@@ -8,7 +8,7 @@ German translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Autonomer Edge-Cyber-Shield & Anti-Scam-Gateway für Heimnetzwerke
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ German translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Neuestes Release `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Neuestes Release `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **PON-7.0-Kompatibilität:** Factory-Mode-Protokoll V3 (`re_rand=`), Offline-HTTP-Simulator, BusyBox-Prompt-Erkennung und klarere Krypto-Diagnosen. Die Prüfung auf echter PON-7.0-Hardware steht noch aus.
 > * **Sichere ARMv7-Releases und Router-Deployments:** CI übernimmt QEMU-Testfehler, erstellt GitHub-Releases nur für `v*`-Tags und schützt optionale Router-Deployments durch vertrauenswürdige Referenzen und Canary-Freigabe.
 > * **Unabhängige Wiederherstellung der LAN-Weiterleitung:** Shell- und Rust-Supervisor setzen `ip_forward=1`, wenn der Wert genau `0` ist, unabhängig vom WAN-Status und mit Rückleseprüfung sowie `DRY_RUN`-/Kill-Switch-Schutz. Die Wiederherstellung eines festhängenden ZTE-Deceive-Modus wurde live ohne Neustart bestätigt.

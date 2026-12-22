@@ -8,7 +8,7 @@ Japanese translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### ホームネットワーク向け自動エッジサイバーシールド＆詐欺対策ゲートウェイ
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Japanese translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ ハイライト — 最新リリース `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ハイライト — 最新リリース `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **PON 7.0 対応：** Factory Mode Protocol V3（`re_rand=`）、オフライン HTTP シミュレーター、BusyBox プロンプト検出、暗号診断の改善を追加。実機 PON 7.0 での検証は保留中です。
 > * **より安全な ARMv7 リリースとルーター展開：** CI が QEMU テスト失敗を反映し、`v*` タグのみで GitHub Release を作成。ルーター展開は既定で無効とし、信頼できる ref と canary 承認で保護します。
 > * **LAN 転送の独立復旧：** Shell と Rust の監視処理は、値が厳密に `0` の場合に WAN 状態と独立して `ip_forward=1` に戻し、読み戻し検証と `DRY_RUN`/Kill Switch 保護を行います。ZTE の Deceive 固着からの復旧は再起動なしで実機確認済みです。

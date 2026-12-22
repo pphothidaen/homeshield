@@ -8,7 +8,7 @@ Uzbek translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Avtonom Edge Kiber-Qalqon & Uy Tarmoqlari uchun Anti-Fraud Geteyi
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Uzbek translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Asosiy yangiliklar — So‘nggi reliz `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **PON 7.0 bilan moslik:** Factory Mode Protocol V3 (`re_rand=`), offline HTTP simulyatori, BusyBox promptlarini aniqlash va aniqroq kripto diagnostikasi qo‘shildi. Haqiqiy PON 7.0 qurilmasida tekshirish hali kutilmoqda.
 > * **Xavfsizroq ARMv7 relizlari va router deploy:** CI QEMU test xatolarini uzatadi, GitHub Release faqat `v*` teglari uchun yaratiladi va ixtiyoriy router deploy ishonchli ref hamda canary tasdig‘i bilan himoyalangan.
 > * **LAN yo‘naltirishini mustaqil tiklash:** Shell va Rust supervisorlari qiymat aynan `0` bo‘lganda, WAN holatidan qat’i nazar `ip_forward=1` ni tiklaydi; qayta o‘qib tekshiradi va `DRY_RUN`/Kill Switch’ni hurmat qiladi. ZTE Deceive holatini qayta yuklamasdan tiklash jonli tekshirilgan.

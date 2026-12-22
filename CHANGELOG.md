@@ -2,6 +2,13 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.4.3 (2026-12-22)
+
+### Memory Stability, Threat-Priority Quotas & DVR Recorder
+- **Balanced Default Profile & Memory Guard Hardening (`config/adblock.conf`, `scripts/watchdog.sh`, `rust/crates/core/src/config.rs`):** Switched default `PRIMARY_CDN_URL` from full `hosts.txt` (613k domains / ~109 MB RAM+tmpfs) to `hosts-balanced.txt` (175k domains / ~8.2 MB tmpfs), and raised `MEM_GUARD_LOW_KB` / `MEM_GUARD_RECOVER_KB` defaults to `20000` / `30000` kB. Field-verified on ZTE F6107A (`192.168.1.1`): `MemFree` increased from 3.3 MB to 37.8 MB, `/var` tmpfs usage dropped from 59% to 16%, and `/userconfig` Flash dropped from 77% to 34%.
+- **Thailand/SEA 60/25/5/5/5 Per-Tier Quota & Subdomain Compression (`scripts/compile_blocklist.py`):** Replaced flat tier truncation with guaranteed severity quotas — P0 Thai/SEA Scam & Gambling (60%), P1 Malware/Phishing/TIF/Fake (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Ads (5%) — plus `collapse_redundant_subdomains()` and priority spillover redistribution.
+- **HomeShield Recorder & LAN Outage Monitor (`rust/crates/core/src/recorder.rs`, `scripts/outage_monitor.py`):** Added zero-dependency Rust DVR ring-buffer recorder (pre/during/post incident snapshots + atomic store-and-forward queue) and LAN-side outage monitor (`outage_monitor.py`) for 72h observability. Field Chaos Test verified `ip_forward=0 -> 1` autonomous self-heal in 53.36s.
+
 ## 1.4.2 (2026-12-18)
 
 ### Security & Workflow Standard

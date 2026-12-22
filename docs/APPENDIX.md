@@ -63,6 +63,11 @@ flowchart LR
 | [CHANGELOG.md](../CHANGELOG.md) | Full version history (v0.1.0 → v1.4.2) | Maintainers, contributors |
 | [CONTRIBUTING.md](../CONTRIBUTING.md) | How to contribute code, file issues | Contributors |
 | [docs/HANDOFF.md](HANDOFF.md) | Current router investigation, engineering state, and CI/CD readiness | Maintainers |
+| [docs/zte-f6107a-third-party-research.md](zte-f6107a-third-party-research.md) | Assessment of three F6107A community repositories: provenance, claims, contradictions, and safety rules | Maintainers, operators |
+| [docs/tradeoff-matrix-f6107a-telnet.md](tradeoff-matrix-f6107a-telnet.md) | Tradeoff matrix for persistent Telnet/`TS_Enable=1` vs web restore/factory mode/serial; no factory reset or repeated restore | Maintainers, operators |
+| [docs/owner-factory-mode-plan.md](owner-factory-mode-plan.md) | Owner-run factory-mode or serial plan to persist Telnet and verify, with rollback/stop rules | Owner, operators |
+| [docs/strangler-f6107a-plan.md](strangler-f6107a-plan.md) | Lowest-risk strangler plan: facade/observe → single canary → gradual expansion, router untouched, rollback per phase | Owner, operators |
+| [docs/strangler-container-lab.md](strangler-container-lab.md) | Phase 0/1 lab: repo shell engine + dnsmasq in Docker; blocked domain sinkhole, allowed domain works; router untouched | Owner, operators |
 | [docs/router-recovery-system-design.md](router-recovery-system-design.md) | Recovery policy, evidence requirements, and rollout acceptance criteria | Maintainers, operators |
 | [docs/router-internet-outage-2026-12-evidence.md](router-internet-outage-2026-12-evidence.md) | Router outage timeline, evidence, and lessons learned | Maintainers |
 | [PRIVACY.md](../PRIVACY.md) | Data handling and privacy guarantees | End users |
@@ -260,4 +265,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-18 | HomeShield v1.4.2*
+*Updated: 2026-12-18 | HomeShield v1.4.3*

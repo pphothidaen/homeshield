@@ -8,7 +8,7 @@ French translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autonome en Edge & Passerelle Anti-Arnaque pour Réseaux Domestiques
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ French translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Points forts — Dernière version `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Points forts — Dernière version `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **Compatibilité PON 7.0 :** Ajout du Factory Mode Protocol V3 (`re_rand=`), d'un simulateur HTTP hors ligne, de la détection des invites BusyBox et de diagnostics crypto plus clairs. La validation sur matériel PON 7.0 réel reste en attente.
 > * **Releases ARMv7 et déploiements routeur plus sûrs :** Le CI transmet les échecs des tests QEMU, crée les GitHub Releases uniquement pour les tags `v*` et protège le déploiement routeur optionnel avec des refs de confiance et une approbation canary.
 > * **Rétablissement indépendant du routage LAN :** Les superviseurs Shell et Rust rétablissent `ip_forward=1` uniquement lorsque la valeur est `0`, sans dépendre du WAN, avec vérification de lecture et protections `DRY_RUN`/Kill Switch. La récupération du mode Deceive bloqué a été vérifiée en direct sans redémarrage.

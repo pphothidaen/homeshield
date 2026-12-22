@@ -8,7 +8,7 @@ Italian translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Cyber-Shield Autonomo su Edge & Gateway Anti-Truffa per Reti Domestiche
 
-[![Release](https://img.shields.io/badge/version-v1.4.2-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.4.3-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ Italian translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Novità — Ultima release `v1.4.2` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Novità — Ultima release `v1.4.3` ([CHANGELOG](CHANGELOG.md))
 > * **Compatibilità PON 7.0:** Aggiunti Factory Mode Protocol V3 (`re_rand=`), simulatore HTTP offline, rilevamento dei prompt BusyBox e diagnostica crittografica più chiara. La verifica su hardware PON 7.0 reale è ancora in sospeso.
 > * **Release ARMv7 e deploy router più sicuri:** CI propaga gli errori dei test QEMU, crea GitHub Release solo per tag `v*` e protegge il deploy router opzionale con ref attendibili e approvazione canary.
 > * **Ripristino indipendente dell'inoltro LAN:** I supervisor Shell e Rust ripristinano `ip_forward=1` quando il valore è esattamente `0`, indipendentemente dallo stato WAN, con verifica in lettura e protezioni `DRY_RUN`/Kill Switch. Il ripristino live del Deceive bloccato è stato verificato senza riavvio.
