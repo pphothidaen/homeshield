@@ -69,19 +69,19 @@ Until the self-hosted LAN runner and environment protections are provisioned and
 
 A task or release **MUST NOT** be declared complete until all four criteria below are satisfied and verified:
 
-1. **CI/CD Passes Completely:** All build, test, lint, and pipeline jobs succeed without errors or skipped gates.
-2. **All Related Files Updated:** Version numbers, `CHANGELOG.md`, configurations, and relevant documentation are updated and committed.
-3. **Version Tagged:** A release version tag (`vX.Y.Z`) is created and pushed.
-4. **Production Deployed & Verified:** Production deployment succeeds and post-deploy verification confirms normal operation.
+1. **AI-SDLC / SDLC / CI-CD Passes Completely:** All local checks (`cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`, `pytest`, `shellcheck`), GitHub Actions CI/CD pipelines, and GitHub Code Scanning (`0` open alerts via `.agents/scripts/check_code_scanning.sh`) succeed.
+2. **All Related Files, 16-Language READMEs & Docs Updated (Source of Truth):** Every committed change MUST update `CHANGELOG.md`, `pyproject.toml`, `rust/Cargo.toml` (+ `rust/Cargo.lock`), all 16 `README*.md` files with native-language selling-point highlights, and all affected documentation (`docs/APPENDIX.md`, `docs/HANDOFF.md`, `docs/PLAYBOOK.md`, and related architecture/evidence/runbook docs) to match the actual implementation (**source of truth**), verified via `.agents/scripts/check_docs_sync.sh`.
+3. **Version Tagged & Pushed:** Bump the semantic version (`vX.Y.Z`) on every change, commit cleanly (preserving unrelated untracked user files), create an annotated tag `vX.Y.Z`, and push both `refs/heads/main:refs/heads/main` and `vX.Y.Z`.
+4. **Production Deployed & Verified:** Deployment to production (`192.168.1.1` via `scripts/deploy-to-router.sh`) succeeds and is verified to be operating normally whenever runtime/router code or config changes (for pure governance/docs changes, confirm `192.168.1.1` health and record N/A for binary redeploy with reason).
 
 ### Required execution for every task
 
 DoD is an execution requirement, not a reporting-only checklist. For every task, the assignee must:
 
 1. Identify the applicable DoD checks at the start and carry out each relevant build, test, lint, security, documentation, and deployment check through its verified result.
-2. Update and commit all related implementation, version, changelog, configuration, and documentation files. Keep unrelated user changes intact.
-3. Create and push a version tag when the change is a release. For non-release tasks, record the existing release tag and do not create a new version solely to satisfy the release criterion.
-4. Deploy and verify production when the change affects production behavior. For documentation-only or other non-production changes, record why production deployment is not applicable; do not deploy unrelated changes merely to satisfy the checklist.
+2. Always bump the semantic version, update all 16 `README*.md` with localized selling-point highlights, sync related docs via `.agents/scripts/check_docs_sync.sh`, and commit all related implementation, version, changelog, configuration, and documentation files while preserving unrelated user changes.
+3. Create and push the matching annotated `vX.Y.Z` tag along with `refs/heads/main:refs/heads/main`.
+4. Deploy and verify production (`192.168.1.1`) when the change affects production behavior. For documentation-only or other non-production changes, confirm router health and record why binary redeployment is not applicable.
 5. If an applicable action is blocked by missing credentials, runner/environment setup, unavailable CI, or a required approval, finish all independent work first, then state the exact remaining action and its blocker. Never report the task as DoD-complete while an applicable criterion remains unverified.
 
 Before handoff, report each criterion as **PASS**, **N/A with reason**, or **BLOCKED with evidence**, and link the relevant CI run, tag, deployment confirmation, or local validation output. A clean worktree and completed record are required before claiming a release is complete.

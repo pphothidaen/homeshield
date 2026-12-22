@@ -2,6 +2,13 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.5.4 (2026-12-22)
+
+### Repository Consolidation, Strangler Canary & Branch Hygiene
+- **Consolidated F6107A & Strangler Docs/Canary onto `main` (`docs/owner-factory-mode-plan.md`, `docs/pon6-router-install-runbook.md`, `docs/strangler-*.md`, `docs/tradeoff-matrix-f6107a-telnet.md`, `docs/zte-f6107a-third-party-research.md`, `scripts/strangler_canary.py`, `tests/test_strangler_canary.py`):** Committed all verified F6107A research, runbooks, and strangler canary tooling onto `main` and added the local machine symlink to `.gitignore`.
+- **Governance Alignment (`CONTRIBUTING.md`):** Synced `## Definition of Done (DoD)` with `.gemini/rules/definition-of-done.md` (mandatory AI-SDLC/CI-CD, 16-language README highlights, version bump & tag on every change).
+- **Branch & Ref Hygiene:** Pruned stale remote branch `origin/agentic-autofix/fix-code-scanning-alerts` (closed PR #3) and removed ambiguous `refs/tags/main` locally and on `origin`, leaving `origin/main` as the sole branch.
+
 ## 1.5.3 (2026-12-22)
 
 ### Mandatory AI-SDLC / SDLC / CI-CD DoD & 16-Language Docs Gate

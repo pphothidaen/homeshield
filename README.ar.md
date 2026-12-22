@@ -9,7 +9,7 @@ For official localized versions, consider contributing native translations.
 # 🛡️ HomeShield
 ### درع سيبراني ذاتي على الحافة وبوابة مكافحة الاحتيال للشبكات المنزلية
 
-[![Release](https://img.shields.io/badge/version-v1.5.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -31,7 +31,7 @@ For official localized versions, consider contributing native translations.
 ---
 
 > [!TIP]
-> ### ✨ أبرز المستجدات — أحدث إصدار `v1.5.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ أبرز المستجدات — أحدث إصدار `v1.5.4` ([CHANGELOG](CHANGELOG.md))
 > * **حزمة أداء الراوتر المستقل (`v1.5.x` — مُتحقق منها ميدانيًا على ZTE F6107A):** تنسيق Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`، `HOSTS_PACK_SIZE=9` دون أي تسريب IPv6 AAAA) + `hosts-balanced.txt` (175 ألف نطاق) + استرداد ذاكرة `dnsmasq` تلقائيًا (48 ميجابايت) + ضبط Kernel VM، مما خفض `dnsmasq` RSS **77.7 → 22.9 ميجابايت (-71%)** و`/var` tmpfs **59% → 13% (-79%)** وFlash **77% → 33% (-57%)** ورفع `MemAvailable` **24.7 → 97.1 ميجابايت (+3.9×)**.
 > * **حصة أولوية التهديدات 60/25/5/5/5 وDNS أمني للطبقة الثانية:** توزيع قائم على الخطورة (P0 الاحتيال والمقامرة الإقليمية 60%، P1 البرمجيات الخبيثة والتصيد 25%، P2 تتبع التلفاز/IoT 5%، P3 منع تجاوز DoH/VPN 5%، P4 الإعلانات 5%) + ضغط النطاقات الفرعية + DNS طبقة ثانية اختياري (`1.1.1.2` + `9.9.9.9` مع احتياطي مزود الخدمة).
 > * **مراقبة مستقلة 100% على الراوتر ومسجل Rust DVR:** إرسال مباشر من الراوتر إلى Axiom Cloud دون زيادة ROM (`560 كيلوبايت` RSS، `0 بايت` تآكل Flash، تأكيد HTTP 200) + مراقب LAN بلغة Rust (`8.6 ميجابايت` RSS) + استعادة `ip_forward=0 -> 1` خلال 53.36 ثانية.

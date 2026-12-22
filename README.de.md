@@ -8,7 +8,7 @@ German translation of HomeShield README (machine-translated).
 # 🛡️ HomeShield
 ### Autonomer Edge-Cyber-Shield & Anti-Scam-Gateway für Heimnetzwerke
 
-[![Release](https://img.shields.io/badge/version-v1.5.3-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.5.4-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -29,7 +29,7 @@ German translation of HomeShield README (machine-translated).
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Neuestes Release `v1.5.3` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Neuestes Release `v1.5.4` ([CHANGELOG](CHANGELOG.md))
 > * **Standalone-Router-Leistungspaket (`v1.5.x` — verifiziert auf ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, kein IPv6-AAAA-Leak) + `hosts-balanced.txt` (175k Domains) + `dnsmasq`-Heap-Auto-Reclaim (48 MB) + Kernel-VM-Tuning senken `dnsmasq` RSS **77,7 → 22,9 MB (-71 %)**, `/var` tmpfs **59 % → 13 % (-79 %)**, Flash **77 % → 33 % (-57 %)** und erhöhen `MemAvailable` **24,7 → 97,1 MB (+3,9×)**.
 > * **60/25/5/5/5-Risikoquote & Layer-2-Sicherheits-DNS:** Schweregrad-orientierte Filterung (P0 Regionale Betrugs-/Glücksspielseiten 60 %, P1 Malware/Phishing 25 %, P2 TV/IoT-Telemetrie 5 %, P3 DoH/VPN-Schutz 5 %, P4 Werbung 5 %) + Subdomain-Komprimierung + optionales Layer-2-DNS (`1.1.1.2` + `9.9.9.9` mit ISP-Fallback).
 > * **100 % Autonome Router-Observability & Rust-DVR:** Direkter Router → Axiom Cloud-Versand ohne ROM-Overhead (`560 KB` RSS, `0 B` Flash-Verschleiß, HTTP 200 E2E) + nativer Rust-LAN-Monitor (`8,6 MB` RSS) + `ip_forward=0 -> 1` Selbstheilung in 53,36 s.
