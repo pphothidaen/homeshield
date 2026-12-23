@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Uy tarmoqlari uchun avtonom perimetr kiber-qalqoni va firibgarlikka qarshi shlyuz
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Asosiy yangiliklar — Soʻnggi reliz `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Asosiy yangiliklar — Soʻnggi reliz `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Elektr uzilishiga chidamli Before+After Router Blackbox (`v1.6.0`):** Oʻz-oʻzini tiklashdan oldingi xom holatni (`/userconfig/hs-blackbox`, 3 toʻliq slot + 5 tarix `<= 16 KB` Flash) saqlaydi va qoʻlda qayta yoqish yoki tiklanishdan soʻng `AFTER` + `DIFF` ni muhrlaydi; Axiom Cloud (`OPEN`+`COMPLETE`) zaxirasi, `ROUTER_HEARTBEAT`, `homeshield blackbox` va `homeshield monitor` bilan.
 > * **ROM qayta yozilmaydi — Stock Firmware uchun xavfsiz:** Bevosita ISP zavod proshivkasida RAM (`/var/tmp`) xotirada va `/userconfig/` ichidagi ajratilgan fayllar bilan ishlaydi (OS boʻlimlariga hech qachon tegmaydi); **< 30 soniyada** zavod holatiga toʻliq qaytariladi (`PON_6.0` standart Web UI `config.bin` tiklashidan foydalanadi — [FAQ](docs/FAQ.md) ga qarang).
 > * **Mustaqil router unumdorligi toʻplami (`v1.5.x` — ZTE F6107A da amalda tasdiqlangan):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, nol IPv6 AAAA sizib chiqishi) + `hosts-balanced.txt` (552 000+ toʻliq oqimdan 175 ming muvozanatli profil) + `dnsmasq` Heap Auto-Reclaim (`48 MB`) + Kernel VM sozlamalari (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) natijasida `dnsmasq` RSS **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs **59% -> 13% (-79%)**, `/userconfig` Flash **77% -> 33% (-57%)** gacha kamaydi va `MemAvailable` **24.7 -> 97.1 MB (+3.9×)** gacha oshdi.

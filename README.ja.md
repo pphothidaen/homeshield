@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### ホームネットワーク向け自律型エッジ・サイバーシールド＆詐欺対策ゲートウェイ
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ ハイライト — 最新リリース `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ハイライト — 最新リリース `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **電源断耐性 Before+After ルーターブラックボックス (`v1.6.0`):** 自己修復前の生テレメトリ（`/userconfig/hs-blackbox`、3スロット完全版＋5スロット履歴 `<= 16 KB` Flash）を保存し、手動電源再投入や自動復旧後に `AFTER` と `DIFF` を自動記録。Axiom Cloud への即時 `OPEN`+`COMPLETE` バックアップ、`ROUTER_HEARTBEAT`、`homeshield blackbox`、スリープ対応 `homeshield monitor` を搭載。
 > * **ROM 書き換え不要（No Flash ROM）— 純正ファームウェア対応：** ISP 純正ファームウェアの RAM（`/var/tmp`）上で直接動作し、`/userconfig/` 内の隔離されたファイルのみを使用します（OS パーティションには一切触れません）。**30秒未満**でアンインストールして工場出荷時の状態に戻せます（`PON_6.0` では標準 Web UI の `config.bin` リストアを使用 — 詳細は [FAQ](docs/FAQ.md) を参照）。
 > * **スタンドアロン・ルーター向けパフォーマンスパック（`v1.5.x` — ZTE F6107A 実機検証済み）：** デュアルスタック圧縮 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`、IPv6 AAAA リークゼロ）+ `hosts-balanced.txt`（552,000件以上の全量フィードから175kのバランスプロファイルを厳選）+ `dnsmasq` ヒープ自動回収（`48 MB`）+ カーネル VM チューニング（`min_free_kbytes=4096`、`vfs_cache_pressure=150`）により、`dnsmasq` RSS を **77.7 -> 22.9 MB (-71%)**、`/var` tmpfs を **59% -> 13% (-79%)**、`/userconfig` Flash を **77% -> 33% (-57%)** へと削減し、`MemAvailable` を **24.7 -> 97.1 MB (+3.9倍)** へ向上させました。

@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### เกราะป้องกันภัยไซเบอร์ระดับ Edge และเกตเวย์บล็อกสแกมเมอร์อัตโนมัติสำหรับเครือข่ายภายในบ้าน
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ ไฮไลต์เวอร์ชันล่าสุด `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **กล่องดำ Before+After รอดจากการปิด/เปิดไฟ (`v1.6.0`):** เก็บอาการดิบก่อนซ่อม (`/userconfig/hs-blackbox`, วน 3 ไฟล์เต็ม + 5 ประวัติ `<= 16 KB` Flash) และปิดชุดคู่ `AFTER` + `DIFF` อัตโนมัติทั้งกรณี manual on/off และหายเอง พร้อมสำรองขึ้น Axiom Cloud ทันที (`OPEN`+`COMPLETE`+`ROUTER_HEARTBEAT`), คำสั่ง `homeshield blackbox` บน Mac และรีเซ็ต `pre_context` หลัง Mac ตื่นจาก sleep
 > * **ไม่ต้อง Flash ROM — รันบน Stock Firmware เดิมได้เลย:** ทดสอบและรันงานหลักใน RAM (`/var/tmp`) เก็บไฟล์เฉพาะใน `/userconfig/` ไม่ยุ่งพาร์ติชันระบบหลัก ถอนการติดตั้งกลับค่าโรงงานได้ใน **< 30 วินาที** (`PON_6.0` ใช้แค่แก้ `config.bin` แล้ว Restore ผ่านหน้าเว็บเร้าเตอร์ — อ่านเพิ่มใน [FAQ](docs/FAQ.md))
 > * **แพ็กเกจประสิทธิภาพ Standalone Router (`v1.5.x` — พิสูจน์จริงบน ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, ปิด IPv6 AAAA leak 100%) + `hosts-balanced.txt` (175k โดเมนคัดกรองจาก 552,000+ ลิสต์เต็ม) + คืน RAM `dnsmasq` อัตโนมัติ (`48 MB`) + Kernel VM Tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) ลด `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**, `/var` tmpfs **59% → 13% (-79%)**, `/userconfig` Flash **77% → 33% (-57%)** และเพิ่ม `MemAvailable` **24.7 → 97.1 MB (+3.9×)**

@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Perisai Siber Pinggir Autonomi & Gerbang Anti-Penipuan untuk Rangkaian Rumah
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Sorotan Utama — Keluaran Terkini `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Sorotan Utama — Keluaran Terkini `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Kotak Hitam Penghala Before+After Kalis Putus Kuasa (`v1.6.0`):** Menyimpan telemetri mentah sebelum pemulihan (`/userconfig/hs-blackbox`, 3 slot penuh + 5 sejarah `<= 16 KB` Flash) dan memeterai `AFTER` + `DIFF` selepas but semula manual atau pemulihan automatik, dengan sandaran Axiom Cloud `OPEN`+`COMPLETE` segera, `ROUTER_HEARTBEAT`, pembaca Mac `homeshield blackbox`, dan `homeshield monitor`.
 > * **Tiada Flash ROM — Selamat untuk Perisian Tegar Asal (Stock Firmware):** Berjalan terus di atas perisian tegar asal ISP dalam RAM (`/var/tmp`) dengan fail terasing di dalam `/userconfig/` (tidak pernah menyentuh partisi OS); nyahpasang semula ke keadaan kilang dalam **< 30 saat** (`PON_6.0` menggunakan pemulihan `config.bin` UI Web standard — lihat [FAQ](docs/FAQ.md)).
 > * **Pek Prestasi Penghala Kendiri (`v1.5.x` — Disahkan di Lapangan pada ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, kebocoran IPv6 AAAA sifar) + `hosts-balanced.txt` (profil seimbang 175k daripada 552,000+ suapan penuh) + Penebusan Auto Timbunan `dnsmasq` (`48 MB`) + Penalaan Kernel VM (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) mengurangkan RSS `dnsmasq` **77.7 -> 22.9 MB (-71%)**, tmpfs `/var` **59% -> 13% (-79%)**, Flash `/userconfig` **77% -> 33% (-57%)**, dan meningkatkan `MemAvailable` **24.7 -> 97.1 MB (+3.9×)**.

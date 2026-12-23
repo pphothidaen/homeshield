@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Lá chắn mạng biên tự động & Cổng chống lừa đảo cho mạng gia đình
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Điểm nổi bật — Phiên bản mới nhất `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Hộp đen Router Before+After chống mất điện (`v1.6.0`):** Lưu trạng thái thô trước tự sửa lỗi (`/userconfig/hs-blackbox`, 3 bản đầy đủ + 5 lịch sử `<= 16 KB` Flash) và niêm phong `AFTER` + `DIFF` sau khi tắt/bật nguồn thủ công hoặc tự hồi phục, kèm sao lưu Axiom Cloud `OPEN`+`COMPLETE` tức thì, `ROUTER_HEARTBEAT`, `homeshield blackbox` trên Mac và `homeshield monitor`.
 > * **Không cần Flash ROM — An toàn tuyệt đối với Firmware gốc:** Chạy trực tiếp trên firmware gốc của nhà mạng trong RAM (`/var/tmp`) với các tệp được cô lập trong `/userconfig/` (không bao giờ can thiệp vào phân vùng hệ điều hành); gỡ cài đặt về trạng thái xuất xưởng chỉ trong **< 30 giây** (`PON_6.0` sử dụng tính năng khôi phục `config.bin` tiêu chuẩn trên giao diện Web UI — xem [FAQ](docs/FAQ.md)).
 > * **Gói tối ưu hiệu năng Router độc lập (`v1.5.x` — Đã kiểm chứng thực tế trên ZTE F6107A):** Danh sách Hosts đóng gói Dual-Stack (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, chống rò rỉ IPv6 AAAA) + `hosts-balanced.txt` (hồ sơ cân bằng 175k tên miền từ hơn 552.000 nguồn đầy đủ) + Tự động thu hồi bộ nhớ Heap cho `dnsmasq` (`48 MB`) + Tinh chỉnh Kernel VM (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) giúp giảm RSS của `dnsmasq` từ **77.7 -> 22.9 MB (-71%)**, mức dùng tmpfs `/var` từ **59% -> 13% (-79%)**, bộ nhớ Flash `/userconfig` từ **77% -> 33% (-57%)**, và tăng `MemAvailable` từ **24.7 -> 97.1 MB (+3.9×)**.

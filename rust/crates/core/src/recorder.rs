@@ -444,6 +444,7 @@ impl BlackboxLedStat {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BlackboxSnapshotState {
     pub ip_forward: Option<u8>,
+    pub lan_ip_forward: Option<u8>,
     pub deceive_conf_enabled: bool,
     pub captive_dnat_count: usize,
     pub icmp_drop_count: usize,
@@ -485,8 +486,9 @@ impl BlackboxSnapshotState {
             .collect::<Vec<_>>()
             .join(",");
         format!(
-            "{{\"ip_forward\":{},\"deceive_conf_enabled\":{},\"captive_dnat_count\":{},\"icmp_drop_count\":{},\"ppp0_route\":{},\"default_route\":\"{}\",\"wan_ping_ok\":{},\"dnsmasq_alive\":{},\"dnsmasq_rss_kb\":{},\"mem_free_kb\":{},\"mem_avail_kb\":{},\"conntrack_count\":{},\"conntrack_max\":{},\"loadavg\":\"{}\",\"tmpfs_use_pct\":{},\"hosts_file_bytes\":{},\"resolv_nameservers\":[{}],\"wifi\":[{}],\"leds\":[{}]}}",
+            "{{\"ip_forward\":{},\"lan_ip_forward\":{},\"deceive_conf_enabled\":{},\"captive_dnat_count\":{},\"icmp_drop_count\":{},\"ppp0_route\":{},\"default_route\":\"{}\",\"wan_ping_ok\":{},\"dnsmasq_alive\":{},\"dnsmasq_rss_kb\":{},\"mem_free_kb\":{},\"mem_avail_kb\":{},\"conntrack_count\":{},\"conntrack_max\":{},\"loadavg\":\"{}\",\"tmpfs_use_pct\":{},\"hosts_file_bytes\":{},\"resolv_nameservers\":[{}],\"wifi\":[{}],\"leds\":[{}]}}",
             opt_u8_json(self.ip_forward),
+            opt_u8_json(self.lan_ip_forward),
             self.deceive_conf_enabled,
             self.captive_dnat_count,
             self.icmp_drop_count,
@@ -510,8 +512,9 @@ impl BlackboxSnapshotState {
 
     pub fn summary_text(&self) -> String {
         format!(
-            "ip_fwd={} deceive={} dnat={} icmp={} ppp0={} wan_ping={} dnsmasq={} mem_avail_kb={}",
+            "ip_fwd={} lan_fwd={} deceive={} dnat={} icmp={} ppp0={} wan_ping={} dnsmasq={} mem_avail_kb={}",
             opt_u8_json(self.ip_forward),
+            opt_u8_json(self.lan_ip_forward),
             self.deceive_conf_enabled,
             self.captive_dnat_count,
             self.icmp_drop_count,
@@ -859,6 +862,13 @@ pub fn compute_before_after_diff(
             "ip_forward: {} -> {}",
             opt_u8_json(extract_json_u64(before_json, "ip_forward").map(|v| v as u8)),
             opt_u8_json(after.ip_forward)
+        ));
+    }
+    if extract_json_u64(before_json, "lan_ip_forward").map(|v| v as u8) != after.lan_ip_forward {
+        diff.push(format!(
+            "lan_ip_forward: {} -> {}",
+            opt_u8_json(extract_json_u64(before_json, "lan_ip_forward").map(|v| v as u8)),
+            opt_u8_json(after.lan_ip_forward)
         ));
     }
     if let Some(b) = extract_json_bool(before_json, "deceive_conf_enabled") {
@@ -1393,6 +1403,7 @@ mod tests {
 
         let mk_state = |ipf: u8| BlackboxSnapshotState {
             ip_forward: Some(ipf),
+            lan_ip_forward: Some(ipf),
             deceive_conf_enabled: false,
             captive_dnat_count: 0,
             icmp_drop_count: 0,

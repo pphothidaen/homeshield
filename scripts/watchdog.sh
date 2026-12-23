@@ -183,6 +183,7 @@ MEM_LOG_FILE="${MEM_LOG_FILE:-/var/tmp/hs-mem.log}"
 MEM_GUARD_FLAG="${MEM_GUARD_FLAG:-/var/tmp/hs-mem-guard.active}"
 PROC_MEMINFO_FILE="${PROC_MEMINFO_FILE:-/proc/meminfo}"
 PROC_IP_FORWARD_FILE="${PROC_IP_FORWARD_FILE:-/proc/sys/net/ipv4/ip_forward}"
+PROC_LAN_IP_FORWARD_FILE="${PROC_LAN_IP_FORWARD_FILE:-/proc/sys/net/ipv4/conf/${LAN_BRIDGE_IFACE}/forwarding}"
 TMPFS_CHECK_PATH="${TMPFS_CHECK_PATH:-/var/tmp}"
 LAST_EPOCH_FILE="${LAST_EPOCH_FILE:-/userconfig/adblock.last_update_epoch}"
 STALE_WARN_EPOCH_FILE="${STALE_WARN_EPOCH_FILE:-/var/tmp/hs-stale-warn.epoch}"
@@ -299,11 +300,16 @@ is_wan_up() {
 }
 
 is_ip_forward_disabled() {
-    [ -r "$PROC_IP_FORWARD_FILE" ] || return 1
-    awk '
+    if [ -r "$PROC_IP_FORWARD_FILE" ] && awk '
         { gsub(/^[ \t]+|[ \t\r]+$/, "", $0); val = $0; exit }
         END { exit !(val == "0") }
-    ' "$PROC_IP_FORWARD_FILE" 2>/dev/null
+    ' "$PROC_IP_FORWARD_FILE" 2>/dev/null; then
+        return 0
+    fi
+    [ -r "$PROC_LAN_IP_FORWARD_FILE" ] && awk '
+        { gsub(/^[ \t]+|[ \t\r]+$/, "", $0); val = $0; exit }
+        END { exit !(val == "0") }
+    ' "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null
 }
 
 _extract_deceive_dnat_line_numbers() {
@@ -566,8 +572,11 @@ heal_deceive_mode() {
         fi
     fi
 
-    if is_ip_forward_disabled; then
+    if [ -r "$PROC_IP_FORWARD_FILE" ] && awk '{ gsub(/^[ \t]+|[ \t\r]+$/, "", $0); val = $0; exit } END { exit !(val == "0") }' "$PROC_IP_FORWARD_FILE" 2>/dev/null; then
         printf '1\n' > "$PROC_IP_FORWARD_FILE" 2>/dev/null
+    fi
+    if [ -r "$PROC_LAN_IP_FORWARD_FILE" ] && awk '{ gsub(/^[ \t]+|[ \t\r]+$/, "", $0); val = $0; exit } END { exit !(val == "0") }' "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null; then
+        printf '1\n' > "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null
     fi
 
     killall -HUP dnsmasq 2>/dev/null
@@ -654,34 +663,45 @@ ensure_ip_forward_enabled() {
     if [ -e "$KILL_SWITCH_FILE" ]; then
         return 0
     fi
-    if [ ! -r "$PROC_IP_FORWARD_FILE" ]; then
-        heal_log "[warn] unable to inspect ip_forward: $PROC_IP_FORWARD_FILE is not readable"
-        return 0
-    fi
-
-    _ip_forward=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || {
-        heal_log "[warn] unable to inspect ip_forward: read failed"
-        return 0
-    }
-    [ "$_ip_forward" = "0" ] || return 0
-
-    if [ "$DRY_RUN" = "1" ]; then
-        heal_log "[DRY_RUN] ip_forward=0; would restore ip_forward=1"
-        return 0
-    fi
-    if ! printf '1\n' > "$PROC_IP_FORWARD_FILE" 2>/dev/null; then
-        heal_log "[warn] unable to restore ip_forward=1"
-        return 0
-    fi
-
-    _ip_forward_after=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || {
-        heal_log "[warn] unable to verify ip_forward after write"
-        return 0
-    }
-    if [ "$_ip_forward_after" = "1" ]; then
-        heal_log "ip_forward self-heal verified: 0 -> 1"
+    if [ -r "$PROC_IP_FORWARD_FILE" ]; then
+        _ip_forward=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || {
+            heal_log "[warn] unable to inspect ip_forward: read failed"
+            _ip_forward=""
+        }
+        if [ "$_ip_forward" = "0" ]; then
+            if [ "$DRY_RUN" = "1" ]; then
+                heal_log "[DRY_RUN] ip_forward=0; would restore ip_forward=1"
+            elif ! printf '1\n' > "$PROC_IP_FORWARD_FILE" 2>/dev/null; then
+                heal_log "[warn] unable to restore ip_forward=1"
+            else
+                _ip_forward_after=$(cat "$PROC_IP_FORWARD_FILE" 2>/dev/null) || _ip_forward_after=""
+                if [ "$_ip_forward_after" = "1" ]; then
+                    heal_log "ip_forward self-heal verified: 0 -> 1"
+                else
+                    heal_log "[warn] ip_forward verification failed after write (observed $_ip_forward_after)"
+                fi
+            fi
+        fi
     else
-        heal_log "[warn] ip_forward verification failed after write (observed $_ip_forward_after)"
+        heal_log "[warn] unable to inspect ip_forward: $PROC_IP_FORWARD_FILE is not readable"
+    fi
+
+    if [ -r "$PROC_LAN_IP_FORWARD_FILE" ]; then
+        _lan_ip_forward=$(cat "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null) || _lan_ip_forward=""
+        if [ "$_lan_ip_forward" = "0" ]; then
+            if [ "$DRY_RUN" = "1" ]; then
+                heal_log "[DRY_RUN] lan_ip_forward (${LAN_BRIDGE_IFACE})=0; would restore 1"
+            elif ! printf '1\n' > "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null; then
+                heal_log "[warn] unable to restore lan_ip_forward (${LAN_BRIDGE_IFACE})=1"
+            else
+                _lan_ip_forward_after=$(cat "$PROC_LAN_IP_FORWARD_FILE" 2>/dev/null) || _lan_ip_forward_after=""
+                if [ "$_lan_ip_forward_after" = "1" ]; then
+                    heal_log "lan_ip_forward (${LAN_BRIDGE_IFACE}) self-heal verified: 0 -> 1"
+                else
+                    heal_log "[warn] lan_ip_forward (${LAN_BRIDGE_IFACE}) verification failed after write (observed $_lan_ip_forward_after)"
+                fi
+            fi
+        fi
     fi
 }
 

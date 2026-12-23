@@ -2798,3 +2798,80 @@ fn test_ip_forward_zero_alone_heals_and_respects_dry_run_and_kill_switch() {
     );
     assert_eq!(sup.heal_fail_count, 0);
 }
+
+#[test]
+fn ensure_ip_forward_enabled_heals_lan_bridge_forwarding_independently() {
+    let ws = TempWorkspace::new("lan_ip_forward");
+    let mut cfg = ws.config();
+    cfg.dry_run = true;
+    let sys = MockSystem::new(1_798_044_284, true);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys));
+    configure_test_supervisor(&mut sup, &ws);
+    sup.lan_ip_forward_path = ws.dir.join("br0_forwarding");
+
+    fs::write(&sup.ip_forward_path, "1\n").unwrap();
+    fs::write(&sup.lan_ip_forward_path, "0\n").unwrap();
+
+    // 1. Kill switch prevents mutation
+    fs::write(&sup.kill_switch_path, "1\n").unwrap();
+    sup.ensure_ip_forward_enabled();
+    assert_eq!(
+        fs::read_to_string(&sup.lan_ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    fs::remove_file(&sup.kill_switch_path).unwrap();
+
+    // 2. DRY_RUN logs without mutating
+    sup.ensure_ip_forward_enabled();
+    assert_eq!(
+        fs::read_to_string(&sup.lan_ip_forward_path).unwrap().trim(),
+        "0"
+    );
+    let dry_log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(dry_log.contains("[DRY_RUN] lan_ip_forward (br0)=0; would restore 1"));
+
+    // 3. Normal mode restores br0/forwarding 0 -> 1 and verifies read-back
+    sup.engine.config.dry_run = false;
+    sup.ensure_ip_forward_enabled();
+    assert_eq!(
+        fs::read_to_string(&sup.lan_ip_forward_path).unwrap().trim(),
+        "1"
+    );
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(log.contains("lan_ip_forward (br0) self-heal verified: 0 -> 1"));
+}
+
+#[test]
+fn blackbox_wifi_err_spike_does_not_starve_critical_lan_ip_forward_fault() {
+    let ws = TempWorkspace::new("blackbox_priority");
+    let mut cfg = ws.config();
+    cfg.blackbox_persist = true;
+    cfg.blackbox_dir = ws.dir.join("hs-blackbox");
+    let sys = MockSystem::new(1_798_044_284, true);
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys));
+    configure_test_supervisor(&mut sup, &ws);
+    sup.lan_ip_forward_path = ws.dir.join("br0_forwarding");
+
+    fs::write(&sup.ip_forward_path, "1\n").unwrap();
+    fs::write(&sup.lan_ip_forward_path, "1\n").unwrap();
+
+    // Simulate 3 wifi_err_spike-only writes already recorded today
+    let now = sup.engine.sys.now_epoch();
+    sup.last_blackbox_epoch = now.saturating_sub(120);
+    sup.last_blackbox_reasons = vec!["wifi_err_spike".to_string()];
+    sup.blackbox_wifi_err_only_writes_24h = vec![
+        now.saturating_sub(10_800),
+        now.saturating_sub(7_200),
+        now.saturating_sub(3_600),
+    ];
+
+    // Now inject critical lan_ip_forward_zero fault: must NOT be starved!
+    fs::write(&sup.lan_ip_forward_path, "0\n").unwrap();
+    sup.probe_and_record_blackbox();
+
+    let log = fs::read_to_string(&sup.heal_log_path).unwrap();
+    assert!(
+        log.contains("reasons=[lan_ip_forward_zero]"),
+        "expected critical lan_ip_forward_zero blackbox persist, got: {log}"
+    );
+}

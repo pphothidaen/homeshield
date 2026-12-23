@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### درع سيبراني ذاتي العمل على الحافة وبوابة لمكافحة الاحتيال لشبكات المنازل
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ أبرز المزايا — أحدث إصدار `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ أبرز المزايا — أحدث إصدار `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **الصندوق الأسود للراوتر Before+After المقاوم لانقطاع الكهرباء (`v1.6.0`):** يحفظ القياسات الخام قبل الإصلاح (`/userconfig/hs-blackbox`، 3 فتحات كاملة + 5 سجل تاريخي `<= 16 KB` Flash) ويختم `AFTER` + `DIFF` بعد إعادة التشغيل اليدوي أو التعافي التلقائي، مع نسخ احتياطي فوري على Axiom Cloud (`OPEN`+`COMPLETE`) و`ROUTER_HEARTBEAT` وقارئ `homeshield blackbox` و`homeshield monitor`.
 > * **دون تفليش ROM — آمن تمامًا مع البرنامج الثابت الأصلي (Stock Firmware):** يعمل مباشرة على البرنامج الثابت الأصلي لمزود الخدمة في ذاكرة RAM (`/var/tmp`) مع ملفات معزولة في `/userconfig/` (لا يمس أقسام نظام التشغيل إطلاقًا)؛ ويمكن إزالته والعودة إلى ضبط المصنع في **أقل من 30 ثانية** (يستخدم `PON_6.0` استعادة `config.bin` القياسية عبر واجهة الويب — راجع [الأسئلة الشائعة](docs/FAQ.md)).
 > * **حزمة أداء الموجّه المستقل (`v1.5.x` — مُختبرة ميدانيًا على ZTE F6107A):** تجميع المضيفات ثنائي المكدس (`HOSTS_DUAL_STACK=1`، `HOSTS_PACK_SIZE=9`، دون أي تسرب IPv6 AAAA) + `hosts-balanced.txt` (ملف شخصي متوازن بـ 175 ألف نطاق من أصل أكثر من 552,000 تغذية كاملة) + الاسترداد التلقائي لذاكرة الكومة في `dnsmasq` (`48 MB`) + ضبط الذاكرة الظاهرية للنواة (`min_free_kbytes=4096`، `vfs_cache_pressure=150`) مما قلّص استهلاك ذاكرة `dnsmasq` (RSS) من **77.7 -> 22.9 MB (-71%)**، واستهلاك `/var` tmpfs من **59% -> 13% (-79%)**، واستهلاك ذاكرة الفلاش `/userconfig` من **77% -> 33% (-57%)**، ورفع الذاكرة المتاحة `MemAvailable` من **24.7 -> 97.1 MB (+3.9×)**.

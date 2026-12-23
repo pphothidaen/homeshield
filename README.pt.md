@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Cyber-Shield de Borda Autônomo e Gateway Anti-Golpe para Redes Domésticas
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Destaques — Última Versão `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Destaques — Última Versão `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Caixa-Preta Before+After Resistente a Queda de Energia (`v1.6.0`):** Captura telemetria bruta antes da autocorreção (`/userconfig/hs-blackbox`, 3 registros completos + 5 de histórico `<= 16 KB` Flash) e sela `AFTER` + `DIFF` após reinício manual ou recuperação local, com backup imediato no Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` e `homeshield monitor`.
 > * **Sem Flash de ROM — Seguro em Firmware Original (Stock):** Executa diretamente no firmware original da operadora em RAM (`/var/tmp`) com arquivos isolados em `/userconfig/` (nunca altera partições do sistema operacional); desinstala voltando ao estado de fábrica em **< 30 segundos** (`PON_6.0` utiliza restauração padrão de `config.bin` pela interface Web — veja o [FAQ](docs/FAQ.md)).
 > * **Pacote de Desempenho para Roteador Autônomo (`v1.5.x` — Verificado em Campo no ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero vazamento IPv6 AAAA) + `hosts-balanced.txt` (perfil balanceado de 175k a partir de mais de 552.000 feeds completos) + liberação automática de heap do `dnsmasq` (`48 MB`) + ajuste de VM do Kernel (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) reduziram o RSS do `dnsmasq` de **77,7 -> 22,9 MB (-71%)**, o uso de tmpfs `/var` de **59% -> 13% (-79%)**, a Flash `/userconfig` de **77% -> 33% (-57%)** e aumentaram `MemAvailable` de **24,7 -> 97,1 MB (+3,9×)**.

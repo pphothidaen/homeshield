@@ -80,13 +80,17 @@ fn udp_dns_probe(router_ip: &str, domain: &str) -> bool {
     }
 }
 
+const WAN_PROBE_PRIMARY: &str = "1.1.1.1:443";
+const WAN_PROBE_FALLBACK: &str = "8.8.8.8:443";
+
 async fn run_probe(router_ip: &str) -> TelemetrySample {
     let gw_ok = tcp_probe(&format!("{router_ip}:80"), 2000).await;
     let router_owned = router_ip.to_string();
     let dns_ok = tokio::task::spawn_blocking(move || udp_dns_probe(&router_owned, "google.com"))
         .await
         .unwrap_or(false);
-    let wan_ok = tcp_probe("8.8.8.8:53", 2500).await;
+    let wan_ok =
+        tcp_probe(WAN_PROBE_PRIMARY, 2500).await || tcp_probe(WAN_PROBE_FALLBACK, 2500).await;
     let https_ok = tcp_probe("www.google.com:443", 3500).await;
 
     TelemetrySample {
@@ -267,5 +271,13 @@ mod tests {
         let gap = rec.handle_time_gap(1330, Some(130), sleep_gap_threshold_secs(30));
         assert_eq!(gap, Some(1200));
         assert_eq!(rec.ring_len(), 0);
+    }
+
+    #[test]
+    fn wan_probe_uses_https_not_port_53() {
+        assert!(!WAN_PROBE_PRIMARY.ends_with(":53"));
+        assert!(!WAN_PROBE_FALLBACK.ends_with(":53"));
+        assert!(WAN_PROBE_PRIMARY.ends_with(":443"));
+        assert!(WAN_PROBE_FALLBACK.ends_with(":443"));
     }
 }

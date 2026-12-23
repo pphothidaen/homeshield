@@ -2,6 +2,14 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.6.1 (2026-12-24)
+
+### Per-Interface LAN Bridge Forwarding Self-Heal, Priority Blackbox Budget & Monitor WAN Probe Fix
+- **Per-Interface LAN Bridge Forwarding Self-Heal (`rust/crates/daemon/src/supervisor.rs`, `scripts/watchdog.sh`):** Fixed the root cause of the recurring midnight LAN→WAN outage where ZTE `cspd` sets `/proc/sys/net/ipv4/conf/br0/forwarding=0` while leaving global `/proc/sys/net/ipv4/ip_forward=1`. Both the Rust daemon and `watchdog.sh` now inspect, restore (`0 -> 1`), and read-back verify `conf/<LAN_BRIDGE_IFACE>/forwarding` every 60s independently of WAN state, as well as during Deceive Mode healing.
+- **Priority Blackbox Daily Budget & `lan_ip_forward` Telemetry (`rust/crates/core/src/recorder.rs`, `supervisor.rs`, `rust/crates/cli/src/commands/blackbox.rs`):** Added `lan_ip_forward` (`lan_ip_forward_zero`) to `BlackboxSnapshotState` and `BEFORE -> AFTER` diffs, and capped `wifi_err_spike`-only blackbox persistence at 3/day (1h cooldown) so noisy 2.4 GHz RX errors never starve critical P0 outage blackbox capture.
+- **`homeshield monitor` WAN Probe Fix (`rust/crates/cli/src/commands/monitor.rs`):** Switched `wan_ok` from `8.8.8.8:53` TCP (which was intercepted by `PREROUTING` port-53 `REDIRECT` to local `dnsmasq`, causing false-positive `wan=true`) to `1.1.1.1:443` / `8.8.8.8:443`.
+- **Live Field Verification (`192.168.1.1`):** Restored `br0/forwarding=1` live without rebooting (confirmed `FORWARD`/`nat_for_if` counter deltas + `HTTP/2 200`), and applied Wi-Fi stability tuning (`2.4 GHz` Ch 1 `20MHz` fixed, `5 GHz` non-DFS Ch 149 `80MHz` fixed).
+
 ## 1.6.0 (2026-12-23)
 
 ### Power-Loss-Surviving Before+After Router Blackbox, Immediate Axiom Backup & Sleep-Aware Monitor

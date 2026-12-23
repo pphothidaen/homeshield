@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Perisai Siber Edge Otonom & Gerbang Anti-Penipuan untuk Jaringan Rumah
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Sorotan — Rilis Terbaru `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Sorotan — Rilis Terbaru `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Kotak Hitam Router Before+After Tahan Mati Listrik (`v1.6.0`):** Menyimpan telemetri mentah sebelum perbaikan (`/userconfig/hs-blackbox`, 3 slot penuh + 5 riwayat `<= 16 KB` Flash) dan menyegel `AFTER` + `DIFF` setelah reboot manual atau pemulihan otomatis, lengkap dengan cadangan Axiom Cloud `OPEN`+`COMPLETE` instan, `ROUTER_HEARTBEAT`, pembaca Mac `homeshield blackbox`, dan `homeshield monitor` sadar-tidur.
 > * **Tanpa Flash ROM — Aman untuk Firmware Bawaan:** Berjalan langsung pada firmware bawaan ISP di RAM (`/var/tmp`) dengan berkas terisolasi di `/userconfig/` (tidak pernah menyentuh partisi OS); penghapusan instalasi kembali ke kondisi pabrik dalam **< 30 detik** (`PON_6.0` menggunakan pemulihan `config.bin` Web UI standar — lihat [FAQ](docs/FAQ.md)).
 > * **Paket Performa Router Mandiri (`v1.5.x` — Terverifikasi Lapangan pada ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, bebas kebocoran IPv6 AAAA) + `hosts-balanced.txt` (profil seimbang 175k dari 552.000+ umpan penuh) + Reklamasi Heap Otomatis `dnsmasq` (`48 MB`) + Penyetelan VM Kernel (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) memangkas RSS `dnsmasq` **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs **59% -> 13% (-79%)**, `/userconfig` Flash **77% -> 33% (-57%)**, serta meningkatkan `MemAvailable` **24.7 -> 97.1 MB (+3.9×)**.

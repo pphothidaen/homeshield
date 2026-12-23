@@ -210,6 +210,7 @@ pub fn infer_root_cause_hints(reasons: &[String]) -> Vec<&'static str> {
     let has = |r: &str| reasons.iter().any(|x| x == r);
 
     if has("ip_forward_zero")
+        || has("lan_ip_forward_zero")
         || has("deceive_enabled")
         || has("captive_dnat")
         || has("lan_icmp_drop")
@@ -258,6 +259,7 @@ fn fmt_epoch(epoch: u64) -> String {
 
 fn fmt_snapshot_line(label: &str, st: &Value) -> String {
     let ipf = st.get("ip_forward").and_then(Value::as_u64);
+    let lan_ipf = st.get("lan_ip_forward").and_then(Value::as_u64);
     let dec = st.get("deceive_conf_enabled").and_then(Value::as_bool);
     let dnat = st.get("captive_dnat_count").and_then(Value::as_u64);
     let icmp = st.get("icmp_drop_count").and_then(Value::as_u64);
@@ -270,7 +272,7 @@ fn fmt_snapshot_line(label: &str, st: &Value) -> String {
     let load = st.get("loadavg").and_then(Value::as_str).unwrap_or("");
     let tmpfs = st.get("tmpfs_use_pct").and_then(Value::as_u64);
     format!(
-        "{label}: ip_fwd={ipf:?} deceive={dec:?} dnat={dnat:?} icmp={icmp:?} ppp0={ppp0:?} wan_ping={wan_p:?} dnsmasq={dns_a:?} mem_avail_kb={mem_a:?} conntrack={ct:?}/{ct_max:?} load=\"{load}\" tmpfs={tmpfs:?}%"
+        "{label}: ip_fwd={ipf:?} lan_fwd={lan_ipf:?} deceive={dec:?} dnat={dnat:?} icmp={icmp:?} ppp0={ppp0:?} wan_ping={wan_p:?} dnsmasq={dns_a:?} mem_avail_kb={mem_a:?} conntrack={ct:?}/{ct_max:?} load=\"{load}\" tmpfs={tmpfs:?}%"
     )
 }
 

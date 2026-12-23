@@ -1,7 +1,7 @@
 # Router Internet Outage — Evidence and Lessons Record
 
 **Record ID:** HSH-2026-12-18  
-**Status:** RAM pressure remediated in `v1.5.1` on `192.168.1.1` (`MemUsage` 88% -> 55%), but midnight outage recurred on 2026-12-22 (~23:21–23:42 ICT); post-`v1.5.1` root cause open pending Router Standalone Shipper observability fixes and Wi-Fi 160 MHz/DFS remediation
+**Status:** RAM pressure remediated in `v1.5.1` on `192.168.1.1` (`MemUsage` 88% -> 55%), `v1.6.0` deployed, and **live outage captured read-only on 2026-12-23 23:44–00:05 ICT**: ZTE firmware triggered Deceive at `23:44:44 ICT` (~24h uptime), `homeshield-daemon` healed `ip_forward=1`/`deceive.conf`/`iptables`, yet controlled `en9` counter delta proved `FORWARD`/`nat_for_if` remained at `0` delta while `PREROUTING` incremented (`22 -> 59` pkts).
 **Router:** ZTE F6107A / HomeShield; LAN address `192.168.1.1`  
 **Evidence collection:** Read-only checks over LAN, 2026-12-18 around 09:00–11:42 ICT (UTC+7)  
 **Operator report:** Internet outages recur around 23:00–01:00; restarting the router restores service. The operator reported a restart around 09:00 on 2026-12-18.
@@ -330,3 +330,36 @@ HomeShield currently has targeted checks for `ip_forward`, Deceive configuration
   - Teach `homeshield monitor` to reset stale `pre_context` after sleep gaps (`dt > 3 * interval`) and optionally attach router Web UI snapshots.
   - Before power-cycling on any recurrence, note router LEDs (PON/LOS/Internet), Wi-Fi connection status, and if possible run `ping 192.168.1.1`, `dig @192.168.1.1 google.com`, `ping 8.8.8.8`.
 - **Implementation status (source ready, pending ARMv7 cross-build & deploy to `192.168.1.1`):** P0 + P2 Router Blackbox (`/userconfig/hs-blackbox`, 3-slot circular full raw Before+After files + 5-slot rolling `history5.jsonl` <=16 KB Flash, 10m cooldown & 12/day cap), pre-heal sampling (`ip_forward`, `deceive.conf`, DNAT/ICMP, `ppp0`, `dnsmasq`, `MemAvailable`, `conntrack`, `loadavg`, `tmpfs%`, `hosts_file_bytes`, `resolv`, `wlan`/`ppp0`/`br0`, `leds`, filtered `dmesg`), immediate Axiom Cloud `ROUTER_BLACKBOX_OPEN` + `ROUTER_BLACKBOX_COMPLETE` Before/After/Diff backup (with `cloud_slot` 1..5 alongside Axiom 30-day retention) & periodic `ROUTER_HEARTBEAT`, `homeshield blackbox` post-reboot Mac reader (5-incident Before/After/Diff view), and `homeshield monitor` sleep-gap `pre_context` reset (`--blackbox-dir` auto-pull) are implemented and unit-tested in source.
+
+## Live Outage Evidence Capture — 2026-12-23 23:44 ICT (Read-Only)
+
+### Trigger & Physical/Client Observations
+
+- **Onset:** `2026-12-23 23:44:23 – 23:44:57 ICT` (`homeshield-outage.jsonl`: `https: true -> false`), ~2 minutes after 24-hour router uptime (`btime=1797957758`, booted `2026-12-22 23:42:38 ICT`).
+- **Physical LEDs & Scope:** Operator confirmed PON and Internet LEDs normal, LOS off, and all LAN + Wi-Fi clients unable to reach WAN.
+- **Collection:** 100% read-only via `en9`-bound LAN probes (`192.168.1.16 -> 192.168.1.1`), router Web UI (`statusMgr`, `ethWanStatus`, `ponopticalinfo`), single-session Factory Mode (`proto=V2`) Telnet dump + controlled Before/After `en9` counter delta, and Axiom Cloud (`homeshield-logs`) browser check. No router settings were modified and no reboot was performed.
+
+### Verified Timeline (ICT, UTC+7)
+
+| Time (ICT) | Source | Event / Observation |
+|---|---|---|
+| 2026-12-23 23:42:38 | `/proc/stat` | 24-hour mark since router boot (`btime=1797957758`). |
+| 2026-12-23 23:44:23 -> 23:44:57 | `homeshield-outage.jsonl` | `https` probe transitioned `true -> false` (note: `wan` stayed `true` because `monitor.rs` probes `8.8.8.8:53` TCP, which is intercepted by `PREROUTING` port-53 `REDIRECT` to local `dnsmasq`). |
+| 2026-12-23 23:44:44 | `/var/tmp/hs-forensics/snap-1` & `homeshield-heal.log` | ZTE firmware enabled Deceive (`Enable 1`, 3 captive DNAT rules for TCP 80/443 & UDP 53, `INPUT icmp DROP on br0`). `homeshield-daemon 1.6.0` (PID `7784`) immediately healed it (`primary deceive heal (ok=true)`). |
+| 2026-12-23 23:51–00:05 | `en9` probes & Web UI | Router Web UI showed `PPPoE` `Connected` (`ERROR_NONE`), `PON RegStatus=5`, `MemUsage=59%`. `en9` reached `192.168.1.1` (`0.95 ms`) and resolved uncached `dig` (`10 ms`), but `ping -b en9 8.8.8.8`/`1.1.1.1` (100% loss), `traceroute -i en9` (`* * *`), and `curl --interface en9` (timeout) all failed. |
+| 2026-12-24 00:04 | Telnet (`counter-delta.txt`) | Controlled Before/After `en9` probes (`ping` `8.8.8.8`/`1.1.1.1` + `curl https://1.1.1.1`) incremented `PREROUTING` policy ACCEPT (`22 -> 59` pkts) while `FORWARD` and `nat_for_if` (`MASQUERADE`) stayed at **`0` delta**. |
+
+### Sanitized Live Router State (`2026-12-24 00:04 ICT`)
+
+- **Forwarding & Firewall:** `ip_forward=1`, `deceive.conf Enable 0`, `ppp0` default route present, `nf_conntrack_count=78/13932`. `mangle PREROUTING` marks `eth0`–`eth3`/`wlan0`/`wlan5` with `0x3/0xff` (`V4LanBindWan`), and `ip rule` routes `fwmark 0x3/0xff` via table `3` (with `unreachable` fallback).
+- **HomeShield & Memory:** `homeshield-daemon 1.6.0` (`STATUS: ACTIVE`, `175,004` domains, `LAST_UPDATE: 2026-12-23 02:56:11 UTC`), `MemAvailable=90,648 KB`, `dnsmasq` RSS `22,900 KB`, `/var` tmpfs `14%`, `/userconfig` Flash `35%`.
+- **Blackbox & Wi-Fi:** `/userconfig/hs-blackbox` held `bb-001798029708-0010`..`0012` (`wifi_err_spike` on `wlan0`: `743,347` RX errors), all `cloud_backed_up: true`. No new blackbox record was opened at `23:44:44 ICT`.
+
+### Root-Cause Assessment (2026-12-23 23:44 ICT)
+
+- **Confirmed:** The `23:44 ICT` outage is **not** caused by `MemAvailable` exhaustion (`90.6 MB` free), `dnsmasq` failure, or `PON`/`PPPoE` link loss.
+- **Confirmed:** ZTE firmware/`cspd` triggered Deceive Mode at `23:44:44 ICT` (~24h uptime), and `homeshield-daemon 1.6.0` successfully cleared `deceive.conf`, DNAT, and `INPUT` ICMP DROP.
+- **Confirmed Root Cause (`/proc/sys/net/ipv4/conf/br0/forwarding=0`):** Even after `ip_forward=1`, ZTE `cspd` left `/proc/sys/net/ipv4/conf/br0/forwarding=0`. Linux `ip_route_input_slow()` dropped all LAN/Wi-Fi traffic with `RTNETLINK answers: No route to host` before `FORWARD`/`nat_for_if`.
+- **Live Non-Reboot Recovery Verified (`2026-12-24 00:08 ICT`):** Setting `echo 1 > /proc/sys/net/ipv4/conf/br0/forwarding` immediately restored `ip route get 8.8.8.8 from 192.168.1.16 iif br0 mark 0x3` -> `via ppp0`, `ping -b en9 8.8.8.8` (`0% loss`), `curl --interface en9 https://www.google.com` (`HTTP/2 200`), and `FORWARD` (`8 -> 45` pkts) / `nat_for_if` (`41068 -> 41076` pkts) without rebooting (`uptime=88110.5s`).
+- **Wi-Fi Stability Tuning Applied (`2026-12-24 00:10 ICT`):** `DEV.WIFI.RD1` (2.4 GHz) set to `AutoChannelEnabled=0`, `Channel=1`, `BandWidth=20MHz`; `DEV.WIFI.RD2` (5 GHz) set to `AutoChannelEnabled=0`, non-DFS `Channel=149`, `BandWidth=80MHz` (verified via Web UI `wlanBasic`).
+- **Raw Sanitized Bundle:** Stored outside git at `/Users/kimlenglim/RouterBackups/f6107a-1-outage-2026-12-23/` (`0700`/`0600`). Permanent fixes (`v1.6.1`) implemented in `supervisor.rs`, `watchdog.sh`, `recorder.rs`, `blackbox.rs`, and `monitor.rs`.

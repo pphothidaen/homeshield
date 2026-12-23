@@ -3,7 +3,7 @@
 **Updated:** 2026-12-23 (ICT)
 **Goal:** Install HomeShield on `192.168.1.101`, identified by the operator as a ZTE F6107A mesh controller/node. HomeShield `v1.5.1+` is deployed and field-verified on `192.168.1.1` (`MemAvailable=97.1 MB`, `dnsmasq RSS=22.9 MB`, `/var=13%`, `/userconfig=33%`, Dual-Stack Packed 9/line Zero AAAA leak, Standalone Router -> Axiom E2E HTTP 200, AIS Playbox verified).
 **Status:** Not installed on `.101`; access and firmware identity need confirmation.
-**Current release: v1.6.0** (adds Power-Loss-Surviving Before+After Router Blackbox `/userconfig/hs-blackbox`, immediate Axiom Cloud `OPEN`+`COMPLETE` backup, `homeshield blackbox` Mac reader, and sleep-aware `homeshield monitor`; release-facing docs synchronized with `CHANGELOG.md`, including 21-language READMEs, `docs/FAQ.md`, Stock Firmware / No Flash ROM guidance, and Cosign keyless + SLSA Level 3 provenance documentation).
+**Current release: v1.6.1** (adds per-interface `/proc/sys/net/ipv4/conf/<iface>/forwarding` self-heal for ZTE `br0/forwarding=0` outages, Priority Blackbox budget protection against `wifi_err_spike` starvation, and `homeshield monitor` `:443` WAN probe fix; built on `v1.6.0` Router Blackbox, Axiom backup & sleep-aware monitor).
 
 ## Current verified state
 

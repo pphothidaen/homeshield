@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 홈 네트워크를 위한 자율형 엣지 사이버 방어 및 사기 방지 게이트웨이
 
-[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ 주요 하이라이트 — 최신 릴리스 `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 주요 하이라이트 — 최신 릴리스 `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **전원 차단에도 유지되는 Before+After 라우터 블랙박스 (`v1.6.0`):** 자가 복구 전 원시 상태(`/userconfig/hs-blackbox`, 3슬롯 전체 + 5슬롯 이력 `<= 16 KB` Flash)를 저장하고 수동 재부팅·자동 복구 후 `AFTER` 및 `DIFF`를 봉인합니다. 즉시 Axiom Cloud `OPEN`+`COMPLETE` 백업, `ROUTER_HEARTBEAT`, `homeshield blackbox` Mac 리더 및 절전 대응 `homeshield monitor`를 지원합니다.
 > * **ROM 플래싱 불필요 — 순정 펌웨어(Stock Firmware) 안전 지원:** OS 파티션을 전혀 건드리지 않고 ISP 순정 펌웨어의 RAM(`/var/tmp`)에서 직접 실행되며, 파일은 `/userconfig/`에 격리 저장됩니다. **30초 미만** 만에 공장 초기화 상태로 깔끔하게 제거할 수 있습니다(`PON_6.0`은 표준 웹 UI `config.bin` 복원 사용 — [FAQ](docs/FAQ.md) 참조).
 > * **독립형 라우터 성능 팩 (`v1.5.x` — ZTE F6107A 실기기 현장 검증 완료):** 듀얼 스택 패킹 Hosts(`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, IPv6 AAAA 유출 제로) + `hosts-balanced.txt`(552,000개 이상의 전체 피드에서 선별된 175k 균형 프로필) + `dnsmasq` 힙 자동 회수(`48 MB`) + 커널 VM 튜닝(`min_free_kbytes=4096`, `vfs_cache_pressure=150`)을 적용하여 `dnsmasq` RSS 메모리 **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs 사용량 **59% -> 13% (-79%)**, `/userconfig` 플래시 사용량 **77% -> 33% (-57%)**를 절감하고 `MemAvailable`을 **24.7 -> 97.1 MB (+3.9배)**로 향상시켰습니다.

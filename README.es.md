@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Ciberescudo perimetral autónomo y puerta de enlace antiestafas para redes domésticas
 
-[![Versión](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Versión](https://img.shields.io/badge/version-v1.6.1-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Amenazas bloqueadas](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memoria](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,7 @@
 ---
 
 > [!TIP]
-> ### ✨ Aspectos destacados — Última versión `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Aspectos destacados — Última versión `v1.6.1` ([CHANGELOG](CHANGELOG.md))
 > * **Caja Negra Before+After Resistente a Cortes de Energía (`v1.6.0`):** Captura telemetría sin procesar antes de la autorreparación (`/userconfig/hs-blackbox`, 3 registros completos + 5 de historial `<= 16 KB` Flash) y sella `AFTER` + `DIFF` tras reinicio manual o recuperación local, con respaldo inmediato en Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` y `homeshield monitor`.
 > * **Sin flashear ROM — Seguro para el firmware original:** Se ejecuta directamente en el firmware original del proveedor de Internet (ISP) en RAM (`/var/tmp`) con archivos aislados en `/userconfig/` (nunca toca las particiones del sistema operativo); se desinstala restaurando el estado de fábrica en **< 30 segundos** (`PON_6.0` utiliza la restauración estándar `config.bin` de la interfaz web — consulta [FAQ](docs/FAQ.md)).
 > * **Paquete de rendimiento para router autónomo (`v1.5.x` — Verificado en campo en ZTE F6107A):** Hosts empaquetados de doble pila (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, cero fugas IPv6 AAAA) + `hosts-balanced.txt` (perfil equilibrado de 175 000 dominios a partir de más de 552 000 fuentes completas) + recuperación automática de memoria dinámica (heap) de `dnsmasq` (`48 MB`) + ajuste de VM del kernel (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) que reducen el RSS de `dnsmasq` de **77,7 -> 22,9 MB (-71 %)**, el uso de `/var` tmpfs de **59 % -> 13 % (-79 %)**, el uso de Flash `/userconfig` de **77 % -> 33 % (-57 %)** y aumentan `MemAvailable` de **24,7 -> 97,1 MB (+3,9×)**.

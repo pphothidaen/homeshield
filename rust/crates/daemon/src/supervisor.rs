@@ -34,6 +34,8 @@ pub const MAX_BLACKBOX_HISTORY: usize = 5;
 pub const BLACKBOX_COOLDOWN_SECS: u64 = 600;
 pub const BLACKBOX_NEW_REASON_MIN_COOLDOWN_SECS: u64 = 60;
 pub const MAX_BLACKBOX_WRITES_PER_DAY: usize = 12;
+pub const BLACKBOX_WIFI_ERR_ONLY_COOLDOWN_SECS: u64 = 3_600;
+pub const MAX_WIFI_ERR_ONLY_BLACKBOX_PER_DAY: usize = 3;
 pub const BLACKBOX_CONNTRACK_HIGH_PCT: u64 = 85;
 pub const BLACKBOX_WIFI_ERR_SPIKE_DELTA: u64 = 500;
 pub const BLACKBOX_WAN_BOOT_GRACE_SECS: u64 = 180;
@@ -61,6 +63,7 @@ pub struct Supervisor<S: SystemOps> {
     pub mem_guard_active: bool,
     pub deceive_conf_path: PathBuf,
     pub ip_forward_path: PathBuf,
+    pub lan_ip_forward_path: PathBuf,
     pub heal_log_path: PathBuf,
     pub last_autoreboot_path: PathBuf,
     pub kill_switch_path: PathBuf,
@@ -86,6 +89,7 @@ pub struct Supervisor<S: SystemOps> {
     pub last_blackbox_reasons: Vec<String>,
     pub blackbox_seq: u64,
     pub blackbox_writes_24h: Vec<u64>,
+    pub blackbox_wifi_err_only_writes_24h: Vec<u64>,
     pub wan_seen_up: bool,
     pub wan_fail_streak: u8,
     pub wifi_seen_up: bool,
@@ -96,6 +100,10 @@ pub struct Supervisor<S: SystemOps> {
 impl<S: SystemOps> Supervisor<S> {
     pub fn new(engine: AdblockEngine<S>) -> Self {
         let blackbox_dir = engine.config.blackbox_dir.clone();
+        let lan_ip_forward_path = PathBuf::from(format!(
+            "/proc/sys/net/ipv4/conf/{}/forwarding",
+            engine.config.lan_bridge_iface
+        ));
         Self {
             engine,
             secs_since_last_check: 0,
@@ -111,6 +119,7 @@ impl<S: SystemOps> Supervisor<S> {
             mem_guard_active: false,
             deceive_conf_path: PathBuf::from(DEFAULT_DECEIVE_CONF_PATH),
             ip_forward_path: PathBuf::from("/proc/sys/net/ipv4/ip_forward"),
+            lan_ip_forward_path,
             heal_log_path: PathBuf::from(DEFAULT_HEAL_LOG_PATH),
             last_autoreboot_path: PathBuf::from(DEFAULT_LAST_AUTOREBOOT_PATH),
             kill_switch_path: PathBuf::from(DEFAULT_KILL_SWITCH_PATH),
@@ -136,6 +145,7 @@ impl<S: SystemOps> Supervisor<S> {
             last_blackbox_reasons: Vec::new(),
             blackbox_seq: 0,
             blackbox_writes_24h: Vec::new(),
+            blackbox_wifi_err_only_writes_24h: Vec::new(),
             wan_seen_up: false,
             wan_fail_streak: 0,
             wifi_seen_up: false,
@@ -440,7 +450,8 @@ impl<S: SystemOps> Supervisor<S> {
             .as_deref()
             .map(is_deceive_conf_enabled)
             .unwrap_or(false);
-        let ip_forward_disabled = self.is_ip_forward_disabled();
+        let ip_forward_disabled =
+            self.is_ip_forward_disabled() || self.is_lan_ip_forward_disabled();
         let (nat_prerouting_stdout, dnat_rules) = self.read_deceive_dnat_rules();
         let (input_stdout, icmp_drop_rules) = self.read_deceive_icmp_drop_rules();
         let firmware_deceive = conf_enabled
@@ -663,6 +674,13 @@ impl<S: SystemOps> Supervisor<S> {
             Err(err) => remaining.push(format!("unable to verify ip_forward: {err}")),
         }
 
+        match fs::read_to_string(&self.lan_ip_forward_path) {
+            Ok(value) if value.trim() == "1" => {}
+            Ok(value) => remaining.push(format!("lan_ip_forward is not 1 ({})", value.trim())),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => remaining.push(format!("unable to verify lan_ip_forward: {err}")),
+        }
+
         if remaining.is_empty() {
             Ok(())
         } else {
@@ -677,41 +695,80 @@ impl<S: SystemOps> Supervisor<S> {
             .unwrap_or(false)
     }
 
-    fn ensure_ip_forward_enabled(&mut self) {
+    fn is_lan_ip_forward_disabled(&self) -> bool {
+        fs::read_to_string(&self.lan_ip_forward_path)
+            .ok()
+            .map(|s| s.trim() == "0")
+            .unwrap_or(false)
+    }
+
+    pub(crate) fn ensure_ip_forward_enabled(&mut self) {
         if self.kill_switch_path.exists() {
             return;
         }
 
         match fs::read_to_string(&self.ip_forward_path) {
-            Ok(value) if value.trim() == "0" => {}
-            Ok(_) => return,
+            Ok(value) if value.trim() == "0" => {
+                if self.engine.config.dry_run {
+                    self.append_heal_log("[DRY_RUN] ip_forward=0; would restore ip_forward=1");
+                } else if let Err(err) = fs::write(&self.ip_forward_path, b"1") {
+                    self.append_heal_log(&format!("[warn] unable to restore ip_forward=1: {err}"));
+                } else {
+                    match fs::read_to_string(&self.ip_forward_path) {
+                        Ok(v) if v.trim() == "1" => {
+                            self.append_heal_log("ip_forward self-heal verified: 0 -> 1");
+                        }
+                        Ok(v) => self.append_heal_log(&format!(
+                            "[warn] ip_forward verification failed after write (observed {})",
+                            v.trim()
+                        )),
+                        Err(err) => self.append_heal_log(&format!(
+                            "[warn] unable to verify ip_forward after write: {err}"
+                        )),
+                    }
+                }
+            }
+            Ok(_) => {}
             Err(err) => {
                 self.append_heal_log(&format!("[warn] unable to inspect ip_forward: {err}"));
-                return;
             }
         }
 
-        if self.engine.config.dry_run {
-            self.append_heal_log("[DRY_RUN] ip_forward=0; would restore ip_forward=1");
-            return;
-        }
-
-        if let Err(err) = fs::write(&self.ip_forward_path, b"1") {
-            self.append_heal_log(&format!("[warn] unable to restore ip_forward=1: {err}"));
-            return;
-        }
-
-        match fs::read_to_string(&self.ip_forward_path) {
-            Ok(value) if value.trim() == "1" => {
-                self.append_heal_log("ip_forward self-heal verified: 0 -> 1");
+        let iface = self.engine.config.lan_bridge_iface.clone();
+        match fs::read_to_string(&self.lan_ip_forward_path) {
+            Ok(value) if value.trim() == "0" => {
+                if self.engine.config.dry_run {
+                    self.append_heal_log(&format!(
+                        "[DRY_RUN] lan_ip_forward ({iface})=0; would restore 1"
+                    ));
+                } else if let Err(err) = fs::write(&self.lan_ip_forward_path, b"1") {
+                    self.append_heal_log(&format!(
+                        "[warn] unable to restore lan_ip_forward ({iface})=1: {err}"
+                    ));
+                } else {
+                    match fs::read_to_string(&self.lan_ip_forward_path) {
+                        Ok(v) if v.trim() == "1" => {
+                            self.append_heal_log(&format!(
+                                "lan_ip_forward ({iface}) self-heal verified: 0 -> 1"
+                            ));
+                        }
+                        Ok(v) => self.append_heal_log(&format!(
+                            "[warn] lan_ip_forward ({iface}) verification failed after write (observed {})",
+                            v.trim()
+                        )),
+                        Err(err) => self.append_heal_log(&format!(
+                            "[warn] unable to verify lan_ip_forward ({iface}) after write: {err}"
+                        )),
+                    }
+                }
             }
-            Ok(value) => self.append_heal_log(&format!(
-                "[warn] ip_forward verification failed after write (observed {})",
-                value.trim()
-            )),
-            Err(err) => self.append_heal_log(&format!(
-                "[warn] unable to verify ip_forward after write: {err}"
-            )),
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                self.append_heal_log(&format!(
+                    "[warn] unable to inspect lan_ip_forward ({iface}): {err}"
+                ));
+            }
         }
     }
 
@@ -989,12 +1046,27 @@ impl<S: SystemOps> Supervisor<S> {
         }
 
         if ip_forward_disabled {
-            match fs::write(&self.ip_forward_path, b"1") {
-                Ok(()) => actions.push("ip_forward=1".to_string()),
-                Err(err) => {
-                    ok = false;
-                    actions.push(format!("ip_forward write err: {err}"));
+            let mut restored_any = false;
+            if self.is_ip_forward_disabled() {
+                match fs::write(&self.ip_forward_path, b"1") {
+                    Ok(()) => restored_any = true,
+                    Err(err) => {
+                        ok = false;
+                        actions.push(format!("ip_forward write err: {err}"));
+                    }
                 }
+            }
+            if self.is_lan_ip_forward_disabled() {
+                match fs::write(&self.lan_ip_forward_path, b"1") {
+                    Ok(()) => restored_any = true,
+                    Err(err) => {
+                        ok = false;
+                        actions.push(format!("lan_ip_forward write err: {err}"));
+                    }
+                }
+            }
+            if restored_any {
+                actions.push("ip_forward=1".to_string());
             }
         }
 
@@ -1522,6 +1594,9 @@ impl<S: SystemOps> Supervisor<S> {
         let ip_forward = fs::read_to_string(&self.ip_forward_path)
             .ok()
             .and_then(|s| s.trim().parse::<u8>().ok());
+        let lan_ip_forward = fs::read_to_string(&self.lan_ip_forward_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok());
         let deceive_conf_enabled = fs::read_to_string(&self.deceive_conf_path)
             .ok()
             .map(|s| is_deceive_conf_enabled(&s))
@@ -1603,6 +1678,9 @@ impl<S: SystemOps> Supervisor<S> {
         if ip_forward == Some(0) {
             reasons.push("ip_forward_zero".to_string());
         }
+        if lan_ip_forward == Some(0) {
+            reasons.push("lan_ip_forward_zero".to_string());
+        }
         if deceive_conf_enabled {
             reasons.push("deceive_enabled".to_string());
         }
@@ -1658,6 +1736,7 @@ impl<S: SystemOps> Supervisor<S> {
 
         let current_state = BlackboxSnapshotState {
             ip_forward,
+            lan_ip_forward,
             deceive_conf_enabled,
             captive_dnat_count,
             icmp_drop_count,
@@ -1682,11 +1761,17 @@ impl<S: SystemOps> Supervisor<S> {
             epoch_secs: now,
             gw_ok: true,
             dns_ok: dnsmasq_alive,
-            wan_ok: ppp0_route && wan_ping_ok && ip_forward != Some(0),
-            https_ok: ppp0_route && wan_ping_ok && ip_forward != Some(0),
+            wan_ok: ppp0_route && wan_ping_ok && ip_forward != Some(0) && lan_ip_forward != Some(0),
+            https_ok: ppp0_route
+                && wan_ping_ok
+                && ip_forward != Some(0)
+                && lan_ip_forward != Some(0),
             mem_avail_kb,
             mem_usage_pct: None,
-            ip_forward,
+            ip_forward: match (ip_forward, lan_ip_forward) {
+                (Some(0), _) | (_, Some(0)) => Some(0),
+                _ => ip_forward,
+            },
             note: if reasons.is_empty() {
                 None
             } else {
@@ -1700,10 +1785,13 @@ impl<S: SystemOps> Supervisor<S> {
         }
 
         if !reasons.is_empty() && self.engine.config.blackbox_persist {
+            let wifi_err_only = reasons.len() == 1 && reasons[0] == "wifi_err_spike";
             let elapsed = now.saturating_sub(self.last_blackbox_epoch);
             let same_reasons = reasons == self.last_blackbox_reasons;
             let cooldown_ok = if self.last_blackbox_epoch == 0 {
                 true
+            } else if wifi_err_only {
+                elapsed >= BLACKBOX_WIFI_ERR_ONLY_COOLDOWN_SECS
             } else if same_reasons {
                 elapsed >= BLACKBOX_COOLDOWN_SECS
             } else {
@@ -1712,14 +1800,20 @@ impl<S: SystemOps> Supervisor<S> {
 
             self.blackbox_writes_24h
                 .retain(|&ep| ep <= now && now.saturating_sub(ep) <= 86_400);
+            self.blackbox_wifi_err_only_writes_24h
+                .retain(|&ep| ep <= now && now.saturating_sub(ep) <= 86_400);
             let store = BlackboxStore::with_history(
                 &self.blackbox_dir,
                 MAX_BLACKBOX_FILES,
                 MAX_BLACKBOX_HISTORY,
             );
             let disk_recent = store.recent_count(now, 86_400);
-            let budget_ok =
-                self.blackbox_writes_24h.len().max(disk_recent) < MAX_BLACKBOX_WRITES_PER_DAY;
+            let budget_ok = if wifi_err_only {
+                self.blackbox_wifi_err_only_writes_24h.len() < MAX_WIFI_ERR_ONLY_BLACKBOX_PER_DAY
+                    && self.blackbox_writes_24h.len().max(disk_recent) < MAX_BLACKBOX_WRITES_PER_DAY
+            } else {
+                self.blackbox_writes_24h.len() < MAX_BLACKBOX_WRITES_PER_DAY
+            };
 
             if cooldown_ok && budget_ok {
                 if self.engine.config.dry_run {
@@ -1749,7 +1843,11 @@ impl<S: SystemOps> Supervisor<S> {
                     if store.persist(&record).is_ok() {
                         self.last_blackbox_epoch = now;
                         self.last_blackbox_reasons = reasons.clone();
-                        self.blackbox_writes_24h.push(now);
+                        if wifi_err_only {
+                            self.blackbox_wifi_err_only_writes_24h.push(now);
+                        } else {
+                            self.blackbox_writes_24h.push(now);
+                        }
                         self.append_heal_log(&format!(
                             "blackbox persisted: {id} reasons=[{}]",
                             reasons.join(",")
