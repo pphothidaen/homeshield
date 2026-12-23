@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Cyber-Shield Edge Autonomo e Gateway Anti-Truffa per Reti Domestiche
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Novità Principali — Ultima Versione `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Novità Principali — Ultima Versione `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Scatola Nera Router Before+After Anti-Blackout (`v1.6.0`):** Acquisisce i dati grezzi prima dell'autoriparazione (`/userconfig/hs-blackbox`, 3 slot completi + 5 storici `<= 16 KB` Flash) e sigilla `AFTER` + `DIFF` dopo riavvio manuale o ripristino locale, con backup immediato su Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` e `homeshield monitor`.
 > * **Nessun Flash ROM — Sicuro per Firmware Stock:** Funziona direttamente sul firmware stock dell'ISP in RAM (`/var/tmp`) con file isolati in `/userconfig/` (non tocca mai le partizioni del sistema operativo); la disinstallazione ripristina lo stato di fabbrica in **< 30 secondi** (`PON_6.0` utilizza il ripristino standard `config.bin` dall'interfaccia Web — consulta le [FAQ](docs/FAQ.md)).
 > * **Pacchetto Prestazioni per Router Standalone (`v1.5.x` — Verificato sul campo su ZTE F6107A):** Host Dual-Stack Impacchettati (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, zero leak IPv6 AAAA) + `hosts-balanced.txt` (profilo bilanciato da 175k dai 552.000+ feed completi) + Recupero Automatico Heap `dnsmasq` (`48 MB`) + ottimizzazione VM Kernel (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) riducono la RSS di `dnsmasq` da **77.7 -> 22.9 MB (-71%)**, tmpfs `/var` da **59% -> 13% (-79%)**, Flash `/userconfig` da **77% -> 33% (-57%)** e aumentano `MemAvailable` da **24.7 -> 97.1 MB (+3.9×)**.
 > * **Quota Minacce 60/25/5/5/5 Orientata ai Risultati e DNS di Sicurezza Layer 2:** Garantisce protezione basata sulla gravità — P0 Truffe e Gioco d'Azzardo Thailandia/SEA (60%), P1 Malware/Phishing (25%), P2 Telemetria Smart TV/IoT (5%), P3 Anti-Bypass DoH/VPN (5%), P4 Pubblicità ad Alto Consenso (5%) + compressione sottodomini + DNS di Sicurezza Layer 2 opzionale (`1.1.1.2` + `9.9.9.9` con fallback ISP, verificato su AIS Playbox).

@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### מגן סייבר אוטונומי בקצה הרשת ושער נגד הונאות לרשתות ביתיות
 
-[![גרסה](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![גרסה](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![איומים שנחסמו](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![זיכרון](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ דגשים עיקריים — גרסה אחרונה `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ דגשים עיקריים — גרסה אחרונה `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **קופסה שחורה Before+After עמידה להפסקת חשמל (`v1.6.0`):** שומרת טלמטריה גולמית לפני תיקון עצמי (`/userconfig/hs-blackbox`, 3 רשומות מלאות + 5 היסטוריה `<= 16 KB` Flash) וחותמת `AFTER` + `DIFF` לאחר אתחול ידני או התאוששות מקומית, עם גיבוי מיידי ל-Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, קורא `homeshield blackbox` ו-`homeshield monitor`.
 > * **ללא צריבת ROM — בטוח לקושחת היצרן (Stock Firmware):** פועל ישירות על קושחת היצרן של ספק האינטרנט בזיכרון ה-RAM (`/var/tmp`) עם קבצים מבודדים בתיקיית `/userconfig/` (לעולם אינו נוגע במחיצות מערכת ההפעלה); הסרה מלאה וחזרה למצב יצרן תוך **פחות מ-30 שניות** (`PON_6.0` משתמש בשחזור `config.bin` תקני דרך ממשק ה-Web — ראו [שאלות נפוצות](docs/FAQ.md)).
 > * **חבילת ביצועים לנתב עצמאי (`v1.5.x` — אומת בשטח על ZTE F6107A):** קובץ Hosts דחוס דו-ערוצי (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, אפס דליפות IPv6 AAAA) + `hosts-balanced.txt` (פרופיל מאוזן של 175 אלף רשומות מתוך 552,000+ מקורות מלאים) + שחרור זיכרון אוטומטי של `dnsmasq` (`48 MB`) + כוונון Kernel VM (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) הפחיתו את צריכת ה-RSS של `dnsmasq` מ-**77.7 ל-22.9 MB (-71%)**, את השימוש ב-`/var` tmpfs מ-**59% ל-13% (-79%)**, את ניצולת ה-Flash ב-`/userconfig` מ-**77% ל-33% (-57%)**, והגדילו את `MemAvailable` מ-**24.7 ל-97.1 MB (+3.9×)**.
 > * **מכסת איומים ממוקדת-תוצאה 60/25/5/5/5 ו-DNS אבטחה בשכבה 2:** מבטיח הגנה לפי סדר חומרה — P0 הונאות והימורים בתאילנד/דרום-מזרח אסיה (60%), P1 נוזקות ופישינג (25%), P2 טלמטריה של טלוויזיות חכמות ו-IoT (5%), P3 מניעת עקיפת DoH/VPN (5%), P4 פרסומות בקונצנזוס גבוה (5%) + דחיסת תת-דומיינים + DNS אבטחה אופציונלי בשכבה 2 (`1.1.1.2` + `9.9.9.9` עם גיבוי ספק אינטרנט, אומת עם AIS Playbox).

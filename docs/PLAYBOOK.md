@@ -615,6 +615,8 @@ To prevent OOM kills of `dnsmasq` or router instability when memory runs low, Ho
 | `TUNE_KERNEL_VM` | `1` | Kernel VM watermark tuning | Sets `min_free_kbytes=4096` and `vfs_cache_pressure=150` idempotently (0 KB ROM/RAM overhead). |
 | `UPSTREAM_SECURITY_DNS` | `0` (opt-in) | Layer 2 Cloud Security DNS | Prepends `1.1.1.2` + `9.9.9.9` (+ IPv6) into ZTE `default_resolv_proxy.conf`, keeping ISP DNS as fallback (verified with AIS Playbox). |
 | `AXIOM_INGEST_URL` / `AXIOM_TOKEN` | unset (opt-in) | Standalone Router → Axiom Shipper | Ships queued DVR incident snapshots from `/var/tmp/hs-forensics/incidents/` directly from router via `curl` (`TLS_VERIFY=auto`, `0 B` Flash wear). |
+| `BLACKBOX_PERSIST` / `BLACKBOX_DIR` | `1` / `/userconfig/hs-blackbox` | Power-Loss-Surviving Before+After Blackbox | Persists 3-slot circular full raw `BEFORE`+`AFTER` records + 5-slot `history5.jsonl` (`<= 16 KB` Flash, 10m cooldown, 12/day cap) and ships `OPEN`+`COMPLETE` to Axiom. |
+| `AXIOM_HEARTBEAT_SECS` | `900` | Periodic Router → Axiom Heartbeat | Sends lightweight `ROUTER_HEARTBEAT` every 15m when WAN is up (`0` = incidents/blackbox only; `0 B` Flash wear). |
 
 #### Safety Control Interaction
 - **Kill Switch (`/userconfig/homeshield.disable`):** If the Kill Switch marker exists, Memory Guard **does not mutate** sinkhole state (no autonomous pause or resume).

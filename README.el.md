@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Αυτόνομη Κυβερνοασπίδα Δικτύου & Πύλη Προστασίας κατά της Απάτης για Οικιακά Δίκτυα
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Κύρια Σημεία — Τελευταία Έκδοση `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Κύρια Σημεία — Τελευταία Έκδοση `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Μαύρο Κουτί Δρομολογητή Before+After Ανθεκτικό σε Διακοπή Ρεύματος (`v1.6.0`):** Καταγράφει ακατέργαστη τηλεμετρία πριν την αυτο-επιδιόρθωση (`/userconfig/hs-blackbox`, 3 πλήρεις εγγραφές + 5 ιστορικό `<= 16 KB` Flash) και σφραγίζει `AFTER` + `DIFF` μετά από χειροκίνητη επανεκκίνηση ή τοπική ανάκαμψη, με άμεσο αντίγραφο Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` και `homeshield monitor`.
 > * **Χωρίς Flash ROM — Ασφαλές για Stock Firmware:** Εκτελείται απευθείας στο εργοστασιακό firmware του παρόχου (ISP) στη RAM (`/var/tmp`) με απομονωμένα αρχεία στο `/userconfig/` (δεν αγγίζει ποτέ τα διαμερίσματα του λειτουργικού συστήματος)· απεγκαθίσταται επαναφέροντας την εργοστασιακή κατάσταση σε **< 30 δευτερόλεπτα** (το `PON_6.0` χρησιμοποιεί τυπική επαναφορά `config.bin` μέσω Web UI — δείτε [docs/FAQ.md](docs/FAQ.md)).
 > * **Πακέτο Απόδοσης Αυτόνομου Δρομολογητή (`v1.5.x` — Επαληθευμένο στο πεδίο σε ZTE F6107A):** Συμπιεσμένα Dual-Stack Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, μηδενική διαρροή IPv6 AAAA) + `hosts-balanced.txt` (ισορροπημένο προφίλ 175k από 552.000+ πλήρεις ροές) + Αυτόματη Ανάκτηση Heap του `dnsmasq` (`48 MB`) + Βελτιστοποίηση Kernel VM (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) μείωσαν τη μνήμη RSS του `dnsmasq` από **77.7 -> 22.9 MB (-71%)**, τη χρήση `/var` tmpfs από **59% -> 13% (-79%)**, τη Flash `/userconfig` από **77% -> 33% (-57%)**, και αύξησαν τη διαθέσιμη RAM (`MemAvailable`) από **24.7 -> 97.1 MB (+3.9×)**.
 > * **Ποσόστωση Απειλών 60/25/5/5/5 Βάσει Αποτελέσματος & Layer 2 Security DNS:** Εγγυάται προστασία με προτεραιότητα στη σοβαρότητα — P0 Απάτες & Τζόγος Ταϊλάνδης/ΝΑ Ασίας (60%), P1 Κακόβουλο Λογισμικό/Phishing (25%), P2 Τηλεμετρία Smart TV/IoT (5%), P3 Αποτροπή Παράκαμψης DoH/VPN (5%), P4 Διαφημίσεις Υψηλής Συναίνεσης (5%) + συμπίεση υποτομέων (subdomain compression) + προαιρετικό Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` με εφεδρικό DNS παρόχου, επαληθευμένο σε AIS Playbox).

@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### होम नेटवर्क के लिए स्वायत्त एज साइबर-शील्ड और एंटी-स्कैम गेटवे
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ मुख्य विशेषताएँ — नवीनतम रिलीज़ `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ मुख्य विशेषताएँ — नवीनतम रिलीज़ `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **पावर-लॉस सुरक्षित Before+After राउटर ब्लैकबॉक्स (`v1.6.0`):** सेल्फ़-हील से पहले कच्चा डेटा (`/userconfig/hs-blackbox`, 3 पूर्ण स्लॉट + 5 इतिहास `<= 16 KB` Flash) सहेजता है और मैन्युअल रीबूट या इन-प्लेस रिकवरी के बाद `AFTER` + `DIFF` सील करता है; त्वरित Axiom Cloud `OPEN`+`COMPLETE` बैकअप, `ROUTER_HEARTBEAT`, `homeshield blackbox` और स्लीप-अवेयर `homeshield monitor` सहित।
 > * **कोई Flash ROM नहीं — स्टॉक फर्मवेयर पर सुरक्षित:** सीधे ISP स्टॉक फर्मवेयर पर RAM (`/var/tmp`) में चलता है और अलग-थलग फ़ाइलें `/userconfig/` में रहती हैं (OS पार्टीशन को कभी नहीं छूता); **< 30 सेकंड** में अनइंस्टॉल होकर फैक्ट्री स्थिति में वापस आ जाता है (`PON_6.0` मानक Web UI `config.bin` रीस्टोर का उपयोग करता है — [FAQ](docs/FAQ.md) देखें)।
 > * **स्टैंडअलोन राउटर परफॉर्मेंस पैक (`v1.5.x` — ZTE F6107A पर फील्ड-सत्यापित):** डुअल-स्टैक पैक्ड होस्ट्स (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, ज़ीरो IPv6 AAAA लीक) + `hosts-balanced.txt` (552,000+ पूर्ण फ़ीड से 175k संतुलित प्रोफ़ाइल) + `dnsmasq` हीप ऑटो-रीक्लेम (`48 MB`) + कर्नेल VM ट्यूनिंग (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) ने `dnsmasq` RSS को **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs को **59% -> 13% (-79%)**, `/userconfig` फ्लैश को **77% -> 33% (-57%)** कम किया, और `MemAvailable` को **24.7 -> 97.1 MB (+3.9×)** तक बढ़ाया।
 > * **परिणाम-संचालित 60/25/5/5/5 थ्रेट कोटा और लेयर 2 सुरक्षा DNS:** गंभीरता-प्रथम सुरक्षा की गारंटी देता है — P0 थाई/SEA घोटाले और जुआ (60%), P1 मैलवेयर/फ़िशिंग (25%), P2 Smart TV/IoT टेलीमेट्री (5%), P3 एंटी-बायपास DoH/VPN (5%), P4 उच्च-सहमति विज्ञापन (5%) + सबडोमेन कम्प्रेशन + ऑप्ट-इन लेयर 2 सुरक्षा DNS (`1.1.1.2` + `9.9.9.9` ISP फ़ॉलबैक के साथ, AIS Playbox सत्यापित)।

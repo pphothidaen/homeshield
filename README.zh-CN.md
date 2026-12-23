@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### 家庭网络边缘自主防诈骗网关与 DNS 防护盾
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ 最新版本亮点 `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ 最新版本亮点 `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **断电留存 Before+After 路由器黑匣子 (`v1.6.0`)：** 在自愈前记录原始状态（`/userconfig/hs-blackbox`，3 槽完整原始环形 + 5 槽滚动摘要 `<= 16 KB` Flash），并在手动断电重启或原地恢复后自动封存 `AFTER` 与 `BEFORE -> AFTER` 差异；支持即时 Axiom Cloud `OPEN`+`COMPLETE` 备份、`ROUTER_HEARTBEAT`、`homeshield blackbox` Mac 读取器及睡眠感知 `homeshield monitor`。
 > * **无需刷机（No Flash ROM）— 原厂固件安全运行：** 直接运行在运营商原厂固件（Stock Firmware）的内存 `/var/tmp` 中，仅在 `/userconfig/` 存放隔离文件，不触碰系统分区；**< 30 秒**可彻底卸载恢复出厂状态（`PON_6.0` 仅需修改 `config.bin` 并通过 Web 界面恢复，详见 [FAQ](docs/FAQ.md)）。
 > * **独立路由器性能优化包（`v1.5.x` — ZTE F6107A 实测验证）：** 双栈压缩 Hosts（`HOSTS_DUAL_STACK=1`、`HOSTS_PACK_SIZE=9`，零 IPv6 AAAA 泄漏）+ `hosts-balanced.txt`（从 552,000+ 全量源精选 175k 平衡域名）+ `dnsmasq` 堆内存自动回收（48 MB）+ 内核 VM 调优，使 `dnsmasq` RSS **77.7 → 22.9 MB (-71%)**、`/var` tmpfs **59% → 13% (-79%)**、`/userconfig` Flash **77% → 33% (-57%)**、`MemAvailable` **24.7 → 97.1 MB (+3.9×)**。
 > * **60/25/5/5/5 风险分级配额与二层安全 DNS：** 按实际威胁优先级保障拦截（P0 泰/东南亚诈骗赌博 60%、P1 恶意/钓鱼 25%、P2 智能电视/IoT 遥测 5%、P3 防绕过 DoH/VPN 5%、P4 高共识广告 5%）+ 子域名压缩 + 可选二层安全 DNS（`1.1.1.2` + `9.9.9.9` 保留 ISP 回退，已验证兼容 AIS Playbox）。

@@ -257,10 +257,11 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-## ✅ Recent Engineering Improvements (v1.5.5)
+## ✅ Recent Engineering Improvements (v1.6.0)
 
 | Component | Improvement & Design Pattern | Status |
 |-----------|------------------------------|--------|
+| Power-Loss-Surviving Before+After Blackbox & Sleep-Aware Monitor (v1.6.0) | **3-Slot Full Raw Ring + 5-Slot Rolling History (`recorder.rs`, `supervisor.rs`, `blackbox.rs`, `monitor.rs`)**: Captures raw `BEFORE` state prior to self-heal, seals `AFTER` + `BEFORE -> AFTER` diff across manual power-cycles or in-place heals, ships `OPEN` + `COMPLETE` + `ROUTER_HEARTBEAT` to Axiom Cloud, and adds `homeshield blackbox` + sleep-gap `pre_context` reset | **Implemented & Verified** |
 | Standalone Router Performance Pack | **v1.5.0–v1.5.2 field-verified on ZTE F6107A**: Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero IPv6 AAAA leak) + `hosts-balanced.txt` + `dnsmasq` Heap Auto-Reclaim (48 MB) + Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) — `MemAvailable` 24.7 → **97.1 MB (+3.9×)**, `dnsmasq` RSS 77.7 → **22.9 MB (-71%)**, `/var` 59% → **13% (-79%)**, `/userconfig` 77% → **33% (-57%)** | **Implemented & Field-Verified** |
 | Outcome-Driven Threat Priority | **60/25/5/5/5 Per-Tier Quota + Subdomain Compression (`compile_blocklist.py`)**: P0 Thai/SEA Scam & Gambling (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Ads (5%) + opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback, AIS Playbox verified) | **Implemented & Field-Verified** |
 | Standalone DVR Recorder & Axiom | **Zero-ROM-Overhead Router → Axiom Direct Shipper (`recorder.rs`, `supervisor.rs`)** + **Native Rust `homeshield monitor`** (8.6 MB RSS): RAM ring-buffer + tmpfs store-and-forward (max 5 files, `0 B` Flash wear, `TLS_VERIFY=auto`, E2E HTTP 200 verified) | **Implemented & Field-Verified** |
@@ -276,4 +277,4 @@ python3 homeshield.py uninstall --ip 192.168.1.1
 
 ---
 
-*Updated: 2026-12-22 | HomeShield v1.5.5*
+*Updated: 2026-12-23 | HomeShield v1.6.0*

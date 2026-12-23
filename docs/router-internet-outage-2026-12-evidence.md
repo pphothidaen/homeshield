@@ -1,7 +1,7 @@
 # Router Internet Outage — Evidence and Lessons Record
 
 **Record ID:** HSH-2026-12-18  
-**Status:** Root cause confirmed & remediated in `v1.5.1` on `192.168.1.1` (72h Axiom + LAN observability active)
+**Status:** RAM pressure remediated in `v1.5.1` on `192.168.1.1` (`MemUsage` 88% -> 55%), but midnight outage recurred on 2026-12-22 (~23:21–23:42 ICT); post-`v1.5.1` root cause open pending Router Standalone Shipper observability fixes and Wi-Fi 160 MHz/DFS remediation
 **Router:** ZTE F6107A / HomeShield; LAN address `192.168.1.1`  
 **Evidence collection:** Read-only checks over LAN, 2026-12-18 around 09:00–11:42 ICT (UTC+7)  
 **Operator report:** Internet outages recur around 23:00–01:00; restarting the router restores service. The operator reported a restart around 09:00 on 2026-12-18.
@@ -256,3 +256,77 @@ HomeShield currently has targeted checks for `ip_forward`, Deceive configuration
   - `/userconfig` Flash: `77%` → **`33%`** (-57%)
   - Zero IPv6 `AAAA` leak (`doubleclick.net A=0.0.0.0`, `AAAA=::`), Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` + AIS fallback) with AIS Playbox verified, and Standalone Router → Axiom DVR Shipper E2E `HTTP 200` verified.
 - **Physical Wi-Fi audit finding:** `wlan0` (2.4 GHz) had `225,110` RX errors (~15%) due to `AutoChannel=3` + `Auto 40 MHz` bandwidth; `wlan5` (5 GHz) was on DFS Channel 52 (`160 MHz`). Recommended fixed `20 MHz` Channel `1`/`6`/`11` (2.4 GHz) and `80 MHz` Non-DFS Channel `149`/`36` (5 GHz).
+
+## Post-v1.5.1 Midnight Recurrence & Observability Audit — 2026-12-22 / 2026-12-23 (read-only)
+
+### Trigger & Collection Scope
+
+- **Trigger:** Operator reported Internet unavailability on 2026-12-22 around 23:30–23:50 ICT requiring a manual power-cycle (on/off) of `192.168.1.1` only. Client-side Wi-Fi association and router LED state before reboot were not recorded.
+- **Read-only collection (2026-12-23 ~15:30–15:37 ICT):**
+  1. **Axiom Cloud (`homeshield-logs`)**: All 36 events in the dataset (`minTime: 2026-12-22T02:20:39Z`, `maxTime: 2026-12-23T06:35:19Z` / live up to `08:35:31Z`) read via authenticated browser session (`.env` `AXIOM_TOKEN` is ingest-only and returns HTTP 403 on query API).
+  2. **Local LAN monitor JSONL** (`homeshield-outage.jsonl`, 1,250 rows from `2026-12-22 08:15:34` to `2026-12-23 15:30:30` ICT; store-and-forward queue empty).
+  3. **macOS `pmset -g log`** confirming overnight battery sleep with ~15–30 min DarkWake cycles.
+  4. **Live `192.168.1.1` Web UI** (read-only GETs: `statusMgr`, `ethWanStatus`, `ponopticalinfo`, `wlanBasic`) and LAN `dig` checks.
+  5. **Static code audit** of [`supervisor.rs`](../rust/crates/daemon/src/supervisor.rs), [`recorder.rs`](../rust/crates/core/src/recorder.rs), and [`monitor.rs`](../rust/crates/cli/src/commands/monitor.rs).
+- **Skipped:** Live Telnet read-only inspection (TCP/23 open, but `.env` `HOMESHIELD_TELNET_USER` and `HOMESHIELD_TELNET_PASS` are empty; no credential guessing).
+
+### Verified Timeline (ICT, UTC+7)
+
+| Time (ICT) | Source | Event / Observation |
+|---|---|---|
+| 2026-12-22 09:50:36 | Axiom | Manual test event `ROUTER_V150_STANDALONE_VERIFY` (`source: 192.168.1.1`). |
+| 2026-12-22 09:57:42 | Axiom | Manual test event `v151-e2e-verify` (`trigger: standalone_router_verify`, `source: 192.168.1.1`). Zero further events arrived from `192.168.1.1` afterward. |
+| 2026-12-22 12:55:55 | Axiom / JSONL | Last daytime `HEARTBEAT` from `homeshield-rust-monitor` before workstation left home LAN / slept (`14:02:31–22:22:18`, recorded as `inc-1797922951-1`). |
+| 2026-12-22 22:46:13, 23:05:39, 23:21:10 | JSONL | Mac DarkWake probes on home LAN all succeeded (`gw/dns/wan/https = true`); `inc-1797922951-1` shipped at `23:21:10`. |
+| 2026-12-22 23:21:10 – 23:42:35 | `pmset` / JSONL | **21-minute LAN-monitor blind spot** while Mac slept; Internet outage began during this window. |
+| 2026-12-22 23:42:35 | JSONL / Axiom | Single failed Mac DarkWake probe (`epoch 1797957755`, `gw=false, dns=false, wan=false, https=false`). |
+| 2026-12-22 23:42:38 | Router Web UI | **Router `192.168.1.1` booted** (computed from `PowerOnTime=57093s` at `2026-12-23 15:34:11 ICT`), only 3 seconds after the failed probe — proving the probe caught the operator's manual power-cycle rather than outage onset. |
+| 2026-12-22 23:43:09 | Router Web UI | PON optical link operational (`PONOnTime=57062s`, +31s post-boot). |
+| 2026-12-22 23:43:35 | Router Web UI | PPPoE WAN IPv4/IPv6 connected (`UpTime=57036s`, +57s post-boot). |
+| 2026-12-22 23:51:23 | JSONL / Axiom | Next Mac DarkWake probe succeeded (`epoch 1797958283`, `gw/dns/wan/https = true`). |
+| 2026-12-23 00:06:53 & 00:37:23 | JSONL / Axiom | 2nd and 3rd post-recovery DarkWake probes; `homeshield-rust-monitor` sealed `inc-1797957755-2` (1 `during` sample) and shipped it to Axiom at `00:37:23 ICT`. |
+| 2026-12-23 15:34:11 | Router Web UI / LAN | Live read-only check at ~15.8 h uptime: router healthy (`MemUsage=55%`, PON/PPPoE healthy, dual-stack sinkhole active). |
+
+### Live Post-Reboot State (`2026-12-23 ~15:34 ICT`, read-only)
+
+| Item | Value | Source |
+|---|---|---|
+| Firmware | `F6107A_PON_2.0` | Web UI (`statusMgr`) |
+| Power-on time | `57093 s` (~15.86 h; booted `2026-12-22 23:42:38 ICT`) | Web UI (`statusMgr`) |
+| Memory / CPU | `MemUsage=55%` (vs `88%` pre-`v1.5.1`), `CpuUsage1=3%`, `CpuUsage2=2%` | Web UI (`statusMgr`) |
+| PPPoE WAN | IPv4/IPv6 `Connected`, `ConnError=ERROR_NONE`, `MTU=1492` | Web UI (`ethWanStatus`) |
+| PON / optics | `RegStatus=5`, `LosInfo=0`, `RxPower=-15.93 dBm`, `TxPower=2.48 dBm`, `Temp=37.7 °C` | Web UI (`ponopticalinfo`) |
+| Dual-stack sinkhole | `doubleclick.net` -> `0.0.0.0` & `::`; `@8.8.8.8 doubleclick.net` -> `0.0.0.0`; `google.com` resolves normally | LAN `dig` |
+| Wi-Fi 2.4 GHz (`DEV.WIFI.RD1`) | `AutoChannelEnabled=1`, `Channel=1`, `BandWidth=Auto` | Web UI (`wlanBasic`) |
+| Wi-Fi 5 GHz (`DEV.WIFI.RD2`) | `AutoChannelEnabled=1`, `Channel=36`, **`BandWidth=160MHz`** (spans Ch 36–64, overlapping DFS Ch 52–64) | Web UI (`wlanBasic`) |
+
+### Observability Audit — 5 Proven Blind Spots / Bugs Explaining Zero Pre-Reboot Telemetry
+
+1. **Tick-ordering bug in [`supervisor.rs`](../rust/crates/daemon/src/supervisor.rs#L1425-L1444):** `ensure_ip_forward_enabled()` runs on `tick_count % 12 == 0` (60 s) before `record_dvr_sample()` on `tick_count % 60 == 0` (300 s). Since every multiple of 60 is also a multiple of 12, `ip_forward=0` is repaired to `1` immediately before `record_dvr_sample()` reads it on the same tick.
+2. **Narrow router DVR probe set & missing heartbeats ([`supervisor.rs`](../rust/crates/daemon/src/supervisor.rs#L1197-L1224)):** `record_dvr_sample()` hardcodes `gw_ok: true`, checks only `is_dnsmasq_alive()` (not actual DNS resolution) and `ip_forward != Some(0)` (no `ppp0`/WAN check, no Deceive/DNAT/ICMP DROP, no Wi-Fi/conntrack metrics), and emits no periodic router heartbeats or immediate heal events to Axiom.
+3. **Volatile RAM/tmpfs DVR sealing wiped on manual reboot ([`recorder.rs`](../rust/crates/core/src/recorder.rs#L194-L214)):** `IncidentRecorder` holds active incidents in RAM until `post_capacity = 3` healthy samples (15 min post-recovery) before writing to `/var/tmp/hs-forensics/incidents/`. A manual power-cycle during an unrecovered outage destroys RAM and `/var/tmp` before anything ships.
+4. **Workstation sleep blind spot & schema gaps in `homeshield monitor` ([`monitor.rs`](../rust/crates/cli/src/commands/monitor.rs)):** Running on a sleeping MacBook caused a 21-minute gap (`23:21:10 -> 23:42:35`) over outage onset; `pre_context` mixed 10-hour-old daytime samples with evening DarkWake probes; unlike [`outage_monitor.py`](../scripts/outage_monitor.py), the Rust monitor does not attach router Web UI snapshots (`PowerOnTime`, `MemUsage`, `ConnStatus`, `PONOnTime`).
+5. **Operational read-access gaps:** `.env` `AXIOM_TOKEN` is ingest-only (HTTP 403 on query API) and `HOMESHIELD_TELNET_USER`/`HOMESHIELD_TELNET_PASS` are blank, preventing read-only inspection of post-boot `/var/tmp/homeshield-heal.log`, `/var/tmp/hs-mem.log`, `dmesg`, and `wlan` RX error counters.
+
+### Updated Root-Cause Assessment (Post-`v1.5.1`)
+
+- **Blocklist RAM exhaustion — Mitigated / ruled down as sole cause (High confidence):** `MemUsage` is steady at `55%` after ~15.8 h (vs `88%` pre-`v1.5.1`), yet the midnight outage still recurred.
+- **Leading open hypotheses (unconfirmed due to blind spots + unrecorded client/LED symptoms):**
+  1. **Nightly ~23:30–00:30 ICT ISP PPPoE / ZTE `cspd` / Deceive / forwarding or DNS-proxy fault (High plausibility):** Four consecutive incidents cluster tightly around midnight (`2026-12-17 00:11/00:24`, `2026-12-18 00:11`, `2026-12-21 ~23:39`, `2026-12-22 ~23:42`), pointing to a ~24 h ISP PPPoE/IPv6-PD renewal or ZTE firmware `cspd`/TR-069/Deceive state fault not yet captured or fully auto-healed.
+  2. **Unremediated Wi-Fi 5 GHz `160MHz` (DFS Ch 52–64 overlap) + AutoChannel / 2.4 GHz Auto BW (Moderate–High plausibility if Wi-Fi clients dropped):** Confirmed still active via Web UI `wlanBasic`.
+  3. **`dnsmasq` or upstream Security DNS (`1.1.1.2`/`9.9.9.9`) stall without process exit (Low–Moderate plausibility):** Process stays alive so `is_dnsmasq_alive()` stays true while client lookups fail.
+
+### Prioritized Remediation Plan (No code/router mutations applied yet; Router Standalone Shipper designated as 24/7 primary)
+
+- **P0 — Fix Router Standalone Observability on `192.168.1.1` (primary 24/7 telemetry source):**
+  - Sample raw pre-heal state (`ip_forward`, Deceive/DNAT/ICMP DROP, `ppp0` route + WAN ping, LAN-facing DNS check, `MemAvailable`, `dnsmasq` RSS, `wlan` error counters) *before* `ensure_ip_forward_enabled()` / `heal_deceive_mode()` mutates it.
+  - Add periodic router heartbeats to Axiom (e.g., every 15 min, `0 B` Flash wear) and immediate Axiom shipping on every heal action and `OUTAGE_START` (do not wait for `post_capacity=3` recovery).
+- **P1 — Apply Wi-Fi Radio Stability Settings on `192.168.1.1` Web UI:**
+  - 5 GHz: disable AutoChannel, fixed non-DFS `Channel=149` (or `36`), `BandWidth=80MHz`.
+  - 2.4 GHz: disable AutoChannel, fixed `Channel=1`/`6`/`11`, `BandWidth=20MHz`.
+- **P1 — Restore `.env` Telnet Credentials & Run Post-Boot Read-Only Audit:**
+  - Inspect `/var/tmp/homeshield-heal.log`, `/var/tmp/hs-mem.log`, `/userconfig/adblock.last_update`, `wlan0`/`wlan5` RX errors, and `dmesg` to verify whether `ip_forward=0` occurred post-boot and whether `UPDATE_INTERVAL_SECONDS=86400` aligns with midnight.
+- **P2 — LAN Companion Hardening & Pre-Reboot Operator Checklist:**
+  - Teach `homeshield monitor` to reset stale `pre_context` after sleep gaps (`dt > 3 * interval`) and optionally attach router Web UI snapshots.
+  - Before power-cycling on any recurrence, note router LEDs (PON/LOS/Internet), Wi-Fi connection status, and if possible run `ping 192.168.1.1`, `dig @192.168.1.1 google.com`, `ping 8.8.8.8`.
+- **Implementation status (source ready, pending ARMv7 cross-build & deploy to `192.168.1.1`):** P0 + P2 Router Blackbox (`/userconfig/hs-blackbox`, 3-slot circular full raw Before+After files + 5-slot rolling `history5.jsonl` <=16 KB Flash, 10m cooldown & 12/day cap), pre-heal sampling (`ip_forward`, `deceive.conf`, DNAT/ICMP, `ppp0`, `dnsmasq`, `MemAvailable`, `conntrack`, `loadavg`, `tmpfs%`, `hosts_file_bytes`, `resolv`, `wlan`/`ppp0`/`br0`, `leds`, filtered `dmesg`), immediate Axiom Cloud `ROUTER_BLACKBOX_OPEN` + `ROUTER_BLACKBOX_COMPLETE` Before/After/Diff backup (with `cloud_slot` 1..5 alongside Axiom 30-day retention) & periodic `ROUTER_HEARTBEAT`, `homeshield blackbox` post-reboot Mac reader (5-incident Before/After/Diff view), and `homeshield monitor` sleep-gap `pre_context` reset (`--blackbox-dir` auto-pull) are implemented and unit-tested in source.

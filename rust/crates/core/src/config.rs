@@ -66,6 +66,9 @@ pub struct HomeShieldConfig {
     pub upstream_security_dns: bool,
     pub axiom_ingest_url: Option<String>,
     pub axiom_token: Option<String>,
+    pub blackbox_persist: bool,
+    pub blackbox_dir: PathBuf,
+    pub axiom_heartbeat_secs: u64,
 }
 
 impl Default for HomeShieldConfig {
@@ -104,6 +107,9 @@ impl Default for HomeShieldConfig {
             upstream_security_dns: false,
             axiom_ingest_url: None,
             axiom_token: None,
+            blackbox_persist: true,
+            blackbox_dir: PathBuf::from("/userconfig/hs-blackbox"),
+            axiom_heartbeat_secs: 900,
         }
     }
 }
@@ -295,6 +301,19 @@ impl HomeShieldConfig {
                 }
                 "AXIOM_TOKEN" if !val.is_empty() && !val.chars().any(|c| c.is_control()) => {
                     cfg.axiom_token = Some(val);
+                }
+                "BLACKBOX_PERSIST" => {
+                    cfg.blackbox_persist = parse_bool_flag(&val, cfg.blackbox_persist);
+                }
+                "BLACKBOX_DIR" => {
+                    if !val.is_empty() {
+                        cfg.blackbox_dir = PathBuf::from(val);
+                    }
+                }
+                "AXIOM_HEARTBEAT_SECS" => {
+                    if let Ok(secs) = val.parse::<u64>() {
+                        cfg.axiom_heartbeat_secs = secs;
+                    }
                 }
                 _ => {}
             }
@@ -568,5 +587,23 @@ TLS_VERIFY=1
                 "expected MEM_GUARD_RECOVER_KB={invalid:?} to be ignored"
             );
         }
+    }
+
+    #[test]
+    fn test_blackbox_and_axiom_heartbeat_config_parsing() {
+        let defaults = HomeShieldConfig::default();
+        assert!(defaults.blackbox_persist);
+        assert_eq!(
+            defaults.blackbox_dir,
+            PathBuf::from("/userconfig/hs-blackbox")
+        );
+        assert_eq!(defaults.axiom_heartbeat_secs, 900);
+
+        let cfg = HomeShieldConfig::from_conf_str(
+            "BLACKBOX_PERSIST=0\nBLACKBOX_DIR=\"/tmp/custom-bb\"\nAXIOM_HEARTBEAT_SECS=300\n",
+        );
+        assert!(!cfg.blackbox_persist);
+        assert_eq!(cfg.blackbox_dir, PathBuf::from("/tmp/custom-bb"));
+        assert_eq!(cfg.axiom_heartbeat_secs, 300);
     }
 }

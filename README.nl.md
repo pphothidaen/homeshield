@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Autonoom Edge Cyber-Shield & Anti-Scam Gateway voor Thuisnetwerken
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Hoogtepunten — Nieuwste release `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Hoogtepunten — Nieuwste release `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Stroomuitvalbestendige Before+After Router-Blackbox (`v1.6.0`):** Slaat ruwe telemetrie op vóór zelfherstel (`/userconfig/hs-blackbox`, 3 volledige slots + 5 historie `<= 16 KB` Flash) en verzegelt `AFTER` + `DIFF` na handmatige herstart of lokaal herstel, met directe Axiom Cloud-back-up (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` en `homeshield monitor`.
 > * **Geen Flash-ROM nodig — Veilig voor Stock Firmware:** Draait rechtstreeks op originele ISP-firmware in RAM (`/var/tmp`) met geïsoleerde bestanden in `/userconfig/` (raakt nooit besturingssysteempartities aan); verwijdering terug naar fabrieksinstellingen duurt **< 30 seconden** (`PON_6.0` gebruikt standaard Web UI `config.bin`-herstel — zie [FAQ](docs/FAQ.md)).
 > * **Zelfstandig Routerprestatiepakket (`v1.5.x` — in de praktijk geverifieerd op ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, geen IPv6 AAAA-lek) + `hosts-balanced.txt` (175k gebalanceerd profiel uit 552.000+ volledige feeds) + automatische `dnsmasq` Heap-vrijgave (`48 MB`) + Kernel VM-afstemming (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) verlagen `dnsmasq` RSS van **77,7 -> 22,9 MB (-71%)**, `/var` tmpfs van **59% -> 13% (-79%)**, `/userconfig` Flash van **77% -> 33% (-57%)**, en verhogen `MemAvailable` van **24,7 -> 97,1 MB (+3,9×)**.
 > * **Resultaatgericht 60/25/5/5/5-dreigingsquotum & Laag 2 Beveiligings-DNS:** Garandeert bescherming op basis van ernst — P0 Thaise/Zuidoost-Aziatische Scam & Gokken (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT-telemetrie (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Advertenties (5%) + subdomeincompressie + optionele Laag 2 Beveiligings-DNS (`1.1.1.2` + `9.9.9.9` met ISP-fallback, geverifieerd op AIS Playbox).

@@ -2,6 +2,14 @@
 
 All notable changes to **HomeShield** are documented here. Versions follow [Semantic Versioning](https://semver.org/).
 
+## 1.6.0 (2026-12-23)
+
+### Power-Loss-Surviving Before+After Router Blackbox, Immediate Axiom Backup & Sleep-Aware Monitor
+- **Power-Loss-Surviving Before+After Router Blackbox (`rust/crates/core/src/recorder.rs`, `rust/crates/daemon/src/supervisor.rs`, `rust/crates/daemon/src/main.rs`, `config/adblock.conf`):** Captures raw pre-heal symptoms BEFORE self-heal (`ip_forward`, `deceive.conf`, captive DNAT, LAN ICMP DROP, `ppp0`, sanitized `default_route`, `wan_ping_ok`, `dnsmasq`, `MemAvailable`, `conntrack`, `loadavg`, `tmpfs%`, `hosts_file_bytes`, `resolv_nameservers`, `wlan`/`ppp0`/`br0`, `/sys/class/leds`, filtered `dmesg`), persists atomically (`sync_all()`) to `/userconfig/hs-blackbox` (3-slot circular full raw ring + 5-slot rolling `history5.jsonl` `<= 16 KB` Flash, 10m cooldown, 12/day cap, shipped-first eviction), and automatically seals paired `AFTER` telemetry + `BEFORE -> AFTER` diff upon recovery (both `reboot_or_manual_power_cycle` and `in_place_recovery`).
+- **Immediate Dual-Stage Axiom Cloud Backup & Periodic Router Heartbeat (`supervisor.rs`, `config.rs`):** Ships `ROUTER_BLACKBOX_OPEN` immediately during active faults when WAN can reach out, ships `ROUTER_BLACKBOX_COMPLETE` (Before + After + Diff, `cloud_slot` 1..5) upon recovery with retry, and adds zero-Flash-wear periodic `ROUTER_HEARTBEAT` (`AXIOM_HEARTBEAT_SECS=900`).
+- **Post-Reboot Mac Reader & Sleep-Aware LAN Monitor (`rust/crates/cli/src/commands/blackbox.rs`, `monitor.rs`, `router.rs`, `main.rs`):** Added `homeshield blackbox [--save-dir] [--json] [--clear]` (with BusyBox-safe `awk`/`cat` fallback without `tail`/`wc`, displaying up to 5 recent incidents with `BEFORE -> AFTER` diffs & RCA hints), sleep-gap `pre_context` reset + `--blackbox-dir` auto-pull in `homeshield monitor`, and `/userconfig/hs-blackbox` cleanup in `uninstall`.
+- **21-Language README & Governance Sync (`README*.md`, `docs/APPENDIX.md`, `docs/HANDOFF.md`, `docs/PLAYBOOK.md`, `docs/router-internet-outage-2026-12-evidence.md`):** Synchronized all 21 READMEs, operational docs, and outage evidence records with `v1.6.0`.
+
 ## 1.5.5 (2026-12-22)
 
 ### Mandatory Post-Task Closeout, Single-Branch Governance & 16-Language FAQ/Supply-Chain Sync

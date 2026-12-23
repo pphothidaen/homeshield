@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Autonomous Edge Cyber-Shield & Anti-Scam Gateway for Home Networks
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Highlights — Latest Release `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Highlights — Latest Release `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Power-Loss-Surviving Before+After Router Blackbox (`v1.6.0`):** Captures raw pre-heal telemetry (`/userconfig/hs-blackbox`, 3-slot full raw ring + 5-slot rolling history `<= 16 KB` Flash) and seals paired `AFTER` + `BEFORE -> AFTER` diffs across manual power-cycles or in-place heals, with immediate Axiom Cloud `OPEN`+`COMPLETE` backup, `ROUTER_HEARTBEAT`, `homeshield blackbox` Mac reader, and sleep-aware `homeshield monitor`.
 > * **No Flash ROM — Stock Firmware Safe:** Runs directly on ISP stock firmware in RAM (`/var/tmp`) with isolated files in `/userconfig/` (never touches OS partitions); uninstalls back to factory state in **< 30 seconds** (`PON_6.0` uses standard Web UI `config.bin` restore — see [FAQ](docs/FAQ.md)).
 > * **Standalone Router Performance Pack (`v1.5.x` — Field-Verified on ZTE F6107A):** Dual-Stack Packed Hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, Zero IPv6 AAAA leak) + `hosts-balanced.txt` (175k balanced profile from 552,000+ full feeds) + `dnsmasq` Heap Auto-Reclaim (`48 MB`) + Kernel VM tuning (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) cut `dnsmasq` RSS **77.7 -> 22.9 MB (-71%)**, `/var` tmpfs **59% -> 13% (-79%)**, `/userconfig` Flash **77% -> 33% (-57%)**, and boosted `MemAvailable` **24.7 -> 97.1 MB (+3.9×)**.
 > * **Outcome-Driven 60/25/5/5/5 Threat Quota & Layer 2 Security DNS:** Guarantees severity-first protection — P0 Thai/SEA Scam & Gambling (60%), P1 Malware/Phishing (25%), P2 Smart TV/IoT Telemetry (5%), P3 Anti-Bypass DoH/VPN (5%), P4 High-Consensus Ads (5%) + subdomain compression + opt-in Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` with ISP fallback, AIS Playbox verified).

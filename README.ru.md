@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Автономный пограничный киберщит и антискам-шлюз для домашних сетей
 
-[![Релиз](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Релиз](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Заблокировано угроз](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Память](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Главные нововведения — последний релиз `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Главные нововведения — последний релиз `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Энергонезависимый чёрный ящик роутера Before+After (`v1.6.0`):** Сохраняет сырую телеметрию до автолечения (`/userconfig/hs-blackbox`, 3 полных слота + 5 записей истории `<= 16 KB` Flash) и фиксирует `AFTER` + `DIFF` после ручной перезагрузки или восстановления, с мгновенным бэкапом в Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` и `homeshield monitor`.
 > * **Без перепрошивки ROM — безопасно для стоковой прошивки:** работает напрямую поверх штатной прошивки провайдера в ОЗУ (`/var/tmp`) с изолированными файлами в `/userconfig/` (не затрагивает разделы ОС); полное удаление с возвратом к заводскому состоянию занимает **< 30 секунд** (`PON_6.0` использует стандартное восстановление `config.bin` через веб-интерфейс — подробнее в [FAQ](docs/FAQ.md)).
 > * **Пакет производительности для автономного роутера (`v1.5.x` — проверено на практике на ZTE F6107A):** упакованные Dual-Stack списки hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, нулевая утечка IPv6 AAAA) + `hosts-balanced.txt` (сбалансированный профиль на 175 тыс. доменов из 552 000+ полных фидов) + автоматическое освобождение кучи `dnsmasq` (`48 MB`) + настройка виртуальной памяти ядра (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) снизили RSS-память `dnsmasq` с **77.7 -> 22.9 MB (-71%)**, использование tmpfs `/var` с **59% -> 13% (-79%)**, загрузку Flash `/userconfig` с **77% -> 33% (-57%)**, а объём доступной ОЗУ `MemAvailable` вырос с **24.7 -> 97.1 MB (+3.9×)**.
 > * **Результато-ориентированная квота угроз 60/25/5/5/5 и Layer 2 Security DNS:** гарантирует защиту с приоритетом по критичности — P0 мошенничество и азартные игры в Таиланде/ЮВА (60%), P1 вредоносное ПО и фишинг (25%), P2 телеметрия Smart TV/IoT (5%), P3 защита от обхода через DoH/VPN (5%), P4 высокодостоверная реклама (5%) + сжатие поддоменов + опциональный Layer 2 Security DNS (`1.1.1.2` + `9.9.9.9` с резервным DNS провайдера, проверено на AIS Playbox).

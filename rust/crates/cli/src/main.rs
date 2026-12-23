@@ -204,9 +204,27 @@ enum Commands {
         /// Local store-and-forward queue directory for offline resilience
         #[arg(long, default_value = ".homeshield-axiom-queue")]
         queue_dir: PathBuf,
+        /// Optional directory to auto-pull router blackbox bundles after outage/wake
+        #[arg(long)]
+        blackbox_dir: Option<PathBuf>,
         /// Run a single probe cycle and exit
         #[arg(long)]
         once: bool,
+    },
+    /// Pull and inspect power-loss-surviving router blackbox records after a manual reboot
+    Blackbox {
+        /// Target router IP (defaults to HOMESHIELD_IP / ROUTERGUARD_IP / 192.168.1.1)
+        #[arg(long)]
+        ip: Option<String>,
+        /// Optional directory to save pulled blackbox JSON bundles on this Mac
+        #[arg(long)]
+        save_dir: Option<PathBuf>,
+        /// Print raw JSON bundle instead of human-readable report
+        #[arg(long)]
+        json: bool,
+        /// Clear router blackbox records after pulling
+        #[arg(long)]
+        clear: bool,
     },
 }
 
@@ -326,6 +344,7 @@ async fn main() -> Result<()> {
             heartbeat,
             log,
             queue_dir,
+            blackbox_dir,
             once,
         } => {
             let router_ip = validate_router_ip(&resolve_router_ip(ip))?;
@@ -335,7 +354,23 @@ async fn main() -> Result<()> {
                 heartbeat_secs: heartbeat,
                 log_path: log,
                 queue_dir,
+                blackbox_dir,
                 once,
+            })
+            .await?;
+        }
+        Commands::Blackbox {
+            ip,
+            save_dir,
+            json,
+            clear,
+        } => {
+            let router_ip = validate_router_ip(&resolve_router_ip(ip))?;
+            commands::blackbox::run(commands::blackbox::BlackboxOptions {
+                router_ip,
+                save_dir,
+                json_output: json,
+                clear,
             })
             .await?;
         }
@@ -399,5 +434,9 @@ mod tests {
             "example.com"
         ])
         .is_ok());
+        assert!(Cli::try_parse_from(["homeshield", "blackbox", "--json"]).is_ok());
+        assert!(
+            Cli::try_parse_from(["homeshield", "monitor", "--blackbox-dir", "/tmp/bb"]).is_ok()
+        );
     }
 }

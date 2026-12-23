@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Автономний периферійний кіберщит і антишахрайський шлюз для домашніх мереж
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Головні новації — останній реліз `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Головні новації — останній реліз `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Енергонезалежний чорний ящик роутера Before+After (`v1.6.0`):** Зберігає сиру телеметрію до самовідновлення (`/userconfig/hs-blackbox`, 3 повні слоти + 5 записів історії `<= 16 KB` Flash) і фіксує `AFTER` + `DIFF` після ручного перезавантаження чи відновлення, з миттєвим бекапом в Axiom Cloud (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` та `homeshield monitor`.
 > * **Без перепрошивки ROM — безпечно для заводської прошивки:** Працює безпосередньо на штатній прошивці провайдера в оперативній пам'яті (`/var/tmp`) з ізольованими файлами в `/userconfig/` (ніколи не зачіпає розділи ОС); видаляється до заводського стану за **< 30 секунд** (`PON_6.0` використовує стандартне відновлення `config.bin` через веб-інтерфейс — див. [FAQ](docs/FAQ.md)).
 > * **Пакет продуктивності автономного маршрутизатора (`v1.5.x` — перевірено на практиці на ZTE F6107A):** Двостекові упаковані hosts (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, нульовий витік IPv6 AAAA) + `hosts-balanced.txt` (збалансований профіль на 175 тис. доменів із понад 552 000 повних стрічок) + автоматичне повернення купи `dnsmasq` (`48 MB`) + налаштування VM ядра (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) скоротили RSS `dnsmasq` з **77.7 -> 22.9 MB (-71%)**, використання `/var` tmpfs з **59% -> 13% (-79%)**, `/userconfig` Flash з **77% -> 33% (-57%)** та збільшили `MemAvailable` з **24.7 -> 97.1 MB (+3.9×)**.
 > * **Орієнтована на результат квота загроз 60/25/5/5/5 і захисний DNS рівня 2:** Гарантує захист насамперед за критичністю — P0 Шахрайство та азартні ігри Таїланду / Південно-Східної Азії (60%), P1 Шкідливе ПЗ / фішинг (25%), P2 Телеметрія Smart TV / IoT (5%), P3 Протидія обходу DoH / VPN (5%), P4 Реклама з високим консенсусом (5%) + стиснення субдоменів + опційний захисний DNS рівня 2 (`1.1.1.2` + `9.9.9.9` з резервуванням провайдера, перевірено на AIS Playbox).

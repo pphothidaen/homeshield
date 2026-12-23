@@ -3,7 +3,11 @@ use crate::engine::{
     MIN_VALID_NTP_EPOCH,
 };
 use crate::system::SystemOps;
-use homeshield_core::recorder::{IncidentRecorder, StoreAndForwardQueue, TelemetrySample};
+use homeshield_core::recorder::{
+    seal_open_record_json, BlackboxLedStat, BlackboxRecord, BlackboxRecoveryMeta,
+    BlackboxSnapshotState, BlackboxStore, BlackboxWifiStat, IncidentRecorder, StoreAndForwardQueue,
+    TelemetrySample,
+};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -25,6 +29,15 @@ pub const DEFAULT_HEAL_LOG_PATH: &str = "/var/tmp/homeshield-heal.log";
 pub const DEFAULT_LAST_AUTOREBOOT_PATH: &str = "/userconfig/homeshield.last_autoreboot";
 pub const DEFAULT_KILL_SWITCH_PATH: &str = "/userconfig/homeshield.disable";
 pub const DEFAULT_FORENSICS_DIR: &str = "/var/tmp/hs-forensics";
+pub const MAX_BLACKBOX_FILES: usize = 3;
+pub const MAX_BLACKBOX_HISTORY: usize = 5;
+pub const BLACKBOX_COOLDOWN_SECS: u64 = 600;
+pub const BLACKBOX_NEW_REASON_MIN_COOLDOWN_SECS: u64 = 60;
+pub const MAX_BLACKBOX_WRITES_PER_DAY: usize = 12;
+pub const BLACKBOX_CONNTRACK_HIGH_PCT: u64 = 85;
+pub const BLACKBOX_WIFI_ERR_SPIKE_DELTA: u64 = 500;
+pub const BLACKBOX_WAN_BOOT_GRACE_SECS: u64 = 180;
+pub const BLACKBOX_WIFI_BOOT_GRACE_SECS: u64 = 120;
 pub const AUTO_REBOOT_COOLDOWN_SECS: u64 = 21_600;
 pub const STALE_BLOCKLIST_AGE_SECS: u64 = 172_800;
 pub const STALE_WARN_RATE_LIMIT_SECS: u64 = 3_600;
@@ -60,10 +73,29 @@ pub struct Supervisor<S: SystemOps> {
     pub vm_min_free_kbytes_path: PathBuf,
     pub vm_vfs_cache_pressure_path: PathBuf,
     pub incident_recorder: IncidentRecorder,
+    pub blackbox_dir: PathBuf,
+    pub proc_stat_path: PathBuf,
+    pub proc_uptime_path: PathBuf,
+    pub proc_net_dev_path: PathBuf,
+    pub proc_loadavg_path: PathBuf,
+    pub sys_net_dir: PathBuf,
+    pub sys_leds_dir: PathBuf,
+    pub conntrack_count_path: PathBuf,
+    pub conntrack_max_path: PathBuf,
+    pub last_blackbox_epoch: u64,
+    pub last_blackbox_reasons: Vec<String>,
+    pub blackbox_seq: u64,
+    pub blackbox_writes_24h: Vec<u64>,
+    pub wan_seen_up: bool,
+    pub wan_fail_streak: u8,
+    pub wifi_seen_up: bool,
+    pub last_wifi_err_totals: Vec<(String, u64)>,
+    pub last_axiom_heartbeat_epoch: u64,
 }
 
 impl<S: SystemOps> Supervisor<S> {
     pub fn new(engine: AdblockEngine<S>) -> Self {
+        let blackbox_dir = engine.config.blackbox_dir.clone();
         Self {
             engine,
             secs_since_last_check: 0,
@@ -91,6 +123,24 @@ impl<S: SystemOps> Supervisor<S> {
             vm_min_free_kbytes_path: PathBuf::from("/proc/sys/vm/min_free_kbytes"),
             vm_vfs_cache_pressure_path: PathBuf::from("/proc/sys/vm/vfs_cache_pressure"),
             incident_recorder: IncidentRecorder::new(12, 20, 3),
+            blackbox_dir,
+            proc_stat_path: PathBuf::from("/proc/stat"),
+            proc_uptime_path: PathBuf::from("/proc/uptime"),
+            proc_net_dev_path: PathBuf::from("/proc/net/dev"),
+            proc_loadavg_path: PathBuf::from("/proc/loadavg"),
+            sys_net_dir: PathBuf::from("/sys/class/net"),
+            sys_leds_dir: PathBuf::from("/sys/class/leds"),
+            conntrack_count_path: PathBuf::from("/proc/sys/net/netfilter/nf_conntrack_count"),
+            conntrack_max_path: PathBuf::from("/proc/sys/net/netfilter/nf_conntrack_max"),
+            last_blackbox_epoch: 0,
+            last_blackbox_reasons: Vec::new(),
+            blackbox_seq: 0,
+            blackbox_writes_24h: Vec::new(),
+            wan_seen_up: false,
+            wan_fail_streak: 0,
+            wifi_seen_up: false,
+            last_wifi_err_totals: Vec::new(),
+            last_axiom_heartbeat_epoch: 0,
         }
     }
 
@@ -1196,46 +1246,12 @@ impl<S: SystemOps> Supervisor<S> {
         }
     }
 
-    /// Record a lightweight DVR telemetry sample in RAM; flush to tmpfs (`forensics_dir/incidents`,
-    /// capped at 5 files, zero Flash wear) only when an incident completes.
-    pub fn record_dvr_sample(&mut self) {
-        let ip_fwd = fs::read_to_string(&self.ip_forward_path)
-            .ok()
-            .and_then(|s| s.trim().parse::<u8>().ok());
-        let mem_avail_kb = fs::read_to_string(&self.meminfo_path)
-            .ok()
-            .and_then(|s| parse_meminfo_kb(&s).1);
-        let dns_ok = self.engine.sys.is_dnsmasq_alive();
-        let sample = TelemetrySample {
-            epoch_secs: self.engine.sys.now_epoch(),
-            gw_ok: true,
-            dns_ok,
-            wan_ok: ip_fwd != Some(0),
-            https_ok: ip_fwd != Some(0),
-            mem_avail_kb,
-            mem_usage_pct: None,
-            ip_forward: ip_fwd,
-            note: None,
-        };
-        if let Some(snapshot) = self.incident_recorder.record(sample) {
-            let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
-            let _ = queue.enqueue(&snapshot);
-        }
-        self.ship_pending_incidents();
-    }
-
     /// Standalone Router -> Axiom Direct Shipper using firmware `curl` (0 KB ROM/TLS overhead).
     /// Ships queued incident JSON files from tmpfs when `AXIOM_INGEST_URL` & `AXIOM_TOKEN` are set.
     pub fn ship_pending_incidents(&self) {
         if self.kill_switch_path.exists() {
             return;
         }
-        let (Some(url), Some(token)) = (
-            self.engine.config.axiom_ingest_url.as_deref(),
-            self.engine.config.axiom_token.as_deref(),
-        ) else {
-            return;
-        };
         let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
         let Ok(files) = queue.pending() else {
             return;
@@ -1250,6 +1266,29 @@ impl<S: SystemOps> Supervisor<S> {
             ));
             return;
         }
+        for path in files {
+            let Ok(raw) = fs::read_to_string(&path) else {
+                continue;
+            };
+            let payload = format!("[{raw}]");
+            if self.post_axiom_payload(&payload) {
+                let _ = queue.ack(&path);
+            } else {
+                break;
+            }
+        }
+    }
+
+    fn post_axiom_payload(&self, payload: &str) -> bool {
+        if self.kill_switch_path.exists() || self.engine.config.dry_run {
+            return false;
+        }
+        let (Some(url), Some(token)) = (
+            self.engine.config.axiom_ingest_url.as_deref(),
+            self.engine.config.axiom_token.as_deref(),
+        ) else {
+            return false;
+        };
         let insecure_tls = match self
             .engine
             .config
@@ -1266,45 +1305,541 @@ impl<S: SystemOps> Supervisor<S> {
             }
         };
         let auth_header = format!("Authorization: Bearer {token}");
-        for path in files {
+        let mut args: Vec<&str> = Vec::with_capacity(18);
+        if insecure_tls {
+            args.push("-k");
+        }
+        args.extend_from_slice(&[
+            "-sS",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "10",
+            "-o",
+            "/dev/null",
+            "-w",
+            "%{http_code}",
+            "-X",
+            "POST",
+            "-H",
+            &auth_header,
+            "-H",
+            "Content-Type: application/json",
+            "-d",
+            payload,
+            url,
+        ]);
+        self.engine
+            .sys
+            .run_command("curl", &args)
+            .map(|o| o.status_code == 0 && o.stdout.trim().starts_with('2'))
+            .unwrap_or(false)
+    }
+
+    /// Ship any pending `open` or `complete` blackbox records in `/userconfig/hs-blackbox`
+    /// to Axiom Cloud while retaining the 3-slot full files and 5-slot history on Flash.
+    pub fn ship_pending_blackbox(&self) {
+        if self.kill_switch_path.exists() || self.engine.config.dry_run {
+            return;
+        }
+        if self.engine.config.axiom_ingest_url.is_none() || self.engine.config.axiom_token.is_none()
+        {
+            return;
+        }
+        let store = BlackboxStore::with_history(
+            &self.blackbox_dir,
+            MAX_BLACKBOX_FILES,
+            MAX_BLACKBOX_HISTORY,
+        );
+        let Ok(records) = store.list_records() else {
+            return;
+        };
+        for path in records {
+            let Some(id) = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+            else {
+                continue;
+            };
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
             };
-            let payload = format!("[{raw}]");
-            let mut args: Vec<&str> = Vec::with_capacity(18);
-            if insecure_tls {
-                args.push("-k");
-            }
-            args.extend_from_slice(&[
-                "-sS",
-                "--max-time",
-                "10",
-                "-o",
-                "/dev/null",
-                "-w",
-                "%{http_code}",
-                "-X",
-                "POST",
-                "-H",
-                &auth_header,
-                "-H",
-                "Content-Type: application/json",
-                "-d",
-                &payload,
-                url,
-            ]);
-            let ok = self
-                .engine
-                .sys
-                .run_command("curl", &args)
-                .map(|o| o.status_code == 0 && o.stdout.trim().starts_with('2'))
-                .unwrap_or(false);
-            if ok {
-                let _ = queue.ack(&path);
-            } else {
-                break;
+            if raw.contains("\"status\":\"open\"") {
+                if !store.is_stage_shipped(&id, "open") {
+                    let payload = format!("[{raw}]");
+                    if self.post_axiom_payload(&payload) {
+                        let _ = store.mark_stage_shipped(&id, "open");
+                    } else {
+                        break;
+                    }
+                }
+            } else if raw.contains("\"status\":\"complete\"")
+                && !raw.contains("\"cloud_backed_up\":true")
+                && !store.is_stage_shipped(&id, "complete")
+            {
+                let updated =
+                    raw.replacen("\"cloud_backed_up\":false", "\"cloud_backed_up\":true", 1);
+                let payload = format!("[{updated}]");
+                if self.post_axiom_payload(&payload) {
+                    let _ = store.write_raw_record(&id, &updated);
+                    let _ = store.mark_stage_shipped(&id, "complete");
+                } else {
+                    break;
+                }
             }
         }
+    }
+
+    fn seal_open_blackbox_records(
+        &self,
+        now: u64,
+        boot_epoch: u64,
+        uptime_secs: u64,
+        after: &BlackboxSnapshotState,
+    ) {
+        let store = BlackboxStore::with_history(
+            &self.blackbox_dir,
+            MAX_BLACKBOX_FILES,
+            MAX_BLACKBOX_HISTORY,
+        );
+        let Ok(open_list) = store.open_records() else {
+            return;
+        };
+        if open_list.is_empty() {
+            return;
+        }
+        let after_heal_tail = read_recent_heal_tail(&self.heal_log_path, 5);
+        let after_dmesg_tail = self.read_filtered_dmesg_tail(6);
+        let recovered_ts_utc = self.engine.sys.format_timestamp(now);
+
+        for (id, _path, open_raw) in open_list {
+            let open_epoch = extract_top_u64(&open_raw, "epoch").unwrap_or(now);
+            let open_boot = extract_top_u64(&open_raw, "boot_epoch").unwrap_or(0);
+            let recovery_mode = if open_boot > 0 && boot_epoch > open_boot {
+                "reboot_or_manual_power_cycle"
+            } else {
+                "in_place_recovery"
+            };
+            let meta = BlackboxRecoveryMeta {
+                recovery_mode: recovery_mode.to_string(),
+                recovered_epoch: now,
+                recovered_ts_utc: recovered_ts_utc.clone(),
+                post_boot_epoch: boot_epoch,
+                post_uptime_secs: uptime_secs,
+                duration_secs: now.saturating_sub(open_epoch),
+                after: after.clone(),
+                after_heal_tail: after_heal_tail.clone(),
+                after_dmesg_tail: after_dmesg_tail.clone(),
+            };
+
+            let Some((sealed_cloud, hist_cloud)) = seal_open_record_json(&open_raw, &meta, true)
+            else {
+                continue;
+            };
+            let backed_up = self.post_axiom_payload(&format!("[{sealed_cloud}]"));
+            if backed_up {
+                let _ = store.write_raw_record(&id, &sealed_cloud);
+                let _ = store.upsert_history(&hist_cloud);
+                let _ = store.mark_stage_shipped(&id, "complete");
+                self.append_heal_log(&format!(
+                    "blackbox sealed & backed up: {id} mode={recovery_mode}"
+                ));
+            } else if let Some((sealed_local, hist_local)) =
+                seal_open_record_json(&open_raw, &meta, false)
+            {
+                let _ = store.write_raw_record(&id, &sealed_local);
+                let _ = store.upsert_history(&hist_local);
+                self.append_heal_log(&format!(
+                    "blackbox sealed (cloud retry pending): {id} mode={recovery_mode}"
+                ));
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn maybe_ship_axiom_heartbeat(
+        &mut self,
+        now: u64,
+        boot_epoch: u64,
+        uptime_secs: u64,
+        ip_forward: Option<u8>,
+        ppp0_route: bool,
+        wan_ping_ok: bool,
+        dnsmasq_alive: bool,
+        dnsmasq_rss_kb: Option<u64>,
+        mem_free_kb: Option<u64>,
+        mem_avail_kb: Option<u64>,
+        conntrack_count: Option<u64>,
+        wifi_iface_count: usize,
+    ) {
+        let interval = self.engine.config.axiom_heartbeat_secs;
+        if interval == 0 || self.kill_switch_path.exists() || self.engine.config.dry_run {
+            return;
+        }
+        if self.engine.config.axiom_ingest_url.is_none() || self.engine.config.axiom_token.is_none()
+        {
+            return;
+        }
+        if self.last_axiom_heartbeat_epoch > 0
+            && now.saturating_sub(self.last_axiom_heartbeat_epoch) < interval
+        {
+            return;
+        }
+        let opt_u64 = |v: Option<u64>| v.map_or_else(|| "null".to_string(), |x| x.to_string());
+        let opt_u8 = |v: Option<u8>| v.map_or_else(|| "null".to_string(), |x| x.to_string());
+        let payload = format!(
+            "[{{\"event\":\"ROUTER_HEARTBEAT\",\"source\":\"homeshield-daemon\",\"epoch\":{now},\"boot_epoch\":{boot_epoch},\"uptime_secs\":{uptime_secs},\"ip_forward\":{},\"ppp0_route\":{ppp0_route},\"wan_ping_ok\":{wan_ping_ok},\"dnsmasq_alive\":{dnsmasq_alive},\"dnsmasq_rss_kb\":{},\"mem_free_kb\":{},\"mem_avail_kb\":{},\"conntrack_count\":{},\"wifi_ifaces\":{wifi_iface_count}}}]",
+            opt_u8(ip_forward),
+            opt_u64(dnsmasq_rss_kb),
+            opt_u64(mem_free_kb),
+            opt_u64(mem_avail_kb),
+            opt_u64(conntrack_count),
+        );
+        if self.post_axiom_payload(&payload) {
+            self.last_axiom_heartbeat_epoch = now;
+        }
+    }
+
+    /// Collect pre-heal router telemetry, update the RAM DVR ring buffer, persist an
+    /// anomaly-only power-loss-surviving blackbox record to Flash when triggered, and ship
+    /// any pending blackbox records / periodic heartbeats to Axiom when WAN is up.
+    pub fn probe_and_record_blackbox(&mut self) {
+        if self.kill_switch_path.exists() {
+            return;
+        }
+
+        let now = self.engine.sys.now_epoch();
+        let uptime_secs = fs::read_to_string(&self.proc_uptime_path)
+            .ok()
+            .and_then(|s| parse_proc_uptime_secs(&s))
+            .unwrap_or(0);
+        let boot_epoch = fs::read_to_string(&self.proc_stat_path)
+            .ok()
+            .and_then(|s| parse_proc_btime(&s))
+            .unwrap_or_else(|| now.saturating_sub(uptime_secs));
+
+        let ip_forward = fs::read_to_string(&self.ip_forward_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok());
+        let deceive_conf_enabled = fs::read_to_string(&self.deceive_conf_path)
+            .ok()
+            .map(|s| is_deceive_conf_enabled(&s))
+            .unwrap_or(false);
+        let (mem_free_kb, mem_avail_kb) = fs::read_to_string(&self.meminfo_path)
+            .ok()
+            .map(|s| parse_meminfo_kb(&s))
+            .unwrap_or((None, None));
+        let dnsmasq_alive = self.engine.sys.is_dnsmasq_alive();
+        let dnsmasq_rss_kb = find_dnsmasq_rss_kb().map(|(_, kb)| kb);
+        let conntrack_count = fs::read_to_string(&self.conntrack_count_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let conntrack_max = fs::read_to_string(&self.conntrack_max_path)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let loadavg = read_loadavg(&self.proc_loadavg_path);
+        let tmpfs_use_pct = self
+            .engine
+            .sys
+            .run_command("df", &["-k", "/var/tmp"])
+            .ok()
+            .filter(|o| o.status_code == 0)
+            .and_then(|o| parse_df_use_pct(&o.stdout));
+        let hosts_file_bytes = fs::metadata(&self.engine.config.system_hosts_file)
+            .ok()
+            .map(|m| m.len());
+        let resolv_nameservers = read_resolv_nameservers(&self.resolv_proxy_path);
+        let wifi = fs::read_to_string(&self.proc_net_dev_path)
+            .ok()
+            .map(|s| parse_proc_net_dev_tracked(&s, &self.sys_net_dir))
+            .unwrap_or_default();
+        let leds = read_router_leds(&self.sys_leds_dir);
+
+        let route_stdout = self
+            .engine
+            .sys
+            .run_command("ip", &["route"])
+            .ok()
+            .filter(|o| o.status_code == 0)
+            .map(|o| o.stdout)
+            .unwrap_or_default();
+        let ppp0_route = has_default_ppp0_route(&route_stdout);
+        let default_route = sanitize_default_route(&route_stdout);
+        let wan_ping_ok = if ppp0_route {
+            self.engine
+                .sys
+                .run_command("ping", &["-c", "1", "-T", "2", "8.8.8.8"])
+                .map(|o| o.status_code == 0)
+                .unwrap_or(false)
+        } else {
+            false
+        };
+
+        let (captive_dnat_count, icmp_drop_count) =
+            if ppp0_route || deceive_conf_enabled || ip_forward == Some(0) {
+                let (_, dnat) = self.read_deceive_dnat_rules();
+                let (_, icmp) = self.read_deceive_icmp_drop_rules();
+                (dnat.len(), icmp.len())
+            } else {
+                (0, 0)
+            };
+
+        if ppp0_route && wan_ping_ok {
+            self.wan_seen_up = true;
+            self.wan_fail_streak = 0;
+        } else {
+            self.wan_fail_streak = self.wan_fail_streak.saturating_add(1);
+        }
+        let wifi_only: Vec<&BlackboxWifiStat> = wifi
+            .iter()
+            .filter(|w| is_wifi_only_iface(&w.iface))
+            .collect();
+        if wifi_only.iter().any(|w| w.carrier == Some(1)) {
+            self.wifi_seen_up = true;
+        }
+
+        let mut reasons: Vec<String> = Vec::new();
+        if ip_forward == Some(0) {
+            reasons.push("ip_forward_zero".to_string());
+        }
+        if deceive_conf_enabled {
+            reasons.push("deceive_enabled".to_string());
+        }
+        if captive_dnat_count > 0 {
+            reasons.push("captive_dnat".to_string());
+        }
+        if icmp_drop_count > 0 {
+            reasons.push("lan_icmp_drop".to_string());
+        }
+        if !dnsmasq_alive {
+            reasons.push("dnsmasq_dead".to_string());
+        }
+        if let Some(avail) = mem_avail_kb.or(mem_free_kb) {
+            if avail < self.engine.config.mem_guard_low_kb {
+                reasons.push("mem_low".to_string());
+            }
+        }
+        if let (Some(cnt), Some(max)) = (conntrack_count, conntrack_max) {
+            if max > 0 && cnt.saturating_mul(100) >= max.saturating_mul(BLACKBOX_CONNTRACK_HIGH_PCT)
+            {
+                reasons.push("conntrack_high".to_string());
+            }
+        }
+        let wan_ready = self.wan_seen_up || uptime_secs >= BLACKBOX_WAN_BOOT_GRACE_SECS;
+        if wan_ready && !ppp0_route {
+            reasons.push("wan_route_missing".to_string());
+        } else if wan_ready && ppp0_route && !wan_ping_ok && self.wan_fail_streak >= 2 {
+            reasons.push("wan_ping_fail".to_string());
+        }
+        let wifi_ready = self.wifi_seen_up || uptime_secs >= BLACKBOX_WIFI_BOOT_GRACE_SECS;
+        if wifi_ready && !wifi_only.is_empty() && wifi_only.iter().any(|w| w.carrier == Some(0)) {
+            reasons.push("wifi_carrier_down".to_string());
+        }
+        let mut wifi_spike = false;
+        let mut new_totals: Vec<(String, u64)> = Vec::with_capacity(wifi_only.len());
+        for w in &wifi_only {
+            let total_err = w.rx_errors.saturating_add(w.rx_drops);
+            if let Some((_, prev)) = self
+                .last_wifi_err_totals
+                .iter()
+                .find(|(iface, _)| iface == &w.iface)
+            {
+                if total_err.saturating_sub(*prev) >= BLACKBOX_WIFI_ERR_SPIKE_DELTA {
+                    wifi_spike = true;
+                }
+            }
+            new_totals.push((w.iface.clone(), total_err));
+        }
+        self.last_wifi_err_totals = new_totals;
+        if wifi_spike {
+            reasons.push("wifi_err_spike".to_string());
+        }
+
+        let current_state = BlackboxSnapshotState {
+            ip_forward,
+            deceive_conf_enabled,
+            captive_dnat_count,
+            icmp_drop_count,
+            ppp0_route,
+            default_route,
+            wan_ping_ok,
+            dnsmasq_alive,
+            dnsmasq_rss_kb,
+            mem_free_kb,
+            mem_avail_kb,
+            conntrack_count,
+            conntrack_max,
+            loadavg,
+            tmpfs_use_pct,
+            hosts_file_bytes,
+            resolv_nameservers,
+            wifi: wifi.clone(),
+            leds,
+        };
+
+        let dvr_sample = TelemetrySample {
+            epoch_secs: now,
+            gw_ok: true,
+            dns_ok: dnsmasq_alive,
+            wan_ok: ppp0_route && wan_ping_ok && ip_forward != Some(0),
+            https_ok: ppp0_route && wan_ping_ok && ip_forward != Some(0),
+            mem_avail_kb,
+            mem_usage_pct: None,
+            ip_forward,
+            note: if reasons.is_empty() {
+                None
+            } else {
+                Some(reasons.join(","))
+            },
+        };
+        if let Some(snapshot) = self.incident_recorder.record(dvr_sample) {
+            let queue = StoreAndForwardQueue::new(self.forensics_dir.join("incidents"), 5);
+            let _ = queue.enqueue(&snapshot);
+            self.ship_pending_incidents();
+        }
+
+        if !reasons.is_empty() && self.engine.config.blackbox_persist {
+            let elapsed = now.saturating_sub(self.last_blackbox_epoch);
+            let same_reasons = reasons == self.last_blackbox_reasons;
+            let cooldown_ok = if self.last_blackbox_epoch == 0 {
+                true
+            } else if same_reasons {
+                elapsed >= BLACKBOX_COOLDOWN_SECS
+            } else {
+                elapsed >= BLACKBOX_NEW_REASON_MIN_COOLDOWN_SECS
+            };
+
+            self.blackbox_writes_24h
+                .retain(|&ep| ep <= now && now.saturating_sub(ep) <= 86_400);
+            let store = BlackboxStore::with_history(
+                &self.blackbox_dir,
+                MAX_BLACKBOX_FILES,
+                MAX_BLACKBOX_HISTORY,
+            );
+            let disk_recent = store.recent_count(now, 86_400);
+            let budget_ok =
+                self.blackbox_writes_24h.len().max(disk_recent) < MAX_BLACKBOX_WRITES_PER_DAY;
+
+            if cooldown_ok && budget_ok {
+                if self.engine.config.dry_run {
+                    self.append_heal_log(&format!(
+                        "[DRY_RUN] would persist blackbox reasons=[{}]",
+                        reasons.join(",")
+                    ));
+                } else {
+                    self.blackbox_seq = self.blackbox_seq.saturating_add(1);
+                    let id = format!("bb-{now:012}-{:04}", self.blackbox_seq);
+                    let record = BlackboxRecord {
+                        id: id.clone(),
+                        cloud_slot: store.next_cloud_slot(),
+                        cloud_backed_up: false,
+                        epoch: now,
+                        ts_utc: self.engine.sys.format_timestamp(now),
+                        boot_epoch,
+                        uptime_secs,
+                        reasons: reasons.clone(),
+                        before: current_state.clone(),
+                        pre_samples: self.incident_recorder.recent_samples(6),
+                        recent_heal_tail: read_recent_heal_tail(&self.heal_log_path, 5),
+                        dmesg_tail: self.read_filtered_dmesg_tail(6),
+                        recovery: None,
+                        diff: Vec::new(),
+                    };
+                    if store.persist(&record).is_ok() {
+                        self.last_blackbox_epoch = now;
+                        self.last_blackbox_reasons = reasons.clone();
+                        self.blackbox_writes_24h.push(now);
+                        self.append_heal_log(&format!(
+                            "blackbox persisted: {id} reasons=[{}]",
+                            reasons.join(",")
+                        ));
+                    }
+                }
+            }
+            // Attempt immediate OPEN alert shipping if WAN can get out
+            self.ship_pending_blackbox();
+        } else if reasons.is_empty() && ppp0_route && wan_ping_ok {
+            if self.engine.config.blackbox_persist && !self.engine.config.dry_run {
+                self.seal_open_blackbox_records(now, boot_epoch, uptime_secs, &current_state);
+            }
+            self.ship_pending_blackbox();
+            self.maybe_ship_axiom_heartbeat(
+                now,
+                boot_epoch,
+                uptime_secs,
+                ip_forward,
+                ppp0_route,
+                wan_ping_ok,
+                dnsmasq_alive,
+                dnsmasq_rss_kb,
+                mem_free_kb,
+                mem_avail_kb,
+                conntrack_count,
+                wifi_only.len(),
+            );
+        }
+    }
+
+    fn read_filtered_dmesg_tail(&self, max_lines: usize) -> String {
+        let Ok(out) = self.engine.sys.run_command("dmesg", &[]) else {
+            return String::new();
+        };
+        if out.status_code != 0 {
+            return String::new();
+        }
+        let needles = [
+            "oom", "kill", "ppp", "pon", "wlan", "dfs", "radar", "eth", "br0", "link", "drop",
+            "err", "fail", "watchdog", "panic", "reset", "deceive",
+        ];
+        let matched: Vec<&str> = out
+            .stdout
+            .lines()
+            .filter(|line| {
+                let lower = line.to_ascii_lowercase();
+                needles.iter().any(|n| lower.contains(n))
+            })
+            .collect();
+        let start = matched.len().saturating_sub(max_lines);
+        matched[start..].join("\n").chars().take(512).collect()
+    }
+
+    /// Render all persisted `/userconfig/hs-blackbox` records, 5-slot history, and boot metadata.
+    pub fn dump_blackbox_json(&self) -> String {
+        let now = self.engine.sys.now_epoch();
+        let uptime_secs = fs::read_to_string(&self.proc_uptime_path)
+            .ok()
+            .and_then(|s| parse_proc_uptime_secs(&s))
+            .unwrap_or(0);
+        let boot_epoch = fs::read_to_string(&self.proc_stat_path)
+            .ok()
+            .and_then(|s| parse_proc_btime(&s))
+            .unwrap_or_else(|| now.saturating_sub(uptime_secs));
+        let store = BlackboxStore::with_history(
+            &self.blackbox_dir,
+            MAX_BLACKBOX_FILES,
+            MAX_BLACKBOX_HISTORY,
+        );
+        let shipped_json = store
+            .shipped_ids()
+            .into_iter()
+            .map(|id| format!("\"{}\"", id.replace('"', "\\\"")))
+            .collect::<Vec<_>>()
+            .join(",");
+        let records_json = store
+            .list_records()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|p| fs::read_to_string(p).ok())
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect::<Vec<_>>()
+            .join(",");
+        let history_json = store.read_history_lines().join(",");
+        format!(
+            "{{\"current_epoch\":{now},\"current_boot_epoch\":{boot_epoch},\"current_uptime_secs\":{uptime_secs},\"max_local_records\":{MAX_BLACKBOX_FILES},\"max_history\":{MAX_BLACKBOX_HISTORY},\"blackbox_dir\":\"{}\",\"shipped_ids\":[{shipped_json}],\"records\":[{records_json}],\"history\":[{history_json}]}}",
+            self.blackbox_dir.display()
+        )
     }
 
     /// Auto-reclaim `dnsmasq` heap when `VmRSS` exceeds `dnsmasq_max_rss_kb` (e.g. after shrinking
@@ -1440,6 +1975,7 @@ impl<S: SystemOps> Supervisor<S> {
         }
         #[allow(clippy::manual_is_multiple_of)]
         if self.heal_tick_stride <= 1 || self.tick_count % self.heal_tick_stride == 0 {
+            self.probe_and_record_blackbox();
             self.ensure_ip_forward_enabled();
             self.heal_deceive_mode();
         }
@@ -1452,7 +1988,8 @@ impl<S: SystemOps> Supervisor<S> {
             }
             self.check_mem_guard();
             self.check_dnsmasq_rss_reclaim();
-            self.record_dvr_sample();
+            self.ship_pending_incidents();
+            self.ship_pending_blackbox();
         }
         self.tick_count = self.tick_count.wrapping_add(1);
 
@@ -1524,6 +2061,162 @@ fn parse_meminfo_kb(content: &str) -> (Option<u64>, Option<u64>) {
         }
     }
     (mem_free, mem_available)
+}
+
+pub(crate) fn parse_proc_btime(content: &str) -> Option<u64> {
+    for line in content.lines() {
+        if let Some(rest) = line.strip_prefix("btime ") {
+            if let Ok(val) = rest.trim().parse::<u64>() {
+                return Some(val);
+            }
+        }
+    }
+    None
+}
+
+pub(crate) fn parse_proc_uptime_secs(content: &str) -> Option<u64> {
+    let first = content.split_whitespace().next()?;
+    let int_part = first.split('.').next().unwrap_or(first);
+    int_part.parse::<u64>().ok()
+}
+
+fn is_wifi_only_iface(iface: &str) -> bool {
+    ["wlan", "ra", "rai", "apcli", "ath", "wl"]
+        .iter()
+        .any(|prefix| iface.starts_with(prefix))
+}
+
+fn is_tracked_net_iface(iface: &str) -> bool {
+    is_wifi_only_iface(iface) || iface == "ppp0" || iface == "br0"
+}
+
+fn read_loadavg(path: &Path) -> String {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .split_whitespace()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn read_resolv_nameservers(path: &Path) -> Vec<String> {
+    fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.starts_with("nameserver") {
+                trimmed.split_whitespace().nth(1).map(str::to_string)
+            } else {
+                None
+            }
+        })
+        .take(6)
+        .collect()
+}
+
+fn sanitize_default_route(ip_route_stdout: &str) -> String {
+    for line in ip_route_stdout.lines() {
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.first() == Some(&"default") {
+            if let Some(dev_pair) = tokens.windows(2).find(|w| w[0] == "dev") {
+                return format!("default dev {}", dev_pair[1]);
+            }
+            return "default".to_string();
+        }
+    }
+    "none".to_string()
+}
+
+fn extract_top_u64(json: &str, key: &str) -> Option<u64> {
+    let needle = format!("\"{key}\":");
+    let idx = json.find(&needle)?;
+    let rest = json[idx + needle.len()..].trim_start();
+    let end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if end == 0 {
+        None
+    } else {
+        rest[..end].parse::<u64>().ok()
+    }
+}
+
+fn parse_proc_net_dev_tracked(content: &str, sys_net_dir: &Path) -> Vec<BlackboxWifiStat> {
+    let mut stats = Vec::new();
+    for line in content.lines().skip(2) {
+        let Some((raw_iface, raw_rest)) = line.split_once(':') else {
+            continue;
+        };
+        let iface = raw_iface.trim();
+        if !is_tracked_net_iface(iface) {
+            continue;
+        }
+        let cols: Vec<u64> = raw_rest
+            .split_whitespace()
+            .filter_map(|t| t.parse::<u64>().ok())
+            .collect();
+        if cols.len() < 12 {
+            continue;
+        }
+        let iface_dir = sys_net_dir.join(iface);
+        let carrier = fs::read_to_string(iface_dir.join("carrier"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u8>().ok());
+        let operstate = fs::read_to_string(iface_dir.join("operstate"))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_else(|_| "unknown".to_string());
+        stats.push(BlackboxWifiStat {
+            iface: iface.to_string(),
+            carrier,
+            operstate,
+            rx_packets: cols[1],
+            rx_errors: cols[2],
+            rx_drops: cols[3],
+            tx_packets: cols[9],
+            tx_errors: cols[10],
+            tx_drops: cols[11],
+        });
+    }
+    stats
+}
+
+fn read_router_leds(sys_leds_dir: &Path) -> Vec<BlackboxLedStat> {
+    let Ok(entries) = fs::read_dir(sys_leds_dir) else {
+        return Vec::new();
+    };
+    let mut leds = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let lower = name.to_ascii_lowercase();
+        let relevant = [
+            "pon", "los", "net", "inet", "internet", "wan", "wlan", "wifi", "sys", "power",
+        ]
+        .iter()
+        .any(|k| lower.contains(k));
+        if !relevant {
+            continue;
+        }
+        if let Ok(raw) = fs::read_to_string(entry.path().join("brightness")) {
+            if let Ok(brightness) = raw.trim().parse::<u32>() {
+                leds.push(BlackboxLedStat { name, brightness });
+            }
+        }
+        if leds.len() >= 12 {
+            break;
+        }
+    }
+    leds.sort_by(|a, b| a.name.cmp(&b.name));
+    leds
+}
+
+fn read_recent_heal_tail(path: &Path, max_lines: usize) -> String {
+    let Ok(content) = fs::read_to_string(path) else {
+        return String::new();
+    };
+    let lines: Vec<&str> = content.lines().filter(|l| !l.trim().is_empty()).collect();
+    let start = lines.len().saturating_sub(max_lines);
+    lines[start..].join("\n")
 }
 
 fn parse_df_use_pct(stdout: &str) -> Option<u64> {

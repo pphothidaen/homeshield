@@ -5,7 +5,7 @@
 # 🛡️ HomeShield
 ### Cyber-bouclier périphérique autonome et passerelle anti-arnaque pour réseaux domestiques
 
-[![Release](https://img.shields.io/badge/version-v1.5.5-blue.svg?style=flat-square)](CHANGELOG.md)
+[![Release](https://img.shields.io/badge/version-v1.6.0-blue.svg?style=flat-square)](CHANGELOG.md)
 [![Rust](https://img.shields.io/badge/rust-embedded_armv7-orange.svg?style=flat-square&logo=rust)](rust/)
 [![Threats Blocked](https://img.shields.io/badge/threats_blocked-552%2C000+-brightgreen.svg?style=flat-square)](https://pphothidaen.github.io/homeshield/hosts.txt)
 [![Memory](https://img.shields.io/badge/RAM_RSS-408_kB-success.svg?style=flat-square)](rust/crates/daemon/)
@@ -30,7 +30,8 @@
 ---
 
 > [!TIP]
-> ### ✨ Points forts — Dernière version `v1.5.5` ([CHANGELOG](CHANGELOG.md))
+> ### ✨ Points forts — Dernière version `v1.6.0` ([CHANGELOG](CHANGELOG.md))
+> * **Boîte Noire Routeur Before+After Résistante aux Coupures (`v1.6.0`) :** Capture la télémétrie brute avant auto-réparation (`/userconfig/hs-blackbox`, 3 journaux complets + 5 historiques `<= 16 KB` Flash) et scelle `AFTER` + `DIFF` après redémarrage manuel ou reprise sur place, avec sauvegarde Axiom Cloud immédiate (`OPEN`+`COMPLETE`), `ROUTER_HEARTBEAT`, `homeshield blackbox` et `homeshield monitor`.
 > * **Sans flashage de ROM — Sûr sur le firmware d'origine :** S'exécute directement sur le firmware d'origine du FAI en RAM (`/var/tmp`) avec des fichiers isolés dans `/userconfig/` (ne touche jamais aux partitions du système d'exploitation) ; se désinstalle pour revenir à l'état d'usine en **< 30 secondes** (`PON_6.0` utilise la restauration standard `config.bin` via l'interface Web — voir la [FAQ](docs/FAQ.md)).
 > * **Pack de performances pour routeur autonome (`v1.5.x` — vérifié sur le terrain sur ZTE F6107A) :** Fichier hosts compressé double pile (`HOSTS_DUAL_STACK=1`, `HOSTS_PACK_SIZE=9`, zéro fuite IPv6 AAAA) + `hosts-balanced.txt` (profil équilibré de 175k domaines issu de plus de 552 000 flux complets) + récupération automatique du tas `dnsmasq` (`48 MB`) + réglage VM du noyau (`min_free_kbytes=4096`, `vfs_cache_pressure=150`) réduisant le RSS de `dnsmasq` de **77.7 -> 22.9 MB (-71%)**, le tmpfs `/var` de **59% -> 13% (-79%)**, la Flash `/userconfig` de **77% -> 33% (-57%)** et augmentant `MemAvailable` de **24.7 -> 97.1 MB (+3.9×)**.
 > * **Quota de menaces orienté résultats 60/25/5/5/5 et DNS de sécurité couche 2 :** Garantit une protection prioritaire selon la gravité — P0 Arnaques et jeux d'argent Thaïlande/Asie du Sud-Est (60 %), P1 Malwares/Phishing (25 %), P2 Télémétrie Smart TV/IoT (5 %), P3 Contournement anti-DoH/VPN (5 %), P4 Publicités à fort consensus (5 %) + compression de sous-domaines + DNS de sécurité couche 2 en option (`1.1.1.2` + `9.9.9.9` avec bascule FAI, vérifié sur AIS Playbox).

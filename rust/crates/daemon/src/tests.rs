@@ -28,6 +28,8 @@ struct MockState {
     df_stdout: String,
     reject_dnat_spec_delete: bool,
     reassert_dnat_after_delete: bool,
+    curl_http_status: Option<String>,
+    dmesg_stdout: String,
 }
 
 #[derive(Clone)]
@@ -290,6 +292,27 @@ impl SystemOps for MockSystem {
                 stderr: String::new(),
             });
         }
+        if program == "curl" {
+            if let Some(ref code) = st.curl_http_status {
+                return Ok(CommandOutput {
+                    status_code: 0,
+                    stdout: code.clone(),
+                    stderr: String::new(),
+                });
+            }
+            return Ok(CommandOutput {
+                status_code: 7,
+                stdout: String::new(),
+                stderr: "mock curl connection failed".to_string(),
+            });
+        }
+        if program == "dmesg" {
+            return Ok(CommandOutput {
+                status_code: if st.dmesg_stdout.is_empty() { 1 } else { 0 },
+                stdout: st.dmesg_stdout.clone(),
+                stderr: String::new(),
+            });
+        }
 
         Ok(CommandOutput {
             status_code: 1,
@@ -367,6 +390,7 @@ impl TempWorkspace {
             block_canary_doh: true,
             block_apple_private_relay: true,
             min_valid_lines: 5,
+            blackbox_dir: self.dir.join("hs-blackbox"),
             ..HomeShieldConfig::default()
         }
     }
@@ -1280,6 +1304,15 @@ fn configure_test_supervisor(sup: &mut Supervisor<MockSystem>, ws: &TempWorkspac
     sup.forensics_dir = ws.dir.join("hs-forensics");
     sup.mem_log_path = ws.dir.join("hs-mem.log");
     sup.meminfo_path = ws.dir.join("meminfo");
+    sup.blackbox_dir = ws.dir.join("hs-blackbox");
+    sup.proc_stat_path = ws.dir.join("proc_stat");
+    sup.proc_uptime_path = ws.dir.join("proc_uptime");
+    sup.proc_net_dev_path = ws.dir.join("proc_net_dev");
+    sup.proc_loadavg_path = ws.dir.join("proc_loadavg");
+    sup.sys_net_dir = ws.dir.join("sys_net");
+    sup.sys_leds_dir = ws.dir.join("sys_leds");
+    sup.conntrack_count_path = ws.dir.join("nf_conntrack_count");
+    sup.conntrack_max_path = ws.dir.join("nf_conntrack_max");
     sup.check_interval_secs = 999_999;
 }
 
@@ -1610,6 +1643,286 @@ fn test_g2_post_heal_dns_probe_warnings_do_not_mark_primary_repair_failed() {
     sup.heal_deceive_mode();
     sup.heal_deceive_mode();
     assert_eq!(sup.heal_fail_count, 0);
+}
+
+#[test]
+fn test_tick_captures_ip_forward_zero_in_blackbox_before_self_heal() {
+    let ws = TempWorkspace::new("bb_pre_heal");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_798_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.proc_stat_path, "btime 1797999000\n").unwrap();
+    fs::write(&sup.proc_uptime_path, "1000.50 900.00\n").unwrap();
+    fs::write(&sup.deceive_conf_path, "Enable  0\n").unwrap();
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+    fs::write(&cfg.paused_file, "1\n").unwrap();
+    sup.tick_count = 0;
+    sup.firewall_tick_stride = 100;
+    sup.heal_tick_stride = 12;
+    sup.mem_tick_stride = 60;
+    sup.checked_once = true;
+
+    sup.tick();
+
+    // Self-heal restored ip_forward=1
+    assert_eq!(
+        fs::read_to_string(&sup.ip_forward_path).unwrap().trim(),
+        "1"
+    );
+    // Blackbox captured the pre-heal ip_forward=0 state BEFORE self-heal mutated it
+    let bb_files: Vec<_> = fs::read_dir(&sup.blackbox_dir)
+        .unwrap()
+        .filter_map(|e| e.ok().map(|d| d.path()))
+        .filter(|p| {
+            let n = p.file_name().and_then(|x| x.to_str()).unwrap_or("");
+            n.starts_with("bb-") && n.ends_with(".json")
+        })
+        .collect();
+    assert_eq!(bb_files.len(), 1);
+    let raw = fs::read_to_string(&bb_files[0]).unwrap();
+    assert!(raw.contains("\"status\":\"open\""), "raw={raw}");
+    assert!(raw.contains("\"ip_forward\":0"), "raw={raw}");
+    assert!(raw.contains("\"ip_forward_zero\""), "raw={raw}");
+
+    // Next healthy heal tick seals the open record with AFTER state & diff (in_place_recovery)
+    sup.tick_count = 12;
+    sup.tick();
+    let sealed = fs::read_to_string(&bb_files[0]).unwrap();
+    assert!(
+        sealed.contains("\"status\":\"complete\""),
+        "sealed={sealed}"
+    );
+    assert!(
+        sealed.contains("\"recovery_mode\":\"in_place_recovery\""),
+        "sealed={sealed}"
+    );
+    assert!(sealed.contains("\"ip_forward: 0 -> 1\""), "sealed={sealed}");
+}
+
+#[test]
+fn test_blackbox_survives_simulated_reboot_and_seals_before_after_to_axiom() {
+    let ws = TempWorkspace::new("bb_reboot_ship");
+    let mut cfg = ws.config();
+    cfg.axiom_ingest_url = Some("https://axiom.local/v1/ingest/test".to_string());
+    cfg.axiom_token = Some("xaat-test-token".to_string());
+    let sys = MockSystem::new(1_798_000_500, false);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout.clear();
+        st.ping_ok = false;
+        st.curl_http_status = None; // offline during outage
+    }
+
+    // 1. Pre-reboot: WAN is down after uptime > 180s -> persists OPEN blackbox to Flash
+    let mut sup1 = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup1, &ws);
+    fs::write(&sup1.proc_stat_path, "btime 1798000000\n").unwrap();
+    fs::write(&sup1.proc_uptime_path, "500.00 400.00\n").unwrap();
+    fs::write(&sup1.ip_forward_path, "1\n").unwrap();
+    sup1.probe_and_record_blackbox();
+
+    // 2. Simulated manual power-cycle reboot: new Supervisor, newer boot_epoch, WAN restored, curl 200
+    {
+        let mut st = sys.state.borrow_mut();
+        st.epoch = 1_798_000_700;
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.curl_http_status = Some("200".to_string());
+        st.recorded_commands.clear();
+    }
+    let mut sup2 = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup2, &ws);
+    fs::write(&sup2.proc_stat_path, "btime 1798000650\n").unwrap();
+    fs::write(&sup2.proc_uptime_path, "50.00 40.00\n").unwrap();
+    fs::write(&sup2.ip_forward_path, "1\n").unwrap();
+
+    sup2.probe_and_record_blackbox();
+
+    // Verify curl shipped COMPLETE bundle, file is retained on disk, and history5.jsonl updated
+    assert!(sys
+        .state
+        .borrow()
+        .recorded_commands
+        .iter()
+        .any(|(p, _)| p == "curl"));
+    let dump = sup2.dump_blackbox_json();
+    assert!(dump.contains("\"status\":\"complete\""), "dump={dump}");
+    assert!(
+        dump.contains("\"recovery_mode\":\"reboot_or_manual_power_cycle\""),
+        "dump={dump}"
+    );
+    assert!(dump.contains("\"cloud_backed_up\":true"), "dump={dump}");
+    assert!(
+        dump.contains("\"shipped_ids\":[\"bb-001798000500-0001:complete\"]"),
+        "dump={dump}"
+    );
+}
+
+#[test]
+fn test_blackbox_three_full_five_history_ring_and_immediate_open_shipping() {
+    let ws = TempWorkspace::new("bb_ring_3_5");
+    let mut cfg = ws.config();
+    cfg.axiom_ingest_url = Some("https://axiom.local/v1/ingest/test".to_string());
+    cfg.axiom_token = Some("xaat-test-token".to_string());
+    let sys = MockSystem::new(1_798_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.curl_http_status = Some("200".to_string());
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.proc_stat_path, "btime 1797999000\n").unwrap();
+    fs::write(&sup.proc_uptime_path, "1000.00 900.00\n").unwrap();
+
+    for i in 0..5u64 {
+        sys.state.borrow_mut().epoch = 1_798_000_000 + i * 700;
+        fs::write(&sup.ip_forward_path, "0\n").unwrap();
+        sup.probe_and_record_blackbox();
+        // Immediate OPEN shipping while fault is active
+        assert!(sys
+            .state
+            .borrow()
+            .recorded_commands
+            .iter()
+            .any(|(p, _)| p == "curl"));
+        // Heal and seal
+        sys.state.borrow_mut().epoch = 1_798_000_060 + i * 700;
+        fs::write(&sup.ip_forward_path, "1\n").unwrap();
+        sup.probe_and_record_blackbox();
+    }
+
+    let bb_count = fs::read_dir(&sup.blackbox_dir)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .filter(|e| {
+            let n = e.file_name().to_string_lossy().into_owned();
+            n.starts_with("bb-") && n.ends_with(".json")
+        })
+        .count();
+    assert_eq!(bb_count, 3);
+    let hist = fs::read_to_string(sup.blackbox_dir.join("history5.jsonl")).unwrap();
+    assert_eq!(hist.lines().count(), 5);
+}
+
+#[test]
+fn test_blackbox_flash_wear_guardrails_cooldown_daily_cap_and_dry_run() {
+    let ws = TempWorkspace::new("bb_wear");
+    let mut cfg = ws.config();
+    cfg.dry_run = true;
+    let sys = MockSystem::new(1_798_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg, sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.ip_forward_path, "0\n").unwrap();
+
+    // 1. DRY_RUN=1 performs zero Flash writes
+    sup.probe_and_record_blackbox();
+    assert!(!sup.blackbox_dir.exists());
+    assert!(fs::read_to_string(&sup.heal_log_path)
+        .unwrap()
+        .contains("[DRY_RUN] would persist blackbox"));
+
+    // 2. Live mode: same reason within 600s cooldown is skipped
+    sup.engine.config.dry_run = false;
+    sup.probe_and_record_blackbox();
+    assert_eq!(sup.blackbox_seq, 1);
+    sys.state.borrow_mut().epoch = 1_798_000_120; // +120s (< 600s)
+    sup.probe_and_record_blackbox();
+    assert_eq!(sup.blackbox_seq, 1);
+
+    // 3. New reason after 60s floor is persisted
+    fs::write(&sup.deceive_conf_path, "Enable  1\n").unwrap();
+    sup.probe_and_record_blackbox();
+    assert_eq!(sup.blackbox_seq, 2);
+
+    // 4. Daily cap of 12 writes/day blocks further writes
+    sup.blackbox_writes_24h = vec![1_798_000_000; 12];
+    sys.state.borrow_mut().epoch = 1_798_001_000;
+    sup.probe_and_record_blackbox();
+    assert_eq!(sup.blackbox_seq, 2);
+}
+
+#[test]
+fn test_blackbox_detects_wifi_down_error_spike_conntrack_leds_loadavg_and_dmesg() {
+    let ws = TempWorkspace::new("bb_wifi_leds");
+    let cfg = ws.config();
+    let sys = MockSystem::new(1_798_000_000, true);
+    {
+        let mut st = sys.state.borrow_mut();
+        st.wan_ip_route_stdout = "default via 100.98.0.1 dev ppp0\n".to_string();
+        st.ping_ok = true;
+        st.dmesg_stdout = "wlan5: DFS radar detected on channel 52\nnoise line\n".to_string();
+    }
+
+    let mut sup = Supervisor::new(AdblockEngine::new(cfg.clone(), sys.clone()));
+    configure_test_supervisor(&mut sup, &ws);
+    fs::write(&sup.ip_forward_path, "1\n").unwrap();
+    fs::write(&sup.proc_stat_path, "btime 1797999000\n").unwrap();
+    fs::write(&sup.proc_uptime_path, "1000.00 900.00\n").unwrap();
+    fs::write(&sup.proc_loadavg_path, "0.42 0.35 0.28 1/90 1234\n").unwrap();
+    fs::write(&cfg.system_hosts_file, "127.0.0.1 localhost\n").unwrap();
+    fs::write(
+        &sup.resolv_proxy_path,
+        "nameserver 1.1.1.2\nnameserver 9.9.9.9\n",
+    )
+    .unwrap();
+    fs::write(&sup.conntrack_count_path, "9000\n").unwrap();
+    fs::write(&sup.conntrack_max_path, "10000\n").unwrap();
+
+    fs::create_dir_all(sup.sys_net_dir.join("wlan5")).unwrap();
+    fs::write(sup.sys_net_dir.join("wlan5/carrier"), "0\n").unwrap();
+    fs::write(sup.sys_net_dir.join("wlan5/operstate"), "down\n").unwrap();
+    fs::create_dir_all(sup.sys_leds_dir.join("pon")).unwrap();
+    fs::write(sup.sys_leds_dir.join("pon/brightness"), "1\n").unwrap();
+
+    sup.wifi_seen_up = true;
+    sup.last_wifi_err_totals = vec![("wlan5".to_string(), 0)];
+    fs::write(
+        &sup.proc_net_dev_path,
+        "Inter-|   Receive                                                |  Transmit\n\
+         face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n\
+         wlan5: 1000 100 600 0 0 0 0 0 2000 200 0 0 0 0 0 0\n\
+         ppp0: 5000 50 0 0 0 0 0 0 4000 40 0 0 0 0 0 0\n",
+    )
+    .unwrap();
+
+    sup.probe_and_record_blackbox();
+    let dump = sup.dump_blackbox_json();
+    assert!(dump.contains("conntrack_high"), "dump={dump}");
+    assert!(dump.contains("wifi_carrier_down"), "dump={dump}");
+    assert!(dump.contains("wifi_err_spike"), "dump={dump}");
+    assert!(
+        dump.contains("\"name\":\"pon\",\"brightness\":1"),
+        "dump={dump}"
+    );
+    assert!(
+        dump.contains("\"loadavg\":\"0.42 0.35 0.28\""),
+        "dump={dump}"
+    );
+    assert!(
+        dump.contains("\"default_route\":\"default dev ppp0\""),
+        "dump={dump}"
+    );
+    assert!(
+        !dump.contains("100.98.0.1"),
+        "gateway IP must not leak: {dump}"
+    );
+    assert!(dump.contains("DFS radar detected"), "dump={dump}");
 }
 
 #[test]

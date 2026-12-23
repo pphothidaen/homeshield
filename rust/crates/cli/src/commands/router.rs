@@ -372,7 +372,7 @@ pub async fn uninstall(ip: &str) -> Result<()> {
     session
         .run_cmd(
             "rm -rf /userconfig/homeshield-daemon /userconfig/homeshield-daemon.new /userconfig/router-guard-daemon \
-             /userconfig/adblock.* /userconfig/watchdog.sh /userconfig/whitelist.txt \
+             /userconfig/adblock.* /userconfig/watchdog.sh /userconfig/whitelist.txt /userconfig/hs-blackbox \
              /var/tmp/adblock.* /var/tmp/adblock_*.tmp /var/tmp/homeshield-daemon.canary \
              /var/tmp/hosts.base /var/tmp/hosts.new* /var/tmp/hosts.restore.* /var/tmp/hs_dl_rc /var/tmp/homeshield.lock 2>/dev/null",
             DEFAULT_CMD_TIMEOUT,

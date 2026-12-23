@@ -23,7 +23,12 @@ pub struct MonitorOptions {
     pub heartbeat_secs: u64,
     pub log_path: PathBuf,
     pub queue_dir: PathBuf,
+    pub blackbox_dir: Option<PathBuf>,
     pub once: bool,
+}
+
+pub(crate) fn sleep_gap_threshold_secs(interval_secs: u64) -> u64 {
+    (interval_secs.max(5).saturating_mul(3)).max(90)
 }
 
 fn now_epoch() -> u64 {
@@ -167,14 +172,26 @@ pub async fn run(opts: MonitorOptions) -> Result<()> {
     let mut recorder = IncidentRecorder::new(20, 60, 3);
     let axiom = axiom_config();
     let mut last_heartbeat = Instant::now() - Duration::from_secs(opts.heartbeat_secs + 1);
+    let sleep_gap_secs = sleep_gap_threshold_secs(opts.interval_secs);
+    let mut last_probe_epoch: Option<u64> = None;
+    let mut last_blackbox_pull_epoch: u64 = 0;
 
     loop {
-        let sample = run_probe(&opts.router_ip).await;
+        let mut sample = run_probe(&opts.router_ip).await;
+        let sleep_gap =
+            recorder.handle_time_gap(sample.epoch_secs, last_probe_epoch, sleep_gap_secs);
+        if let Some(gap) = sleep_gap {
+            sample.note = Some(format!("host_sleep_gap_{gap}s"));
+        }
+        last_probe_epoch = Some(sample.epoch_secs);
+
         let healthy = sample.is_healthy();
         let line = sample.to_json();
         append_jsonl(&opts.log_path, &line);
 
+        let mut snapshot_emitted = false;
         if let Some(snapshot) = recorder.record(sample.clone()) {
+            snapshot_emitted = true;
             let snap_json = snapshot.to_json();
             if let Some((ref url, ref token)) = axiom {
                 flush_queue(&client, &queue, url, token).await;
@@ -209,6 +226,46 @@ pub async fn run(opts: MonitorOptions) -> Result<()> {
             return Ok(());
         }
 
+        if let Some(ref bb_dir) = opts.blackbox_dir {
+            if (snapshot_emitted || (sleep_gap.is_some() && healthy))
+                && sample.epoch_secs.saturating_sub(last_blackbox_pull_epoch) >= 600
+            {
+                let _ = crate::commands::blackbox::pull_and_save(&opts.router_ip, bb_dir).await;
+                last_blackbox_pull_epoch = sample.epoch_secs;
+            }
+        }
+
         tokio::time::sleep(Duration::from_secs(opts.interval_secs.max(5))).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleep_gap_threshold_and_pre_context_reset() {
+        assert_eq!(sleep_gap_threshold_secs(30), 90);
+        assert_eq!(sleep_gap_threshold_secs(60), 180);
+
+        let mut rec = IncidentRecorder::new(5, 10, 2);
+        let mk = |ep: u64| TelemetrySample {
+            epoch_secs: ep,
+            gw_ok: true,
+            dns_ok: true,
+            wan_ok: true,
+            https_ok: true,
+            mem_avail_kb: None,
+            mem_usage_pct: None,
+            ip_forward: None,
+            note: None,
+        };
+        rec.record(mk(100));
+        rec.record(mk(130));
+        assert_eq!(rec.ring_len(), 2);
+
+        let gap = rec.handle_time_gap(1330, Some(130), sleep_gap_threshold_secs(30));
+        assert_eq!(gap, Some(1200));
+        assert_eq!(rec.ring_len(), 0);
     }
 }

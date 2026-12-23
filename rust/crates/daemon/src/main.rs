@@ -3,9 +3,10 @@ mod supervisor;
 mod system;
 
 use crate::engine::AdblockEngine;
-use crate::supervisor::Supervisor;
+use crate::supervisor::{Supervisor, MAX_BLACKBOX_FILES, MAX_BLACKBOX_HISTORY};
 use crate::system::RealSystem;
 use homeshield_core::config::{HomeShieldConfig, DEFAULT_CONF_PATH};
+use homeshield_core::recorder::BlackboxStore;
 use std::env;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -22,6 +23,7 @@ fn print_usage(bin: &str) {
          \tupdate            Fetch, parse, deduplicate, and apply blocklists\n\
          \tcheck             Verify NTP time, interval expiry, and RAM cache\n\
          \tstatus            Print operational status and autonomy telemetry\n\
+         \tblackbox [--clear] Print or clear persisted power-loss-surviving blackbox records\n\
          \twatchdog | daemon Run unified resident firewall & blocklist supervisor\n\
          \thelp              Show this help message",
         env!("CARGO_PKG_VERSION")
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
     let mut args = env::args().skip(1);
     let mut conf_path = PathBuf::from(DEFAULT_CONF_PATH);
     let mut action: Option<String> = None;
+    let mut clear_flag = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -42,6 +45,9 @@ fn main() -> ExitCode {
                     eprintln!("Error: --config requires a file path");
                     return ExitCode::from(2);
                 }
+            }
+            "--clear" => {
+                clear_flag = true;
             }
             "--version" | "-V" => {
                 println!("homeshield-daemon {}", env!("CARGO_PKG_VERSION"));
@@ -136,6 +142,29 @@ fn main() -> ExitCode {
                 ExitCode::from(1)
             }
         },
+        "blackbox" => {
+            if clear_flag {
+                let store = BlackboxStore::with_history(
+                    &engine.config.blackbox_dir,
+                    MAX_BLACKBOX_FILES,
+                    MAX_BLACKBOX_HISTORY,
+                );
+                match store.clear() {
+                    Ok(cleared) => {
+                        println!("{{\"cleared\":{cleared}}}");
+                        ExitCode::SUCCESS
+                    }
+                    Err(e) => {
+                        eprintln!("Blackbox clear error: {e}");
+                        ExitCode::from(1)
+                    }
+                }
+            } else {
+                let sup = Supervisor::new(engine);
+                println!("{}", sup.dump_blackbox_json());
+                ExitCode::SUCCESS
+            }
+        }
         "watchdog" | "daemon" | "loop" => {
             let mut sup = Supervisor::new(engine);
             sup.run_forever();
